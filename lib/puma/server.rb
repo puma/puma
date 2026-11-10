@@ -332,7 +332,7 @@ module Puma
       elsif shutdown || client.timeout == 0
         client.timeout!
       else
-        client.set_timeout(@first_data_timeout) if client.bytes_read > read
+        client.set_read_timeout(@first_data_timeout) if client.bytes_read > read
         false
       end
     rescue ConnectionError, EOFError
@@ -539,7 +539,7 @@ module Puma
 
         if @queue_requests && !client.eagerly_finish { shutdown_body_limit }
 
-          client.set_timeout(@first_data_timeout)
+          client.set_read_timeout(@first_data_timeout)
           if @reactor.add client
             close_socket = false
             return false
