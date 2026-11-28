@@ -670,7 +670,9 @@ module Puma
           res_body.close if res_body.respond_to? :close
         end
       else
-        response_to_error(client, requests, e, 500)
+        # The status line is already on the wire. Another one would be
+        # read as part of this response, or as a second response.
+        response_to_error(client, requests, e, 500) unless client.response_started?
         @log_writer.unknown_error e, nil, "Read"
       end
     end

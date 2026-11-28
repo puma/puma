@@ -246,7 +246,7 @@ module Puma
         return :async
       end
 
-      fast_write_response socket, body, io_buffer, chunked, content_length.to_i
+      fast_write_response socket, body, io_buffer, chunked, content_length.to_i, client
 
       # if we're shutting down, close keep_alive connections
       !shutting_down? && keep_alive ? :keep_alive : :close
@@ -296,22 +296,29 @@ module Puma
     # @paramn content_length [Integer
     # @raise [ConnectionError]
     #
-    def fast_write_response(socket, body, io_buffer, chunked, content_length)
+    def fast_write_response(socket, body, io_buffer, chunked, content_length, client)
+      # Mark the response only after a write succeeds. A body that raises
+      # before the first write can still become a 500.
+      write_str = lambda do |str|
+        fast_write_str socket, str
+        client.response_started!
+      end
+
       if body.is_a?(::File) && body.respond_to?(:read)
         if chunked  # would this ever happen?
           while chunk = body.read(BODY_LEN_MAX)
             io_buffer.append chunk.bytesize.to_s(16), LINE_END, chunk, LINE_END
           end
-          fast_write_str socket, CLOSE_CHUNKED
+          write_str.call CLOSE_CHUNKED
         else
           if content_length <= IO_BODY_MAX
             io_buffer.write body.read(content_length)
-            fast_write_str socket, io_buffer.read_and_reset
+            write_str.call io_buffer.read_and_reset
           else
-            fast_write_str socket, io_buffer.read_and_reset
+            write_str.call io_buffer.read_and_reset
             remaining = content_length
             while remaining > 0 && (chunk = body.read([remaining, BODY_LEN_MAX].min))
-              fast_write_str socket, chunk
+              write_str.call chunk
               remaining -= chunk.bytesize
             end
           end
@@ -324,11 +331,11 @@ module Puma
         if body_first.is_a?(::String) && body_first.bytesize < BODY_LEN_MAX
           # smaller body, write to io_buffer first
           io_buffer.write body_first
-          fast_write_str socket, io_buffer.read_and_reset
+          write_str.call io_buffer.read_and_reset
         else
           # large body, write both header & body to socket
-          fast_write_str socket, io_buffer.read_and_reset
-          fast_write_str socket, body_first
+          write_str.call io_buffer.read_and_reset
+          write_str.call body_first
         end
       elsif body.is_a?(::Array)
         # for array bodies, flush io_buffer to socket when size is greater than
@@ -338,7 +345,7 @@ module Puma
             next if (byte_size = part.bytesize).zero?
             io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
             if io_buffer.length > IO_BUFFER_LEN_MAX
-              fast_write_str socket, io_buffer.read_and_reset
+              write_str.call io_buffer.read_and_reset
             end
           end
           io_buffer.write CLOSE_CHUNKED
@@ -347,12 +354,12 @@ module Puma
             next if part.bytesize.zero?
             io_buffer.write part
             if io_buffer.length > IO_BUFFER_LEN_MAX
-              fast_write_str socket, io_buffer.read_and_reset
+              write_str.call io_buffer.read_and_reset
             end
           end
         end
         # may write last body part for non-chunked, also headers if array is empty
-        fast_write_str(socket, io_buffer.read_and_reset) unless io_buffer.length.zero?
+        write_str.call io_buffer.read_and_reset unless io_buffer.length.zero?
       else
         # for enum bodies
         if chunked
@@ -361,19 +368,19 @@ module Puma
             next if part.nil? || (byte_size = part.bytesize).zero?
             empty_body = false
             io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
-            fast_write_str socket, io_buffer.read_and_reset
+            write_str.call io_buffer.read_and_reset
           end
           if empty_body
             io_buffer << CLOSE_CHUNKED
-            fast_write_str socket, io_buffer.read_and_reset
+            write_str.call io_buffer.read_and_reset
           else
-            fast_write_str socket, CLOSE_CHUNKED
+            write_str.call CLOSE_CHUNKED
           end
         else
-          fast_write_str socket, io_buffer.read_and_reset
+          write_str.call io_buffer.read_and_reset
           body.each do |part|
             next if part.bytesize.zero?
-            fast_write_str socket, part
+            write_str.call part
           end
         end
       end

@@ -137,6 +137,7 @@ module Puma
       @pending_write = nil
 
       @in_last_chunk = false
+      @response_started = false
 
       # need unfrozen ASCII-8BIT, +'' is UTF-8
       @read_buffer = String.new # rubocop: disable Performance/UnfreezeString
@@ -193,6 +194,17 @@ module Puma
       @in_last_chunk = false
       @http_content_length_limit_exceeded = nil
       @error_status_code = nil
+      @response_started = false
+    end
+
+    # True once any byte of this request's response has been written.
+    # A later error must not write a second status line onto the same socket.
+    def response_started?
+      @response_started
+    end
+
+    def response_started!
+      @response_started = true
     end
 
     # only used with back-to-back requests contained in the buffer
