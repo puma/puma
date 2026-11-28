@@ -737,16 +737,28 @@ module Puma
 
       if @partial_part_left > 0
         if @partial_part_left <= chunk.size
-          if @partial_part_left > 2
-            write_chunk(chunk[0..(@partial_part_left-3)]) # skip the \r\n
+          # The reserved span ends in CRLF. A short read used to count those
+          # two bytes off without looking at them, so the same bytes were
+          # rejected in one read and accepted when split.
+          if @partial_part_left >= 2
+            ending = chunk[(@partial_part_left - 2), 2]
+            unless ending == CHUNK_VALID_ENDING
+              raise HttpParserError, "Chunk size mismatch"
+            end
+            write_chunk(chunk[0..(@partial_part_left - 3)]) if @partial_part_left > 2
+          elsif chunk[0] != "\n"
+            raise HttpParserError, "Chunk size mismatch"
           end
           chunk = chunk[@partial_part_left..-1]
           @partial_part_left = 0
         else
+          if @partial_part_left == chunk.size + 1 && chunk[-1] != "\r"
+            raise HttpParserError, "Chunk size mismatch"
+          end
           if @partial_part_left > 2
             if @partial_part_left == chunk.size + 1
               # Don't include the last \r
-              write_chunk(chunk[0..(@partial_part_left-3)])
+              write_chunk(chunk[0..(@partial_part_left - 3)])
             else
               # don't include the last \r\n
               write_chunk(chunk)
@@ -821,6 +833,9 @@ module Puma
             write_chunk(part)
             @partial_part_left = len - part.size
           when got == len - 1 # edge where we get just \r but not \n
+            unless part[-1] == "\r"
+              raise HttpParserError, "Chunk size mismatch"
+            end
             write_chunk(part[0..-2])
             @partial_part_left = len - part.size
           end
