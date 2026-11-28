@@ -664,6 +664,24 @@ class TestBinderMRI < TestBinderBase
     values.each { |name, value| assert_equal value, params[name.to_s] }
   end
 
+  def test_binder_log_redacts_ssl_secrets
+    skip_unless :ssl
+
+    command = "echo example-password"
+    @binder.parse ["ssl://0.0.0.0?#{ssl_query}&key_password_command=#{Puma::Util.escape(command)}"], @log_writer
+
+    log = @log_writer.stdout.string
+    refute_includes log, "example-password"
+    assert_includes log, "key_password_command=[REDACTED]"
+    if Puma.jruby?
+      refute_includes log, "jruby_puma"
+      assert_includes log, "keystore-pass=[REDACTED]"
+      assert_equal "jruby_puma", ssl_context_for_binder.keystore_pass
+    else
+      assert_equal command, ssl_context_for_binder.key_password_command
+    end
+  end
+
   def test_binder_parses_ssl_ciphersuites
     skip_unless :ssl
     skip('Requires TLSv1.3') unless Puma::MiniSSL::HAS_TLS1_3

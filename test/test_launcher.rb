@@ -116,6 +116,22 @@ class TestLauncher < PumaTest
     refute_match(/Configuration:/, create_launcher.log_writer.stdout.string)
   end
 
+  def test_log_config_redacts_secrets
+    conf = Puma::Configuration.new do |c|
+      c.activate_control_app 'tcp://127.0.0.1:0', auth_token: 'example-control-token'
+      c.bind 'ssl://127.0.0.1:0?cert=a&key=b&key_password_command=echo%20example-password&keystore-pass=jruby_puma'
+    end
+
+    log = create_launcher(conf, env: { 'PUMA_LOG_CONFIG' => '1' }).log_writer.stdout.string
+
+    refute_includes log, 'example-control-token'
+    refute_includes log, 'example-password'
+    refute_includes log, 'jruby_puma'
+    assert_includes log, '- control_auth_token: [REDACTED]'
+    assert_includes log, 'key_password_command=[REDACTED]'
+    assert_includes log, 'keystore-pass=[REDACTED]'
+  end
+
   def test_fire_after_stopped
     conf = Puma::Configuration.new do |c|
       c.app -> {[200, {}, ['']]}
