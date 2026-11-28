@@ -67,6 +67,30 @@ class TestRequestBase < PumaTest
     end
   end
 
+  # Write a request in separate reads. UNIX sockets often deliver one
+  # syswrite as one read, so try_to_finish between the parts.
+  def feed_request(*parts)
+    env = {}
+    if Puma::IS_WINDOWS
+      @rd, @wr = Socket.pair Socket::AF_INET, Socket::SOCK_STREAM, 0
+    elsif USE_IO_PIPE
+      @rd, @wr = IO.pipe
+    else
+      @rd, @wr = UNIXSocket.pair
+    end
+
+    @rd.define_singleton_method :peeraddr, PEER_ADDR
+    @client = Puma::Client.new @rd, env
+    @client.supported_http_methods = HTTP_METHODS
+
+    parts.each_with_index do |part, i|
+      @wr.syswrite part
+      @wr.close if i == parts.size - 1
+      return true if @client.try_to_finish
+    end
+    false
+  end
+
   def teardown
     @wr&.close
     @rd&.close
@@ -319,6 +343,21 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal '11', @client.env[CONTENT_LENGTH]
     refute_operator @client.env, :key?, PUMA_UNDERSCORE_HEADERS
     assert_equal 'Hello World', @client.env['rack.input'].read
+  end
+
+  def test_chunked_body_split_across_reads
+    head = "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n"
+
+    [
+      ["5\r\nHe", "llo\r\n0\r\n\r\n"],
+      ["5\r\nHello", "\r\n0\r\n\r\n"],
+      ["5\r\nHello\r", "\n0\r\n\r\n"]
+    ].each do |first, rest|
+      feed_request "#{head}#{first}", rest
+      assert_equal "Hello", @client.env["rack.input"].read
+      @rd&.close
+      @wr = @rd = @client = nil
+    end
   end
 
   def test_content_chunked
@@ -735,6 +774,24 @@ class TestRequestChunkedInvalid < TestRequestBase
 
     assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{chunked}",
       "Chunk size cannot be empty or nil"
+  end
+
+  # The same bytes as test_chunked_size_mismatch_1, split so the bad
+  # terminator is not in the read that carried the chunk size.
+  def test_chunked_size_mismatch_split
+    head = "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n"
+    splits = [
+      ["3\r\na", "bcXY0\r\n\r\n"],
+      ["3\r\nabc", "XY0\r\n\r\n"],
+      ["3\r\nabcX", "Y0\r\n\r\n"],
+      ["3\r\nab", "cX"]
+    ]
+
+    splits.each do |first, rest|
+      error = assert_raises(Puma::HttpParserError) { feed_request "#{head}#{first}", rest }
+      assert_equal "Chunk size mismatch", error.message
+      teardown
+    end
   end
 end
 
