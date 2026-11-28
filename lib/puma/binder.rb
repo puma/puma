@@ -150,6 +150,11 @@ module Puma
       @before_parse
     end
 
+    def log_bind(log_writer, message)
+      log_writer.log Util.redact_uri(message)
+    end
+    private :log_bind
+
     def parse(binds, log_writer = nil, log_msg = 'Listening')
       before_parse.each(&:call)
       log_writer ||= @log_writer
@@ -159,10 +164,10 @@ module Puma
         when "tcp"
           if fd = @inherited_fds.delete(str)
             io = inherit_tcp_listener uri.host, uri.port, fd
-            log_writer.log "* Inherited #{str}"
+            log_bind log_writer, "* Inherited #{str}"
           elsif sock = @activated_sockets.delete([ :tcp, uri.host, uri.port ])
             io = inherit_tcp_listener uri.host, uri.port, sock
-            log_writer.log "* Activated #{str}"
+            log_bind log_writer, "* Activated #{str}"
           else
             ios_len = @ios.length
             params = Util.parse_query uri.query
@@ -191,12 +196,12 @@ module Puma
           if fd = @inherited_fds.delete(str)
             @unix_paths << path unless abstract || File.exist?(path)
             io = inherit_unix_listener path, fd
-            log_writer.log "* Inherited #{str}"
+            log_bind log_writer, "* Inherited #{str}"
           elsif sock = @activated_sockets.delete([ :unix, path ]) ||
               !abstract && @activated_sockets.delete([ :unix, File.realdirpath(path) ])
             @unix_paths << path unless abstract || File.exist?(path)
             io = inherit_unix_listener path, sock
-            log_writer.log "* Activated #{str}"
+            log_bind log_writer, "* Activated #{str}"
           else
             umask = nil
             mode = nil
@@ -220,7 +225,7 @@ module Puma
 
             @unix_paths << path unless abstract || File.exist?(path)
             io = add_unix_listener path, umask, mode, backlog
-            log_writer.log "* #{log_msg} on #{str}"
+            log_bind log_writer, "* #{log_msg} on #{str}"
           end
 
           @listeners << [str, io]
@@ -252,11 +257,11 @@ module Puma
             end
 
           if fd = @inherited_fds.delete(str)
-            log_writer.log "* Inherited #{str}"
+            log_bind log_writer, "* Inherited #{str}"
             io = inherit_ssl_listener fd, ctx
           elsif sock = @activated_sockets.delete([ :tcp, uri.host, uri.port ])
             io = inherit_ssl_listener sock, ctx
-            log_writer.log "* Activated #{str}"
+            log_bind log_writer, "* Activated #{str}"
           else
             ios_len = @ios.length
             backlog = params.fetch('backlog', 1024).to_i
@@ -265,7 +270,7 @@ module Puma
 
             @ios[ios_len..-1].each do |i|
               addr = loc_addr_str i
-              log_writer.log "* #{log_msg} on ssl://#{addr}?#{uri.query}"
+              log_bind log_writer, "* #{log_msg} on ssl://#{addr}?#{uri.query}"
             end
           end
 
@@ -278,7 +283,7 @@ module Puma
       # If we inherited fds but didn't use them (because of a
       # configuration change), then be sure to close them.
       @inherited_fds.each do |str, fd|
-        log_writer.log "* Closing unused inherited connection: #{str}"
+        log_bind log_writer, "* Closing unused inherited connection: #{str}"
 
         begin
           IO.for_fd(fd).close

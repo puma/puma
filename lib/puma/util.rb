@@ -36,6 +36,16 @@ module Puma
     end
     module_function :unescape, :escape
 
+    # Query keys whose values must not be written to boot logs. The bind
+    # string itself keeps the real values; only display text is changed.
+    SECRET_BIND_PARAMS = /(?<=\A|[&?])(?:key_password_command|keystore-pass|truststore-pass)=[^&]*/.freeze
+
+    def redact_uri(str)
+      return str unless str
+      str.gsub(SECRET_BIND_PARAMS) { |match| match.sub(/=[^&]*\z/, '=[REDACTED]') }
+    end
+    module_function :redact_uri
+
     DEFAULT_SEP = /[&;] */n
 
     # Stolen from Mongrel, with some small modifications:
