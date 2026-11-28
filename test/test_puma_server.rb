@@ -506,6 +506,38 @@ class TestPumaServer < PumaTest
     end
   end
 
+  # A body that yields and then raises has already put a status line on
+  # the socket. A second 500 after those bytes is part of the first
+  # response, or a second response on the same connection.
+  def test_body_raise_does_not_write_second_response
+    body = Class.new do
+      def each
+        yield "part1"
+        raise "raise from body"
+      end
+
+      def close
+      end
+    end
+
+    server_run(environment: :production) do |env|
+      headers =
+        case env["PATH_INFO"]
+        when "/big"   then {"content-length" => "10"}
+        when "/exact" then {"content-length" => "5"}
+        else {}
+        end
+      [200, headers, body.new]
+    end
+
+    ["/big", "/none", "/exact"].each do |path|
+      raw = send_http("GET #{path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n").read_all(timeout: 2)
+      assert_includes raw, "HTTP/1.1 200"
+      assert_includes raw, "part1"
+      refute_includes raw, "500"
+    end
+  end
+
   # returns status as an array, which throws lowlevel error
   def test_lowlevel_error_body_close
     app_body = ArrayClose.new(['lowlevel_error'])
