@@ -1207,7 +1207,32 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
     assert_equal "hello", body
     assert_equal "5", content_length
-    assert_nil transfer_encoding
+    assert_equal "gzip", transfer_encoding
+  end
+
+  def test_undecoded_transfer_coding_stays_on_the_request
+    require "zlib"
+    gzip = Zlib.gzip("hello")
+    body = nil
+    transfer_encoding = nil
+    server_run { |env|
+      body = env["rack.input"].read
+      transfer_encoding = env["HTTP_TRANSFER_ENCODING"]
+      [200, {}, ["ok"]]
+    }
+
+    chunk = "#{gzip.bytesize.to_s(16)}\r\n#{gzip}\r\n0\r\n\r\n"
+    response = send_http_read_response "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: gzip, chunked\r\n\r\n#{chunk}"
+
+    assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 2\r\n\r\nok", response
+    assert_equal gzip, body
+    assert_equal "gzip", transfer_encoding
+
+    plain = "hi"
+    chunk = "#{plain.bytesize.to_s(16)}\r\n#{plain}\r\n0\r\n\r\n"
+    send_http_read_response "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: deflate, gzip, chunked\r\n\r\n#{chunk}"
+    assert_equal plain, body
+    assert_equal "deflate, gzip", transfer_encoding
   end
 
   # See also test_chunked_keep_alive_two_back_to_back
@@ -1235,7 +1260,7 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n", response
     assert_equal "hello", body
     assert_equal "5", content_length
-    assert_nil transfer_encoding
+    assert_equal "gzip", transfer_encoding
 
     skt << chunked_req
     response = skt.read_response
@@ -1245,7 +1270,7 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n", response
     assert_equal "hello", body
     assert_equal "5", content_length
-    assert_nil transfer_encoding
+    assert_equal "gzip", transfer_encoding
 
     refute_equal path1, path2
   end
