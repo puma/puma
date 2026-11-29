@@ -632,6 +632,7 @@ module Puma
       # Read an odd sized chunk so we can read even sized ones
       # after this
       remain = @body_remain
+      extra = nil
 
       # don't bother with reading zero bytes
       unless remain.zero?
@@ -652,12 +653,21 @@ module Puma
         end
 
         @bytes_read += chunk.bytesize
+
+        # A TLS read can return every plaintext byte in the record, which
+        # may be more than Content-Length. The rest is the next request.
+        if chunk.bytesize > remain
+          extra = chunk.byteslice(remain..-1)
+          chunk = chunk.byteslice(0, remain)
+        end
+
         remain -= @body.write(chunk)
       end
 
       if remain <= 0
         @body.rewind
-        @buffer = nil
+        @buffer = extra
+        @buffer = nil if @buffer.nil? || @buffer.empty?
         set_ready
         true
       else
