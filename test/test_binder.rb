@@ -537,6 +537,27 @@ class TestBinderSingle < TestBinderBase
 
     assert_equal 2048, Thread.current[:backlog]
   end
+
+  def test_windows_eacces_mentions_a_reserved_port
+    Puma.stub(:windows?, true) do
+      TCPServer.stub(:new, ->(*) { raise Errno::EACCES, 'bind(2) for "127.0.0.1" port 3000' }) do
+        error = assert_raises(Errno::EACCES) { @binder.add_tcp_listener("127.0.0.1", 3000) }
+        assert_includes error.message, 'bind(2) for "127.0.0.1" port 3000'
+        assert_includes error.message, "reserved rather than in use"
+        assert_includes error.message, "excludedportrange"
+        refute_includes error.message, "Permission denied - Permission denied"
+      end
+    end
+  end
+
+  def test_non_windows_eacces_keeps_the_original_message
+    Puma.stub(:windows?, false) do
+      TCPServer.stub(:new, ->(*) { raise Errno::EACCES, 'bind(2) for "127.0.0.1" port 1' }) do
+        error = assert_raises(Errno::EACCES) { @binder.add_tcp_listener("127.0.0.1", 1) }
+        assert_equal 'Permission denied - bind(2) for "127.0.0.1" port 1', error.message
+      end
+    end
+  end
 end
 
 class TestBinderJRuby < TestBinderBase
