@@ -215,7 +215,9 @@ module Puma
         # 101 (Switching Protocols) doesn't return here or have content_length,
         # it should be using `response_hijack`
         unless status == 101
-          if content_length && status != 204
+          # 204 and 205 end at the header section. A content-length here is
+          # a body the response does not have.
+          if content_length && status != 204 && status != 205
             io_buffer.append CONTENT_LENGTH_S, content_length.to_s, line_ending
           end
 
