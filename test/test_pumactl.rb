@@ -191,6 +191,22 @@ class TestPumaControlCli < PumaTest
     assert_kind_of Thread, t.join, "server didn't stop"
   end
 
+  def test_status_reports_not_running_when_control_port_is_closed
+    port = UniquePort.call
+    assert_system_exit_with_cli_output(
+      ["--control-url", "tcp://127.0.0.1:#{port}/", "--control-token", "ctrl", "status"],
+      "Puma is not running"
+    )
+  end
+
+  def test_stop_on_closed_port_keeps_the_connection_error
+    port = UniquePort.call
+    assert_system_exit_with_cli_output(
+      ["--control-url", "tcp://127.0.0.1:#{port}/", "--control-token", "ctrl", "stop"],
+      "Connection refused"
+    )
+  end
+
   # This checks that a 'signal only' command is sent
   # they are defined by the `Puma::ControlCLI::NO_REQ_COMMANDS` array
   # test is skipped unless NO_REQ_COMMANDS is defined
