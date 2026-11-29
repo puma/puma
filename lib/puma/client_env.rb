@@ -12,6 +12,13 @@ module Puma
 
     include Puma::Const
 
+    # Same defaults as the request parser. Absolute-form targets are split
+    # here, so these limits have to be applied again. `>` matches the parser:
+    # a path of 8192 bytes and a query of 10240 bytes are still accepted.
+    REQUEST_PATH_LIMIT = 8192
+    QUERY_STRING_LIMIT = 10 * 1024
+    private_constant :REQUEST_PATH_LIMIT, :QUERY_STRING_LIMIT
+
     def validate_env
       return unless @env[SERVER_PROTOCOL] == HTTP_11
 
@@ -58,11 +65,16 @@ module Puma
         rescue URI::InvalidURIError
           raise Puma::HttpParserError
         end
-        @env[REQUEST_PATH] = uri.path
+        path = uri.path
+        query = uri.query
+        enforce_request_element_limit "REQUEST_PATH", path, REQUEST_PATH_LIMIT, "(8192)"
+        enforce_request_element_limit "QUERY_STRING", query, QUERY_STRING_LIMIT, "(1024 * 10)"
+
+        @env[REQUEST_PATH] = path
 
         # A nil env value will cause a LintError (and fatal errors elsewhere),
         # so only set the env value if there actually is a value.
-        @env[QUERY_STRING] = uri.query if uri.query
+        @env[QUERY_STRING] = query if query
       end
 
       @env[PATH_INFO] = @env[REQUEST_PATH].to_s # #to_s in case it's nil
@@ -168,6 +180,19 @@ module Puma
 
     HTTP_ON_VALUES = { "on" => true, HTTPS => true }
     private_constant :HTTP_ON_VALUES
+
+    def enforce_request_element_limit(name, value, limit, limit_text)
+      return unless value && value.bytesize > limit
+
+      message = if IS_JRUBY
+        "HTTP element #{name} is longer than the #{limit} allowed length."
+      else
+        "HTTP element #{name} is longer than the #{limit_text} allowed length (was #{value.bytesize})"
+      end
+      @env[HTTP_CONNECTION] = CLOSE
+      raise HttpParserError, message
+    end
+    private :enforce_request_element_limit
 
     # @return [Puma::Const::PORT_443,Puma::Const::PORT_80]
     #
