@@ -146,6 +146,10 @@ module Puma
       @requests_count = 0
 
       @idle_timeout_reached = false
+      # Monotonic time of the last request that was fully received. The accept
+      # loop only watches listening sockets, so a keep-alive request never
+      # wakes it (puma#4128).
+      @last_request_at = nil
     end
 
     def inherit_binder(bind)
@@ -381,9 +385,12 @@ module Puma
 
         while @status == :run || (drain && shutting_down?)
           begin
-            ios = IO.select sockets, nil, nil, (shutting_down? ? 0 : @idle_timeout)
+            ios = IO.select sockets, nil, nil, idle_select_timeout
             unless ios
               unless shutting_down?
+                if request_within_idle_timeout?
+                  next
+                end
                 if @clustered
                   unless @idle_timeout_reached
                     @idle_timeout_reached = true
@@ -522,6 +529,37 @@ module Puma
       false
     end
 
+    # How long the accept loop should wait before treating the process as idle.
+    # A request received while the loop was blocked shortens the next wait, so
+    # shutdown stays about +idle_timeout+ after that request.
+    def idle_select_timeout
+      return 0 if shutting_down?
+      timeout = @idle_timeout
+      return nil unless timeout
+
+      last = @last_request_at
+      return timeout unless last
+
+      remaining = timeout - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - last)
+      remaining.positive? ? remaining : 0
+    end
+
+    def request_within_idle_timeout?
+      timeout = @idle_timeout
+      last = @last_request_at
+      return false unless timeout && last
+
+      Process.clock_gettime(Process::CLOCK_MONOTONIC) - last < timeout
+    end
+
+    # A fully received request, including one on a keep-alive connection.
+    # Wakes the accept loop after this worker has already reported itself idle,
+    # so the master toggles that report back off.
+    def note_request
+      @last_request_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      notify_safely(".") if @clustered && @idle_timeout_reached
+    end
+
     # Given a connection on +client+, handle the incoming requests,
     # or queue the connection in the Reactor if no request is available.
     #
@@ -557,6 +595,7 @@ module Puma
         while can_loop
           can_loop = false
           @requests_count += 1
+          note_request
           case handle_request(processor, client, requests + 1)
           when :close
           when :async

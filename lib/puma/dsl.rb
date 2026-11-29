@@ -361,6 +361,7 @@ module Puma
     end
 
     # If a new request is not received within this number of seconds, begin shutting down.
+    # A request on an already open connection counts.
     #
     # The default is +nil+.
     #
