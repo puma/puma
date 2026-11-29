@@ -638,6 +638,39 @@ class TestPumaServer < PumaTest
     assert_equal ["connection: close", "content-length: 4242"], response.headers
   end
 
+  def test_response_transfer_encoding_drops_later_content_length
+    server_run do
+      [200, { "transfer-encoding" => "chunked", "content-length" => "5" }, ["5\r\nhello\r\n0\r\n\r\n"]]
+    end
+
+    response = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    assert_includes response, "transfer-encoding: chunked\r\n"
+    refute_includes response, "content-length:"
+    assert_includes response, "5\r\nhello\r\n0\r\n\r\n"
+  end
+
+  def test_non_chunked_transfer_encoding_closes_the_connection
+    server_run do |env|
+      if env["PATH_INFO"] == "/first"
+        [200, { "transfer-encoding" => "gzip" }, ["hello"]]
+      else
+        [200, {}, ["two"]]
+      end
+    end
+
+    socket = send_http "GET /first HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    first = socket.read_response
+    assert_includes first.headers, "transfer-encoding: gzip"
+    assert_includes first.headers, "connection: close"
+    assert_equal "hello", first.body
+
+    socket << "GET /second HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_raises(EOFError, Errno::ECONNRESET, Errno::EPIPE) do
+      refute_includes socket.read_response(timeout: 1).body.to_s, "two"
+    end
+  end
+
   def test_status_hook_fires_when_server_changes_states
 
     states = []
