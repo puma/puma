@@ -1210,6 +1210,24 @@ class TestPumaServer < PumaTest
     assert_nil transfer_encoding
   end
 
+  def test_http_10_transfer_encoding_is_rejected
+    app_called = false
+    server_run(environment: :production) do
+      app_called = true
+      [200, {}, ["ok"]]
+    end
+
+    socket = send_http "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+    response = socket.read_response
+    assert_equal "HTTP/1.0 400 Bad Request", response.status
+    refute app_called
+
+    socket << "GET /next HTTP/1.0\r\n\r\n"
+    assert_raises(EOFError, Errno::ECONNRESET, Errno::EPIPE) do
+      refute_includes socket.read_response(timeout: 1).to_s, "ok"
+    end
+  end
+
   # See also test_chunked_keep_alive_two_back_to_back
   def test_two_back_to_back_chunked_have_different_tempfile
     body = nil
