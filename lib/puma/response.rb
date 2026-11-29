@@ -438,6 +438,12 @@ module Puma
     end
     private :request_has_close?
 
+    def final_transfer_coding_chunked?(value)
+      items = value.is_a?(::Array) ? value : [value]
+      items.compact.last.to_s.split(",").last.to_s.strip.downcase == CHUNKED
+    end
+    private :final_transfer_coding_chunked?
+
     # Processes and write headers to the IOBuffer.
     # @param env [Hash] see Puma::Client#env, from request
     # @param status [Integer] the status returned by the Rack application
@@ -505,6 +511,9 @@ module Puma
         key = k.downcase
         case key
         when CONTENT_LENGTH2
+          # A transfer-encoding already seen wins. Hash order must not put
+          # both headers on the wire.
+          next if resp_info[:transfer_encoding]
           next if illegal_header_value?(vs)
           # nil.to_i is 0, nil&.to_i is nil
           resp_info[:content_length] = vs&.to_i
@@ -513,6 +522,9 @@ module Puma
           resp_info[:allow_chunked] = false
           resp_info[:content_length] = nil
           resp_info[:transfer_encoding] = vs
+          # chunked ends the body. Any other coding has no length, so the
+          # connection has to close.
+          resp_info[:keep_alive] = false unless final_transfer_coding_chunked?(vs)
         when HIJACK
           resp_info[:response_hijack] = vs
           next
