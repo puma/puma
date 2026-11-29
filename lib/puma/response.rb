@@ -31,6 +31,11 @@ module Puma
 
     CUSTOM_STAT = 'CUSTOM'
 
+    # A content-length is one integer. "2abc".to_i is 2, which would advertise
+    # a shorter body than the one written after it.
+    CONTENT_LENGTH_DIGITS = /\A\d+\z/
+    private_constant :CONTENT_LENGTH_DIGITS
+
     include Puma::Const
 
     # Takes the request contained in +client+, invokes the Rack application to construct
@@ -390,6 +395,18 @@ module Puma
     # @param header_key [#to_s]
     # @return [Boolean]
     #
+    def parse_content_length(value)
+      case value
+      when Integer
+        value
+      when String
+        value.to_i if CONTENT_LENGTH_DIGITS.match?(value)
+      when Array
+        parse_content_length(value.first) if value.size == 1
+      end
+    end
+    private :parse_content_length
+
     def illegal_header_key?(header_key)
       !!(ILLEGAL_HEADER_KEY_REGEX =~ header_key.to_s)
     end
@@ -506,8 +523,10 @@ module Puma
         case key
         when CONTENT_LENGTH2
           next if illegal_header_value?(vs)
-          # nil.to_i is 0, nil&.to_i is nil
-          resp_info[:content_length] = vs&.to_i
+          # nil means the value is not an integer. Leaving it unset lets the
+          # body size be used instead of a truncated to_i result.
+          length = parse_content_length(vs)
+          resp_info[:content_length] = length unless length.nil?
           next
         when TRANSFER_ENCODING
           resp_info[:allow_chunked] = false
