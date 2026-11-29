@@ -255,6 +255,20 @@ class TestPumaServerSSL < PumaTest
       end
     end
 
+    def test_mismatched_key_pem_is_not_in_the_error
+      key_pem = File.read File.expand_path("ssl/client_certs/client.key", __dir__)
+      error = assert_raises(Puma::MiniSSL::SSLError) do
+        start_server { |ctx|
+          ctx.instance_variable_set(:@key, nil)
+          ctx.key_pem = key_pem
+        }
+      end
+
+      refute_includes error.message, key_pem
+      refute_includes error.message, "PRIVATE KEY"
+      assert_match(/error with parameter 'key_pem'/, error.message)
+    end
+
     def test_invalid_ca
       assert_raises(Puma::MiniSSL::SSLError) do
         start_server { |ctx|
