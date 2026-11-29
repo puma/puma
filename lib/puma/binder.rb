@@ -349,7 +349,7 @@ module Puma
       end
 
       host = host[1..-2] if host&.start_with? '['
-      tcp_server = TCPServer.new(host, port)
+      tcp_server = new_tcp_server(host, port)
 
       if optimize_for_latency
         tcp_server.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
@@ -383,7 +383,7 @@ module Puma
       end
 
       host = host[1..-2] if host&.start_with? '['
-      s = TCPServer.new(host, port)
+      s = new_tcp_server(host, port)
       if optimize_for_latency
         s.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
       end
@@ -493,6 +493,19 @@ module Puma
     end
 
     private
+
+    # Windows reports a reserved port as EACCES. The port is not in use, so
+    # the raw "Permission denied" message sends people looking at the wrong
+    # list. Other platforms keep the original error.
+    def new_tcp_server(host, port)
+      TCPServer.new(host, port)
+    rescue Errno::EACCES => e
+      raise unless Puma.windows?
+
+      detail = e.message.split(" - ", 2).last
+      raise e.class, "#{detail}. On Windows this often means the port is reserved " \
+        "rather than in use. Check `netsh interface ipv4 show excludedportrange protocol=tcp`"
+    end
 
     def activated_keys_for(url)
       uri = URI.parse url
