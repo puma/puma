@@ -958,6 +958,25 @@ class TestPumaServer < PumaTest
     end
   end
 
+  def test_idle_timeout_resets_on_keep_alive_requests
+    server_run(idle_timeout: 1) { [200, { "content-type" => "text/plain" }, ["ok"]] }
+
+    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    4.times do |i|
+      socket << "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n" unless i.zero?
+      response = socket.read_response
+      assert_equal "HTTP/1.1 200 OK", response.status
+      sleep 0.6
+    end
+
+    refute @server.shutting_down?
+
+    sleep 1.15
+
+    assert @server.shutting_down?
+    assert @server.thread.join(1)
+  end
+
   def test_http_11_keep_alive_with_body
     server_run { [200, {"Content-Type" => "plain/text"}, ["hello\n"]] }
 

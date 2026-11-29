@@ -329,6 +329,29 @@ class TestIntegrationCluster < TestIntegration
     end
   end
 
+  def test_idle_timeout_keep_alive_requests
+    cli_server "-w #{workers} test/rackup/hello.ru", config: "idle_timeout 1"
+
+    get_worker_pids
+
+    connection = connect
+    assert_equal "Hello World", read_body(connection)
+
+    4.times do
+      sleep 0.6
+      connection << "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+      assert_equal "Hello World", read_body(connection)
+    end
+
+    another = connect
+    assert_equal "Hello World", read_body(another)
+    another.close
+    connection.close
+
+    assert wait_for_server_to_include "- All workers reached idle timeout"
+    wait_server
+  end
+
   def test_queue_requests_disabled
     cli_server "-w #{workers} test/rackup/hello.ru", config: "queue_requests false"
 
