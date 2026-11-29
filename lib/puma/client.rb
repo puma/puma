@@ -401,12 +401,38 @@ module Puma
 
     # processes the `env` and the request body
     def process_env_body
+      normalize_protocol_version
       validate_env
       temp = setup_body
       normalize_env
       req_env_post_parse
       raise HttpParserError if @error_status_code
       temp
+    end
+
+    # One digit on each side of the dot. A higher HTTP/1 minor version is
+    # HTTP/1.1. A higher major version is not supported.
+    HTTP_VERSION_FORMAT = /\AHTTP\/(\d)\.(\d)\z/
+    private_constant :HTTP_VERSION_FORMAT
+
+    def normalize_protocol_version
+      version = @env[SERVER_PROTOCOL]
+      match = HTTP_VERSION_FORMAT.match(version.to_s)
+      unless match
+        @error_status_code = 400
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "Invalid HTTP version: #{version}"
+      end
+
+      major = match[1].to_i
+      minor = match[2].to_i
+      if major > 1
+        @error_status_code = 505
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "HTTP version not supported: #{version}"
+      elsif major == 1 && minor > 1
+        @env[SERVER_PROTOCOL] = HTTP_11
+      end
     end
 
     def timeout!
