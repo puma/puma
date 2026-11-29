@@ -212,10 +212,10 @@ module Puma
       cork_socket socket
 
       if resp_info[:no_body]
-        # 101 (Switching Protocols) doesn't return here or have content_length,
-        # it should be using `response_hijack`
-        unless status == 101
-          if content_length && status != 204
+        # 101 with a hijack falls through so the socket can be handed over.
+        # Any other 1xx, including a 101 with no hijack, ends at the headers.
+        unless status == 101 && response_hijack
+          if content_length && status != 204 && status >= 200
             io_buffer.append CONTENT_LENGTH_S, content_length.to_s, line_ending
           end
 
