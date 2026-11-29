@@ -525,13 +525,6 @@ module Puma
 
       @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
 
-      if @env[HTTP_EXPECT] == CONTINUE
-        if @continue_callback && (response = @continue_callback.call(@env))
-          reject_continue response
-        end
-        write_interim HTTP_11_100
-      end
-
       @read_header = false
 
       parser_body = @parser.body
@@ -550,9 +543,11 @@ module Puma
           elsif !te_valid
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
+          send_100_continue
           @env.delete TRANSFER_ENCODING2
           return setup_chunked_body parser_body
         elsif te_lwr == CHUNKED
+          send_100_continue
           @env.delete TRANSFER_ENCODING2
           return setup_chunked_body parser_body
         elsif ALLOWED_TRANSFER_ENCODING.include? te_lwr
@@ -574,6 +569,7 @@ module Puma
           raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
         end
       else
+        send_100_continue
         @buffer = parser_body.empty? ? nil : parser_body
         @body = EmptyBody
         set_ready
@@ -583,6 +579,8 @@ module Puma
       content_length = cl.to_i
 
       raise_above_http_content_limit if @http_content_length_limit&.< content_length
+
+      send_100_continue
 
       remain = content_length - parser_body.bytesize
 
@@ -869,6 +867,18 @@ module Puma
       end
       @requests_served += 1
       @ready = true
+    end
+
+    # A final status that depends only on the headers has to be sent instead of
+    # 100 Continue. Callers invoke this after Transfer-Encoding and Content-Length
+    # have been accepted.
+    def send_100_continue
+      return unless @env[HTTP_EXPECT] == CONTINUE
+
+      if @continue_callback && (response = @continue_callback.call(@env))
+        reject_continue response
+      end
+      write_interim HTTP_11_100
     end
 
     def reject_continue(response)
