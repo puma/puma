@@ -1211,15 +1211,14 @@ class TestPumaServer < PumaTest
   end
 
   # See also test_chunked_keep_alive_two_back_to_back
-  def test_two_back_to_back_chunked_have_different_tempfile
+  def test_two_back_to_back_chunked_have_different_bodies
     body = nil
     content_length = nil
     transfer_encoding = nil
-    req_body_path = nil
+    req_body = nil
     server_run { |env|
-      io = env['rack.input']
-      req_body_path = io.path
-      body = io.read
+      req_body = env['rack.input']
+      body = req_body.read
       content_length = env['CONTENT_LENGTH']
       transfer_encoding = env['HTTP_TRANSFER_ENCODING']
       [200, {}, [""]]
@@ -1230,24 +1229,115 @@ class TestPumaServer < PumaTest
     skt = send_http chunked_req
 
     response = skt.read_response
-    path1 = req_body_path
+    io1 = req_body
 
     assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n", response
     assert_equal "hello", body
     assert_equal "5", content_length
     assert_nil transfer_encoding
+    assert_instance_of StringIO, io1
 
     skt << chunked_req
     response = skt.read_response
-    path2 = req_body_path
+    io2 = req_body
 
     # same as above
     assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n", response
     assert_equal "hello", body
     assert_equal "5", content_length
     assert_nil transfer_encoding
+    assert_instance_of StringIO, io2
+    refute_same io1, io2
+  end
 
-    refute_equal path1, path2
+  def test_small_chunked_body_stays_in_memory
+    io = nil
+    body = nil
+    server_run { |env|
+      io = env['rack.input']
+      body = io.read
+      [200, {}, [""]]
+    }
+
+    response = send_http_read_response "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
+    assert_equal "hello", body
+    assert_instance_of StringIO, io
+  end
+
+  def test_chunked_body_arriving_after_headers_stays_in_memory
+    io = nil
+    body = nil
+    server_run { |env|
+      io = env['rack.input']
+      body = io.read
+      [200, {}, [""]]
+    }
+
+    socket = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+    sleep 0.2
+    socket << "5\r\nhello\r\n0\r\n\r\n"
+    response = socket.read_response
+
+    assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
+    assert_equal "hello", body
+    assert_instance_of StringIO, io
+  end
+
+  def test_empty_chunked_body_is_null_io
+    io = nil
+    body = nil
+    content_length = nil
+    server_run { |env|
+      io = env['rack.input']
+      body = io.read
+      content_length = env['CONTENT_LENGTH']
+      [200, {}, [""]]
+    }
+
+    response = send_http_read_response "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
+    assert_equal "", body
+    assert_equal "0", content_length
+    assert_instance_of Puma::NullIO, io
+  end
+
+  def test_chunked_body_at_max_body_stays_in_memory
+    io = nil
+    body = nil
+    size = Puma::Const::MAX_BODY
+    server_run { |env|
+      io = env['rack.input']
+      body = io.read
+      [200, {}, [""]]
+    }
+
+    payload = "a" * size
+    response = send_http_read_response "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n#{size.to_s(16)}\r\n#{payload}\r\n0\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
+    assert_equal payload, body
+    assert_instance_of StringIO, io
+  end
+
+  def test_chunked_body_above_max_body_uses_a_tempfile
+    io = nil
+    body = nil
+    size = Puma::Const::MAX_BODY
+    server_run { |env|
+      io = env['rack.input']
+      body = io.read
+      [200, {}, [""]]
+    }
+
+    payload = "a" * size + "b"
+    response = send_http_read_response "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n#{size.to_s(16)}\r\n#{'a' * size}\r\n1\r\nb\r\n0\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
+    assert_equal payload, body
+    assert_instance_of File, io
   end
 
   def test_large_chunked_request
