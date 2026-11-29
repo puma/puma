@@ -1120,6 +1120,27 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
   end
 
+  def test_expect_100_follows_a_rejected_framing_header
+    server_run(http_content_length_limit: 10, environment: :production) { [200, {}, ["ok"]] }
+
+    continue = send_http("POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n")
+    assert_equal "HTTP/1.1 100 Continue\r\n\r\n", continue.read_response
+    continue.close
+
+    {
+      "Content-Length: 100\r\n" => "413",
+      "Content-Length: abc\r\n" => "400",
+      "Transfer-Encoding: gzip\r\n" => "400",
+      "Transfer-Encoding: foo\r\n" => "501"
+    }.each do |framing, status|
+      socket = send_http("POST / HTTP/1.1\r\nHost: test.com\r\n#{framing}Expect: 100-continue\r\nConnection: close\r\n\r\n")
+      raw = socket.read_all(timeout: 2)
+      socket.close
+      refute_includes raw, "100 Continue"
+      assert_match(/\AHTTP\/1\.1 #{status} /, raw)
+    end
+  end
+
   def test_Expect_100_continue_callback_false_sends_continue
     seen = Queue.new
     callback = ->(env) { seen << env; false }
