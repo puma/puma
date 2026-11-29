@@ -4,13 +4,10 @@
  * License 3-clause BSD
  */
 
-#define RSTRING_NOT_MODIFIED 1
-
 #include "ruby.h"
 #include "ruby/encoding.h"
 #include <assert.h>
 #include <string.h>
-#include <ctype.h>
 #include "http11_parser.h"
 
 #ifdef HAVE_PRCTL

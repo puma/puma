@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'optparse'
-require 'uri'
 
 require_relative '../puma'
 require_relative 'configuration'
@@ -25,7 +24,6 @@ module Puma
     # arguments.
     #
     def initialize(argv, log_writer = LogWriter.stdio, events = Events.new, env: ENV)
-      @debug = false
       @argv = argv.dup
       @log_writer = log_writer
       @events = events
@@ -92,7 +90,7 @@ module Puma
 
     def setup_options(env = ENV)
       @conf = Configuration.new({}, { events: @events }, env) do |user_config, file_config|
-        @parser = OptionParser.new do |o|
+        OptionParser.new do |o|
           o.on "-b", "--bind URI", "URI to bind to (tcp://, unix://, ssl://)" do |arg|
             user_config.bind arg
           end

@@ -138,15 +138,6 @@ class TestWorkerGemIndependence < TestIntegration
     wait_for_server_to_match(/booted in [.0-9]+s, phase: 1/)
   end
 
-  def with_unbundled_env
-    bundler_ver = Gem::Version.new(Bundler::VERSION)
-    if bundler_ver < Gem::Version.new('2.1.0')
-      Bundler.with_clean_env { yield }
-    else
-      Bundler.with_unbundled_env { yield }
-    end
-  end
-
   def verify_process_tag(pid, tag)
     text = %x[ps aux | grep #{pid}]
     assert_includes text, tag

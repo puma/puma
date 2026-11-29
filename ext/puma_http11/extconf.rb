@@ -10,6 +10,8 @@ end
 
 have_func "prctl(PR_SET_CHILD_SUBREAPER, 1)", "sys/prctl.h"
 
+has_ssl = false
+
 unless ENV["PUMA_DISABLE_SSL"]
   # don't use pkg_config('openssl') if '--with-openssl-dir' is used
   has_openssl_dir = dir_config('openssl').any? ||
@@ -22,26 +24,16 @@ unless ENV["PUMA_DISABLE_SSL"]
     true
   elsif have_library('libcrypto', 'BIO_read') && have_library('libssl', 'SSL_CTX_new')
     true
-  elsif %w'crypto libeay32'.find {|crypto| have_library(crypto, 'BIO_read')} &&
-      %w'ssl ssleay32'.find {|ssl| have_library(ssl, 'SSL_CTX_new')}
+  elsif have_library('crypto', 'BIO_read') && have_library('ssl', 'SSL_CTX_new')
     true
   else
     puts '** Puma will be compiled without SSL support'
     false
   end
 
-  if found_ssl
-    have_header "openssl/bio.h"
-
+  if found_ssl && have_header("openssl/bio.h")
+    has_ssl = true
     ssl_h = "openssl/ssl.h".freeze
-
-    puts "\n──── Below are yes for 1.0.2 & later ────"
-    have_func "DTLS_method"                            , ssl_h
-    have_func "SSL_CTX_set_session_cache_mode(NULL, 0)", ssl_h
-
-    puts "\n──── Below are yes for 1.1.0 & later ────"
-    have_func "TLS_server_method"                      , ssl_h
-    have_func "SSL_CTX_set_min_proto_version(NULL, 0)" , ssl_h
 
     puts "\n──── Below is yes for 1.1.0 and later, but isn't documented until 3.0.0 ────"
     # https://github.com/openssl/openssl/blob/OpenSSL_1_1_0/include/openssl/ssl.h#L1159
@@ -56,6 +48,8 @@ unless ENV["PUMA_DISABLE_SSL"]
     puts ''
   end
 end
+
+$srcs = %w[http11_parser.c puma_http11.c] unless has_ssl
 
 if ENV["PUMA_MAKE_WARNINGS_INTO_ERRORS"]
   append_cflags(config_string('WERRORFLAG') || '-Werror')

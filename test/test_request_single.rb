@@ -19,7 +19,7 @@ class TestRequestBase < PumaTest
 
   HTTP_METHODS = SUPPORTED_HTTP_METHODS.sort.product([nil]).to_h.freeze
 
-  USE_IO_PIPE = Puma::IS_OSX && (RUBY_VERSION < '3.0' || !Puma::IS_MRI)
+  USE_IO_PIPE = Puma::IS_OSX && !Puma::IS_MRI
 
   def create_client(request, peer_addr: PEER_ADDR, &blk)
     env = {}

@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-require 'thread'
-
-require_relative 'io_buffer'
 require_relative 'server_plugin_control'
 
 module Puma

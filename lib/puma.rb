@@ -6,8 +6,6 @@ require 'tempfile'
 require 'uri'
 require 'stringio'
 
-require 'thread'
-
 # use require, see https://github.com/puma/puma/pull/2381
 require 'puma/puma_http11'
 

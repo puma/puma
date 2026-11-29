@@ -1,20 +1,13 @@
-#define RSTRING_NOT_MODIFIED 1
-
 #include <ruby.h>
-#include <ruby/version.h>
 #include <ruby/io.h>
-
-#ifdef HAVE_OPENSSL_BIO_H
 
 #include <openssl/bio.h>
 #include <openssl/ssl.h>
+#ifndef HAVE_SSL_CTX_SET_DH_AUTO
 #include <openssl/dh.h>
+#endif
 #include <openssl/err.h>
 #include <openssl/x509.h>
-
-#ifndef SSL_OP_NO_COMPRESSION
-#define SSL_OP_NO_COMPRESSION 0
-#endif
 
 typedef struct {
   BIO* read;
@@ -109,21 +102,10 @@ DH *get_dh2048(void) {
   static unsigned char dh2048_g[] = { 0x02 };
 
   DH *dh;
-#if !(OPENSSL_VERSION_NUMBER < 0x10100005L)
   BIGNUM *p, *g;
-#endif
 
   dh = DH_new();
 
-#if OPENSSL_VERSION_NUMBER < 0x10100005L
-  dh->p = BN_bin2bn(dh2048_p, sizeof(dh2048_p), NULL);
-  dh->g = BN_bin2bn(dh2048_g, sizeof(dh2048_g), NULL);
-
-  if ((dh->p == NULL) || (dh->g == NULL)) {
-    DH_free(dh);
-    return NULL;
-  }
-#else
   p = BN_bin2bn(dh2048_p, sizeof(dh2048_p), NULL);
   g = BN_bin2bn(dh2048_g, sizeof(dh2048_g), NULL);
 
@@ -133,7 +115,6 @@ DH *get_dh2048(void) {
     BN_free(g);
     return NULL;
   }
-#endif
 
   return dh;
 }
@@ -216,12 +197,7 @@ sslctx_alloc(VALUE klass) {
     SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER |
     SSL_MODE_RELEASE_BUFFERS;
 
-#ifdef HAVE_TLS_SERVER_METHOD
   ctx = SSL_CTX_new(TLS_method());
-  // printf("\nctx using TLS_method security_level %d\n", SSL_CTX_get_security_level(ctx));
-#else
-  ctx = SSL_CTX_new(SSLv23_method());
-#endif
   if (!ctx) {
     rb_raise(eError, "SSL_CTX_new");
   }
@@ -241,22 +217,15 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   EVP_PKEY *pkey;
   pem_password_cb *password_cb = NULL;
   const char *password = NULL;
-#ifdef HAVE_SSL_CTX_SET_MIN_PROTO_VERSION
   int min;
-#endif
 #ifndef HAVE_SSL_CTX_SET_DH_AUTO
   DH *dh;
 #endif
-#if OPENSSL_VERSION_NUMBER < 0x10002000L
-  EC_KEY *ecdh;
-#endif
-#ifdef HAVE_SSL_CTX_SET_SESSION_CACHE_MODE
   VALUE reuse, reuse_cache_size, reuse_timeout;
 
   reuse = rb_funcall(mini_ssl_ctx, rb_intern_const("reuse"), 0);
   reuse_cache_size = rb_funcall(mini_ssl_ctx, rb_intern_const("reuse_cache_size"), 0);
   reuse_timeout = rb_funcall(mini_ssl_ctx, rb_intern_const("reuse_timeout"), 0);
-#endif
 
   key = rb_funcall(mini_ssl_ctx, rb_intern_const("key"), 0);
 
@@ -406,7 +375,6 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
 
   ssl_options = SSL_OP_CIPHER_SERVER_PREFERENCE | SSL_OP_SINGLE_ECDH_USE | SSL_OP_NO_COMPRESSION;
 
-#ifdef HAVE_SSL_CTX_SET_MIN_PROTO_VERSION
   if (RTEST(no_tlsv1_1)) {
     min = TLS1_2_VERSION;
   }
@@ -419,19 +387,6 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
 
   SSL_CTX_set_min_proto_version(ctx, min);
 
-#else
-  /* As of 1.0.2f, SSL_OP_SINGLE_DH_USE key use is always on */
-  ssl_options |= SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_SINGLE_DH_USE;
-
-  if (RTEST(no_tlsv1)) {
-    ssl_options |= SSL_OP_NO_TLSv1;
-  }
-  if(RTEST(no_tlsv1_1)) {
-    ssl_options |= SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1;
-  }
-#endif
-
-#ifdef HAVE_SSL_CTX_SET_SESSION_CACHE_MODE
   if (!NIL_P(reuse)) {
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_SERVER);
     if (!NIL_P(reuse_cache_size)) {
@@ -443,7 +398,6 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   } else {
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
   }
-#endif
 
   SSL_CTX_set_options(ctx, ssl_options);
 
@@ -470,20 +424,7 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   }
 #endif
 
-#if OPENSSL_VERSION_NUMBER < 0x10002000L
-  // Remove this case if OpenSSL 1.0.1 (now EOL) support is no longer needed.
-  ecdh = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
-  if (ecdh) {
-    SSL_CTX_set_tmp_ecdh(ctx, ecdh);
-    EC_KEY_free(ecdh);
-  }
-#elif OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-  SSL_CTX_set_ecdh_auto(ctx, 1);
-#endif
-
-  if (NIL_P(verify_mode)) {
-    /* SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL); */
-  } else {
+  if (!NIL_P(verify_mode)) {
     SSL_CTX_set_verify(ctx, NUM2INT(verify_mode), engine_verify_callback);
   }
 
@@ -495,8 +436,6 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   SSL_CTX_set_session_id_context(ctx,
                                  (unsigned char *) RSTRING_PTR(session_id_bytes),
                                  SSL_MAX_SSL_SESSION_ID_LENGTH);
-
-  // printf("\ninitialize end security_level %d\n", SSL_CTX_get_security_level(ctx));
 
 #ifdef HAVE_SSL_CTX_SET_DH_AUTO
   // https://www.openssl.org/docs/man3.0/man3/SSL_CTX_set_dh_auto.html
@@ -531,11 +470,7 @@ VALUE engine_init_server(VALUE self, VALUE sslctx) {
 VALUE engine_init_client(VALUE klass) {
   VALUE obj;
   ms_conn* conn = engine_alloc(klass, &obj);
-#ifdef HAVE_DTLS_METHOD
   conn->ctx = SSL_CTX_new(DTLS_method());
-#else
-  conn->ctx = SSL_CTX_new(DTLSv1_method());
-#endif
   conn->ssl = SSL_new(conn->ctx);
   SSL_set_app_data(conn->ssl, NULL);
   SSL_set_verify(conn->ssl, SSL_VERIFY_NONE, NULL);
@@ -774,11 +709,6 @@ void Init_mini_ssl(VALUE puma) {
   puma = rb_define_module("Puma");
 #endif
 
-  SSL_library_init();
-  OpenSSL_add_ssl_algorithms();
-  SSL_load_error_strings();
-  ERR_load_crypto_strings();
-
   mod = rb_define_module_under(puma, "MiniSSL");
 
   eng = rb_define_class_under(mod, "Engine", rb_cObject);
@@ -795,12 +725,8 @@ void Init_mini_ssl(VALUE puma) {
   /* Version of OpenSSL that Puma was compiled with */
   rb_define_const(mod, "OPENSSL_VERSION", rb_str_new2(OPENSSL_VERSION_TEXT));
 
-#if !defined(LIBRESSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x10100000
   /* Version of OpenSSL that Puma loaded with */
   rb_define_const(mod, "OPENSSL_LIBRARY_VERSION", rb_str_new2(OpenSSL_version(OPENSSL_VERSION)));
-#else
-  rb_define_const(mod, "OPENSSL_LIBRARY_VERSION", rb_str_new2(SSLeay_version(SSLEAY_VERSION)));
-#endif
 
   rb_define_singleton_method(mod, "check", noop, 0);
 
@@ -827,21 +753,3 @@ void Init_mini_ssl(VALUE puma) {
 
   rb_define_method(eng, "ssl_vers_st", engine_ssl_vers_st, 0);
 }
-
-#else
-
-NORETURN(VALUE raise_error(VALUE self));
-
-VALUE raise_error(VALUE self) {
-  rb_raise(rb_eStandardError, "SSL not available in this build");
-}
-
-void Init_mini_ssl(VALUE puma) {
-  VALUE mod;
-
-  mod = rb_define_module_under(puma, "MiniSSL");
-  rb_define_class_under(mod, "SSLError", rb_eStandardError);
-
-  rb_define_singleton_method(mod, "check", raise_error, 0);
-}
-#endif

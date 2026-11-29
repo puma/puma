@@ -25,7 +25,6 @@ module Puma
       @workers = []
       @next_check = Time.now
 
-      @worker_max = [] # keeps track of 'max' stat values
       @pending_phased_restart = false
       @promoted_mold = nil
       @mold = nil
@@ -115,11 +114,6 @@ module Puma
       @config.run_hooks(:before_worker_fork, idx, @log_writer)
 
       pid = fork { worker(idx, master) }
-      if !pid
-        log "! Complete inability to spawn new workers detected"
-        log "! Seppuku is the only choice."
-        exit! 1
-      end
 
       @config.run_hooks(:after_worker_fork, idx, @log_writer)
       pid
@@ -247,7 +241,6 @@ module Puma
     end
 
     def restart
-      @restart = true
       stop
     end
 
@@ -425,13 +418,9 @@ module Puma
 
         if after.size > before.size
           threads = (after - before)
-          if threads.first.respond_to? :backtrace
-            log "! WARNING: Detected #{after.size-before.size} Thread(s) started in app boot:"
-            threads.each do |t|
-              log "! #{t.inspect} - #{t.backtrace ? t.backtrace.first : ''}"
-            end
-          else
-            log "! WARNING: Detected #{after.size-before.size} Thread(s) started in app boot"
+          log "! WARNING: Detected #{after.size-before.size} Thread(s) started in app boot:"
+          threads.each do |t|
+            log "! #{t.inspect} - #{t.backtrace ? t.backtrace.first : ''}"
           end
         end
       else

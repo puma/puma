@@ -158,7 +158,6 @@ module Puma
       max_keep_alive: 999,
       max_threads: Puma.mri? ? 5 : 16,
       min_threads: 0,
-      mode: :http,
       mutate_stdout_and_stderr_to_sync_on_write: true,
       out_of_band: [],
       # Number of seconds for another request within a persistent session.
@@ -221,18 +220,7 @@ module Puma
     end
 
     def initialize_copy(other)
-      @conf        = nil
-      @cli_options = nil
-      @_options     = @_options.dup
-    end
-
-    def flatten
-      dup.flatten!
-    end
-
-    def flatten!
-      @_options = @_options.flatten
-      self
+      @_options = @_options.dup
     end
 
     def puma_default_options(env = ENV)

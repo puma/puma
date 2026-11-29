@@ -1396,4 +1396,24 @@ class TestConfigFileWithFakeEnv < PumaTest
     assert_match(/Use 'after_stopped', 'on_stopped' is deprecated and will be removed in Puma v9/, err)
     assert ran, "on_stopped callback should have run"
   end
+
+  def test_plugin_config_preserves_existing_options
+    plugin_class = Class.new(Puma::Plugin) do
+      def config(dsl)
+        dsl.tag 'from-plugin'
+      end
+    end
+
+    Puma::Plugins.register('config_preserves_options_test', plugin_class)
+    conf = Puma::Configuration.new do |c|
+      c.workers 2
+      c.plugin 'config_preserves_options_test'
+    end
+    conf.clamp
+
+    assert_equal 2, conf.options[:workers]
+    assert_equal 'from-plugin', conf.options[:tag]
+  ensure
+    Puma::Plugins.instance_variable_get(:@plugins).delete('config_preserves_options_test')
+  end
 end

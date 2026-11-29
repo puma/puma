@@ -34,11 +34,7 @@ module Puma
 
       conf = ::Puma::Configuration.new(options, default_options.merge({ events: @events })) do |user_config, file_config, default_config|
         if options.delete(:Verbose)
-          begin
-            require 'rack/commonlogger'  # Rack 1.x
-          rescue LoadError
-            require 'rack/common_logger' # Rack 2 and later
-          end
+          require 'rack/common_logger'
           app = ::Rack::CommonLogger.new(app, STDOUT)
         end
 

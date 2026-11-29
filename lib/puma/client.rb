@@ -6,13 +6,6 @@ require_relative 'client_env'
 require_relative 'null_io'
 require 'tempfile'
 
-if Puma::IS_JRUBY
-  # We have to work around some OpenSSL buffer/io-readiness bugs
-  # so we pull it in regardless of if the user is binding
-  # to an SSL socket
-  require 'openssl'
-end
-
 module Puma
 
   class ConnectionError < RuntimeError; end
@@ -87,13 +80,13 @@ module Puma
     EmptyBody = NullIO.new
 
     attr_reader :env, :to_io, :body, :io, :timeout_at, :ready, :hijacked,
-                :tempfile, :io_buffer, :http_content_length_limit_exceeded,
+                :io_buffer, :http_content_length_limit_exceeded,
                 :requests_served, :error_status_code, :bytes_read
 
     attr_writer :peerip, :http_content_length_limit, :supported_http_methods,
                 :allow_underscore_headers, :continue_callback
 
-    attr_accessor :remote_addr_header, :listener, :env_set_http_version,
+    attr_accessor :remote_addr_header, :env_set_http_version,
                   :reactor_error
 
     def initialize(io, env=nil)
@@ -128,7 +121,6 @@ module Puma
 
       @peerip = nil
       @peer_family = nil
-      @listener = nil
       @remote_addr_header = nil
       @expect_proxy_proto = false
 
@@ -142,7 +134,6 @@ module Puma
       @read_buffer = String.new # rubocop: disable Performance/UnfreezeString
     end
 
-    # Remove in Puma 7?
     def closed?
       @to_io.closed?
     end

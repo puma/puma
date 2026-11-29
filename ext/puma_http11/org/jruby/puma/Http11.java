@@ -17,8 +17,6 @@ import org.jruby.exceptions.RaiseException;
 
 import org.jruby.util.ByteList;
 
-import java.util.Arrays;
-
 import static java.util.Arrays.stream;
 
 /**
