@@ -1022,6 +1022,26 @@ class TestPumaServer < PumaTest
     assert_equal "hello", response.body
   end
 
+  def test_response_connection_close_is_honored
+    server_run do |env|
+      if env["PATH_INFO"] == "/first"
+        [200, { "connection" => "close" }, ["one"]]
+      else
+        [200, {}, ["two"]]
+      end
+    end
+
+    socket = send_http "GET /first HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    first = socket.read_response
+    assert_equal "one", first.body
+    assert_equal 1, first.headers.count { |header| header == "connection: close" }
+
+    socket << "GET /second HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_raises(EOFError, Errno::ECONNRESET, Errno::EPIPE) do
+      refute_includes socket.read_response(timeout: 1).body.to_s, "two"
+    end
+  end
+
   def test_http_11_keep_alive_without_body
     server_run { [204, {}, []] }
 
