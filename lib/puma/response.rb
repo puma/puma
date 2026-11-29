@@ -170,7 +170,7 @@ module Puma
               array_body.is_a?(Array)
             body = array_body.compact
             content_length = body.sum(&:bytesize)
-          elsif res_body.is_a?(File)
+          elsif res_body.is_a?(File) && res_body.respond_to?(:size)
             body = res_body
             content_length = body.size
           elsif res_body.respond_to?(:to_path) && (fn = res_body.to_path) &&
@@ -245,7 +245,7 @@ module Puma
         return :async
       end
 
-      fast_write_response socket, body, io_buffer, chunked, content_length.to_i
+      fast_write_response socket, body, io_buffer, chunked, content_length
 
       # if we're shutting down, close keep_alive connections
       !shutting_down? && keep_alive ? :keep_alive : :close
@@ -292,11 +292,11 @@ module Puma
     # @param body [Enumerable, File] the body object
     # @param io_buffer [Puma::IOBuffer] contains headers
     # @param chunked [Boolean]
-    # @param content_length [Integer]
+    # @param content_length [Integer, nil]
     # @raise [ConnectionError]
     #
     def fast_write_response(socket, body, io_buffer, chunked, content_length)
-      if body.is_a?(::File)
+      if body.is_a?(::File) && content_length && body.respond_to?(:read)
         if content_length <= IO_BODY_MAX
           io_buffer.write body.read(content_length)
           fast_write_str socket, io_buffer.read_and_reset

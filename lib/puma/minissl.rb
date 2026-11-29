@@ -225,8 +225,6 @@ module Puma
         @socket.peeraddr
       end
 
-      # OpenSSL is loaded in `MiniSSL::ContextBuilder` when
-      # `MiniSSL::Context#verify_mode` is not `VERIFY_NONE`.
       # When `VERIFY_NONE`, `MiniSSL::Engine#peercert` is nil, regardless of
       # whether the client sends a cert.
       # @return [OpenSSL::X509::Certificate, nil]
@@ -237,6 +235,7 @@ module Puma
         raw = @engine.peercert
         return nil unless raw
 
+        require 'openssl'
         @peercert = OpenSSL::X509::Certificate.new raw
       end
     end

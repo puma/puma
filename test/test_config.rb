@@ -9,6 +9,12 @@ require 'rack'
 class TestConfigFile < PumaTest
   parallelize_me!
 
+  def test_default_mode
+    conf = Puma::Configuration.new
+    conf.clamp
+    assert_equal :http, conf.options[:mode]
+  end
+
   def test_default_max_threads
     max_threads = 16
     max_threads = 5 if RUBY_ENGINE.nil? || RUBY_ENGINE == 'ruby'

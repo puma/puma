@@ -9,6 +9,10 @@
 #include <openssl/err.h>
 #include <openssl/x509.h>
 
+#ifndef SSL_OP_NO_COMPRESSION
+#define SSL_OP_NO_COMPRESSION 0
+#endif
+
 typedef struct {
   BIO* read;
   BIO* write;
@@ -102,10 +106,21 @@ DH *get_dh2048(void) {
   static unsigned char dh2048_g[] = { 0x02 };
 
   DH *dh;
+#if OPENSSL_VERSION_NUMBER >= 0x10100005L
   BIGNUM *p, *g;
+#endif
 
   dh = DH_new();
+  if (dh == NULL) return NULL;
 
+#if OPENSSL_VERSION_NUMBER < 0x10100005L
+  dh->p = BN_bin2bn(dh2048_p, sizeof(dh2048_p), NULL);
+  dh->g = BN_bin2bn(dh2048_g, sizeof(dh2048_g), NULL);
+  if (dh->p == NULL || dh->g == NULL) {
+    DH_free(dh);
+    return NULL;
+  }
+#else
   p = BN_bin2bn(dh2048_p, sizeof(dh2048_p), NULL);
   g = BN_bin2bn(dh2048_g, sizeof(dh2048_g), NULL);
 
@@ -115,6 +130,7 @@ DH *get_dh2048(void) {
     BN_free(g);
     return NULL;
   }
+#endif
 
   return dh;
 }
@@ -197,7 +213,11 @@ sslctx_alloc(VALUE klass) {
     SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER |
     SSL_MODE_RELEASE_BUFFERS;
 
+#ifdef HAVE_TLS_SERVER_METHOD
   ctx = SSL_CTX_new(TLS_method());
+#else
+  ctx = SSL_CTX_new(SSLv23_method());
+#endif
   if (!ctx) {
     rb_raise(eError, "SSL_CTX_new");
   }
@@ -210,22 +230,32 @@ VALUE
 sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   SSL_CTX* ctx;
   int ssl_options, private_key_result;
-  VALUE key, cert, ca, verify_mode, ssl_cipher_filter, ssl_ciphersuites, no_tlsv1, no_tlsv1_1,
+#ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
+  VALUE ssl_ciphersuites;
+#endif
+  VALUE key, cert, ca, verify_mode, ssl_cipher_filter, no_tlsv1, no_tlsv1_1,
     verification_flags, session_id_bytes, cert_pem, key_pem, key_password_command, key_password;
   BIO *bio;
   X509 *x509 = NULL;
   EVP_PKEY *pkey;
   pem_password_cb *password_cb = NULL;
   const char *password = NULL;
+#ifdef HAVE_SSL_CTX_SET_MIN_PROTO_VERSION
   int min;
+#endif
 #ifndef HAVE_SSL_CTX_SET_DH_AUTO
   DH *dh;
 #endif
+#if OPENSSL_VERSION_NUMBER < 0x10002000L
+  EC_KEY *ecdh;
+#endif
+#ifdef HAVE_SSL_CTX_SET_SESSION_CACHE_MODE
   VALUE reuse, reuse_cache_size, reuse_timeout;
 
   reuse = rb_funcall(mini_ssl_ctx, rb_intern_const("reuse"), 0);
   reuse_cache_size = rb_funcall(mini_ssl_ctx, rb_intern_const("reuse_cache_size"), 0);
   reuse_timeout = rb_funcall(mini_ssl_ctx, rb_intern_const("reuse_timeout"), 0);
+#endif
 
   key = rb_funcall(mini_ssl_ctx, rb_intern_const("key"), 0);
 
@@ -243,7 +273,9 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
 
   ssl_cipher_filter = rb_funcall(mini_ssl_ctx, rb_intern_const("ssl_cipher_filter"), 0);
 
+#ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
   ssl_ciphersuites = rb_funcall(mini_ssl_ctx, rb_intern_const("ssl_ciphersuites"), 0);
+#endif
 
   no_tlsv1 = rb_funcall(mini_ssl_ctx, rb_intern_const("no_tlsv1"), 0);
 
@@ -375,6 +407,7 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
 
   ssl_options = SSL_OP_CIPHER_SERVER_PREFERENCE | SSL_OP_SINGLE_ECDH_USE | SSL_OP_NO_COMPRESSION;
 
+#ifdef HAVE_SSL_CTX_SET_MIN_PROTO_VERSION
   if (RTEST(no_tlsv1_1)) {
     min = TLS1_2_VERSION;
   }
@@ -386,7 +419,17 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   }
 
   SSL_CTX_set_min_proto_version(ctx, min);
+#else
+  ssl_options |= SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_SINGLE_DH_USE;
+  if (RTEST(no_tlsv1)) {
+    ssl_options |= SSL_OP_NO_TLSv1;
+  }
+  if (RTEST(no_tlsv1_1)) {
+    ssl_options |= SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1;
+  }
+#endif
 
+#ifdef HAVE_SSL_CTX_SET_SESSION_CACHE_MODE
   if (!NIL_P(reuse)) {
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_SERVER);
     if (!NIL_P(reuse_cache_size)) {
@@ -398,6 +441,7 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   } else {
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
   }
+#endif
 
   SSL_CTX_set_options(ctx, ssl_options);
 
@@ -416,12 +460,22 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
     SSL_CTX_set_cipher_list(ctx, "HIGH:!aNULL@STRENGTH");
   }
 
-#if HAVE_SSL_CTX_SET_CIPHERSUITES
+#ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
   // Only override OpenSSL default ciphersuites if config option is supplied.
   if (!NIL_P(ssl_ciphersuites)) {
     StringValue(ssl_ciphersuites);
     SSL_CTX_set_ciphersuites(ctx, RSTRING_PTR(ssl_ciphersuites));
   }
+#endif
+
+#if OPENSSL_VERSION_NUMBER < 0x10002000L
+  ecdh = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
+  if (ecdh) {
+    SSL_CTX_set_tmp_ecdh(ctx, ecdh);
+    EC_KEY_free(ecdh);
+  }
+#elif OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+  SSL_CTX_set_ecdh_auto(ctx, 1);
 #endif
 
   if (!NIL_P(verify_mode)) {
@@ -470,7 +524,11 @@ VALUE engine_init_server(VALUE self, VALUE sslctx) {
 VALUE engine_init_client(VALUE klass) {
   VALUE obj;
   ms_conn* conn = engine_alloc(klass, &obj);
+#ifdef HAVE_DTLS_METHOD
   conn->ctx = SSL_CTX_new(DTLS_method());
+#else
+  conn->ctx = SSL_CTX_new(DTLSv1_method());
+#endif
   conn->ssl = SSL_new(conn->ctx);
   SSL_set_app_data(conn->ssl, NULL);
   SSL_set_verify(conn->ssl, SSL_VERIFY_NONE, NULL);
@@ -709,6 +767,13 @@ void Init_mini_ssl(VALUE puma) {
   puma = rb_define_module("Puma");
 #endif
 
+#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+  SSL_library_init();
+  OpenSSL_add_ssl_algorithms();
+  SSL_load_error_strings();
+  ERR_load_crypto_strings();
+#endif
+
   mod = rb_define_module_under(puma, "MiniSSL");
 
   eng = rb_define_class_under(mod, "Engine", rb_cObject);
@@ -726,7 +791,11 @@ void Init_mini_ssl(VALUE puma) {
   rb_define_const(mod, "OPENSSL_VERSION", rb_str_new2(OPENSSL_VERSION_TEXT));
 
   /* Version of OpenSSL that Puma loaded with */
+#if !defined(LIBRESSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x10100000L
   rb_define_const(mod, "OPENSSL_LIBRARY_VERSION", rb_str_new2(OpenSSL_version(OPENSSL_VERSION)));
+#else
+  rb_define_const(mod, "OPENSSL_LIBRARY_VERSION", rb_str_new2(SSLeay_version(SSLEAY_VERSION)));
+#endif
 
   rb_define_singleton_method(mod, "check", noop, 0);
 

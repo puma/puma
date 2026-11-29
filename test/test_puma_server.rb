@@ -110,6 +110,26 @@ class TestPumaServer < PumaTest
     tf&.close
   end
 
+  def test_file_body_without_read
+    file = tempfile_create("enumerable_body", "first\nsecond\n")
+    file.singleton_class.undef_method(:read)
+    server_run { [200, {}, file] }
+
+    response = send_http_read_response
+    assert_equal "HTTP/1.1 200 OK", response.status
+    assert_equal "first\nsecond\n", response.body
+  end
+
+  def test_file_body_without_size_or_path
+    file = tempfile_create("unsized_body", "first\nsecond\n")
+    file.singleton_class.undef_method(:size, :to_path)
+    server_run { [200, {}, file] }
+
+    response = send_http_read_response
+    assert_equal "HTTP/1.1 200 OK", response.status
+    assert_equal "first\nsecond\n", response.decode_body
+  end
+
   def test_file_to_path
     random_bytes = SecureRandom.random_bytes(4096 * 32)
 

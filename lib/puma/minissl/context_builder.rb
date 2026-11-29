@@ -66,12 +66,8 @@ module Puma
         if params['verify_mode']
           ctx.verify_mode = case params['verify_mode']
                             when "peer"
-                              # needed for Puma::MiniSSL::Socket#peercert, env['puma.peercert']
-                              require 'openssl'
                               MiniSSL::VERIFY_PEER
                             when "force_peer"
-                              # needed for Puma::MiniSSL::Socket#peercert, env['puma.peercert']
-                              require 'openssl'
                               MiniSSL::VERIFY_PEER | MiniSSL::VERIFY_FAIL_IF_NO_PEER_CERT
                             when "none"
                               MiniSSL::VERIFY_NONE

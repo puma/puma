@@ -119,6 +119,27 @@ jobs:
       - name: compile
         run: bundle exec rake compile
 
+      - name: Build and load MiniSSL with OpenSSL 1.0.2u
+        if: matrix.os == 'ubuntu-24.04' && matrix.ruby == '3.4'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output openssl.tar.gz https://archive.debian.org/debian/pool/main/o/openssl1.0/openssl1.0_1.0.2u.orig.tar.gz
+          echo 'ecd0c6ffb493dd06707d38b14bb4d8c2288bb7033735606569d8f90f89669d16  openssl.tar.gz' | sha256sum --check
+          tar xf openssl.tar.gz
+          cd openssl-1.0.2u
+          ./config -fPIC no-shared no-asm
+          make -s -j2 build_libs
+          openssl_dir=$PWD
+          mkdir ../puma-openssl-1.0.2 && cd ../puma-openssl-1.0.2
+          ruby "$GITHUB_WORKSPACE/ext/puma_http11/extconf.rb" --with-openssl-include="$openssl_dir/include" --with-openssl-lib="$openssl_dir"
+          make
+          ruby -r./puma_http11 -e '
+            ssl = Puma::MiniSSL
+            abort ssl::OPENSSL_VERSION unless ssl::OPENSSL_VERSION.start_with?("OpenSSL 1.0.2u ")
+            abort ssl::OPENSSL_LIBRARY_VERSION unless ssl::OPENSSL_LIBRARY_VERSION == ssl::OPENSSL_VERSION
+            ssl::Engine.client
+          '
+
       - name: Use yjit
         if: matrix.yjit == ' yjit'
         shell: bash
