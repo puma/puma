@@ -550,7 +550,14 @@ module Puma
           elsif !te_valid
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
-          @env.delete TRANSFER_ENCODING2
+          # Chunked framing is removed here. compress, deflate, and gzip are
+          # accepted but not decoded, so the app still needs those names.
+          undecoded = te_ary[0..-2]
+          if undecoded.empty?
+            @env.delete TRANSFER_ENCODING2
+          else
+            @env[TRANSFER_ENCODING2] = undecoded.join(", ")
+          end
           return setup_chunked_body parser_body
         elsif te_lwr == CHUNKED
           @env.delete TRANSFER_ENCODING2
