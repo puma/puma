@@ -96,6 +96,24 @@ class TestResponseHeader < PumaTest
     assert_match(/HTTP\/1.0 200 OK\r\ncontent-length: 500\r\n\r\n/, data)
   end
 
+  def test_content_length_must_be_an_integer
+    server_run app: ->(_) { [200, { "Content-Length" => "2abc" }, ["hello"]] }
+    data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    assert_includes data, "content-length: 5\r\n"
+    assert_includes data, "hello"
+    refute_includes data, "content-length: 2\r\n"
+  end
+
+  def test_content_length_may_be_an_array_of_one_string
+    server_run app: ->(_) { [200, { "Content-Length" => ["5"] }, ["hello"]] }
+    data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    refute_match(/HTTP\/1\.1 500/, data)
+    assert_includes data, "content-length: 5\r\n"
+    assert_includes data, "hello"
+  end
+
   def assert_ignore_header(name, value, opts={})
     header = { name => value }
 
