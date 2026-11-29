@@ -638,6 +638,25 @@ class TestPumaServer < PumaTest
     assert_equal ["connection: close", "content-length: 4242"], response.headers
   end
 
+  def test_205_does_not_advertise_a_body
+    server_run do |env|
+      if env["PATH_INFO"] == "/reset"
+        [205, { "content-length" => "5" }, ["hello"]]
+      else
+        [200, {}, ["next"]]
+      end
+    end
+
+    socket = send_http "GET /reset HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    reset = socket.read_response
+    assert_equal "HTTP/1.1 205 #{STATUS_CODES[205]}", reset.status
+    refute_includes reset.headers, "content-length: 5"
+    refute_includes reset, "hello"
+
+    socket << "GET /next HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_equal "next", socket.read_response.body
+  end
+
   def test_status_hook_fires_when_server_changes_states
 
     states = []
