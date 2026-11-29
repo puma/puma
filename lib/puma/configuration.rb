@@ -364,7 +364,7 @@ module Puma
             block.call arg
           end
         rescue => e
-          handle_hook_error e, key, log_writer
+          handle_hook_error e, key, log_writer, hook_options[:called_as]
         end
       end
     end
@@ -405,11 +405,11 @@ module Puma
 
     private
 
-    def handle_hook_error(e, key, log_writer)
+    def handle_hook_error(e, key, log_writer, display_name = nil)
       if (handler = options[:hook_error_handler])
         handler.call(e, key)
       else
-        log_writer.log "WARNING hook #{key} failed with exception (#{e.class}) #{e.message}"
+        log_writer.log "WARNING hook #{display_name || key} failed with exception (#{e.class}) #{e.message}"
         log_writer.debug e.backtrace.join("\n")
       end
     end
@@ -529,11 +529,12 @@ module Puma
         options.all_of(hook).each do |hook_options|
           next unless hook_options[:cluster_only]
 
+          name = hook_options[:called_as] || hook
           log_writer.log(<<~MSG.tr("\n", " "))
-            Warning: The code in the `#{hook}` block will not execute
-            in the current Puma configuration. The `#{hook}` block only
+            Warning: The code in the `#{name}` block will not execute
+            in the current Puma configuration. The `#{name}` block only
             executes in Puma's cluster mode. To fix this, either remove the
-            `#{hook}` call or increase Puma's worker count above zero.
+            `#{name}` call or increase Puma's worker count above zero.
           MSG
         end
       end
