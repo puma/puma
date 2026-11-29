@@ -525,7 +525,8 @@ module Puma
 
       @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
 
-      if @env[HTTP_EXPECT] == CONTINUE
+      # HTTP/1.0 must not be sent a 1xx response. Ignore Expect there.
+      if @env[HTTP_EXPECT] == CONTINUE && @env[SERVER_PROTOCOL] == HTTP_11
         if @continue_callback && (response = @continue_callback.call(@env))
           reject_continue response
         end
