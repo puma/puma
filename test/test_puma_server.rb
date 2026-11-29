@@ -1120,6 +1120,33 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
   end
 
+  def test_higher_http_minor_version_is_handled_as_http_11
+    server_run(environment: :production) { [200, {}, ["ok"]] }
+
+    with_host = send_http_read_response "GET / HTTP/1.2\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_equal "HTTP/1.1 200 OK", with_host.status
+    assert_includes with_host, "ok"
+
+    without_host = send_http_read_response "GET / HTTP/1.2\r\nConnection: close\r\n\r\n"
+    assert_equal "HTTP/1.1 400 Bad Request", without_host.status
+  end
+
+  def test_http_version_must_be_one_digit_on_each_side
+    server_run(environment: :production) { [200, {}, ["ok"]] }
+
+    ["HTTP/1.10", "HTTP/01.1"].each do |version|
+      response = send_http("GET / #{version}\r\nHost: test.com\r\nConnection: close\r\n\r\n").read_response
+      assert_equal "HTTP/1.0 400 Bad Request", response.status
+    end
+  end
+
+  def test_unsupported_http_major_version_is_505
+    server_run(environment: :production) { [200, {}, ["ok"]] }
+
+    response = send_http_read_response "GET / HTTP/2.0\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_equal "HTTP/1.0 505 HTTP Version Not Supported", response.status
+  end
+
   def test_Expect_100_continue_callback_false_sends_continue
     seen = Queue.new
     callback = ->(env) { seen << env; false }
