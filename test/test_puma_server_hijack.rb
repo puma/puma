@@ -141,6 +141,24 @@ class TestPumaServerHijack < PumaTest
     assert_equal echo_msg, sock.sysread(256)
   end
 
+  def test_101_without_hijack_has_no_body
+    server_run do |env|
+      if env['PATH_INFO'] == '/switch'
+        [101, { 'upgrade' => 'websocket' }, ['hello']]
+      else
+        [200, {}, ['next']]
+      end
+    end
+
+    socket = send_http "GET /switch HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    switching = socket.read_response
+    assert_equal "HTTP/1.1 101 Switching Protocols", switching.status
+    refute_includes switching.to_s, 'hello'
+
+    socket << "GET /next HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_equal 'next', socket.read_response.body
+  end
+
   def test_http_10_header_with_content_length
     body_parts = ['abc', 'de']
 
