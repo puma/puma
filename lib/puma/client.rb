@@ -4,6 +4,7 @@ require_relative 'detect'
 require_relative 'io_buffer'
 require_relative 'client_env'
 require_relative 'null_io'
+require 'stringio'
 require 'tempfile'
 
 if Puma::IS_JRUBY
@@ -113,6 +114,7 @@ module Puma
       @body_read_start = nil
       @buffer = nil
       @tempfile = nil
+      @memory_body = false
 
       @timeout_at = nil
 
@@ -711,10 +713,10 @@ module Puma
       @prev_chunk = ""
       @excess_cr = 0
 
-      @body = Tempfile.create(Const::PUMA_TMP_BASE)
-      File.unlink @body.path unless IS_WINDOWS
-      @body.binmode
-      @tempfile = @body
+      # Same threshold as Content-Length: keep the body in memory until it
+      # grows past MAX_BODY. Headers alone must not create a tempfile.
+      @body = StringIO.new("".b)
+      @memory_body = true
       @chunked_content_length = 0
 
       if decode_chunk(body)
@@ -725,11 +727,29 @@ module Puma
 
     # @version 5.0.0
     def write_chunk(str)
-      if @http_content_length_limit&.< @chunked_content_length + str.bytesize
+      next_size = @chunked_content_length + str.bytesize
+      if @http_content_length_limit&.< next_size
         raise_above_http_content_limit
       end
 
+      spill_chunked_body if @memory_body && next_size > MAX_BODY
+
       @chunked_content_length += @body.write(str)
+    end
+
+    # Copy the in-memory chunked body to a tempfile once it exceeds MAX_BODY.
+    # rack.input already points at the StringIO when the size was not known
+    # up front, so the env has to follow the new object.
+    def spill_chunked_body
+      buffered = @body.string
+      file = Tempfile.create(Const::PUMA_TMP_BASE)
+      File.unlink file.path unless IS_WINDOWS
+      file.binmode
+      file.write(buffered) unless buffered.empty?
+      @tempfile = file
+      @memory_body = false
+      @body = file
+      @env[RACK_INPUT] = file
     end
 
     def decode_chunk(chunk)
@@ -780,7 +800,14 @@ module Puma
           len = chunk_hex.to_i(16)
           if len == 0
             @in_last_chunk = true
-            @body.rewind
+            # An empty chunked body is not a body, matching Content-Length: 0.
+            if @chunked_content_length == 0
+              @body = EmptyBody
+              @memory_body = false
+              @env[RACK_INPUT] = EmptyBody
+            else
+              @body.rewind
+            end
             return finish_last_chunk(io.read)
           end
 
