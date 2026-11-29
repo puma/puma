@@ -560,6 +560,27 @@ class TestPumaServer < PumaTest
     assert_match(/Puma caught this error.+Puma::ThreadPool::ForceShutdown/, response)
   end
 
+  def test_force_shutdown_after_defaults_to_thirty_seconds
+    assert_equal 30, Puma::Configuration::DEFAULTS[:force_shutdown_after]
+    assert_equal 30, @server.options[:force_shutdown_after]
+  end
+
+  # A request that never returns used to hold single-mode shutdown open,
+  # because the default was to wait forever (puma#3569, puma#4119).
+  def test_shutdown_does_not_wait_on_a_request_that_never_finishes
+    started = Queue.new
+    server_run(force_shutdown_after: 1, pool_shutdown_grace_time: 0) do
+      started << true
+      sleep 30
+      [200, {}, ["ok"]]
+    end
+
+    send_http GET_10
+    started.pop
+    @server.stop
+    assert @server.thread.join(4), "shutdown waited on a request that never finished"
+  end
+
   def test_prints_custom_error
     re = lambda { |err| [302, {'Content-Type' => 'text', 'Location' => 'foo.html'}, ['302 found']] }
     server_run(lowlevel_error_handler: re) { raise "don't leak me bro" }
