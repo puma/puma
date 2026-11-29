@@ -438,6 +438,14 @@ module Puma
     end
     private :request_has_close?
 
+    def response_has_close?(value)
+      items = value.is_a?(::Array) ? value : value.to_s.split(NEWLINE)
+      items.any? do |item|
+        item.to_s.downcase.split(",").any? { |option| option.strip == CLOSE }
+      end
+    end
+    private :response_has_close?
+
     # Processes and write headers to the IOBuffer.
     # @param env [Hash] see Puma::Client#env, from request
     # @param status [Integer] the status returned by the Rack application
@@ -518,6 +526,13 @@ module Puma
           next
         when BANNED_HEADER_KEY
           next
+        when "connection"
+          # The header is still written below. Remember it so the close line
+          # added for HTTP/1.1 is not written a second time.
+          if response_has_close?(vs)
+            resp_info[:keep_alive] = false
+            resp_info[:app_sent_close] = true
+          end
         end
 
         ary = if vs.is_a?(::Array) && !vs.empty?
@@ -543,7 +558,7 @@ module Puma
       # Only set the header if we're doing something which is not the default
       # for this protocol version
       if http_11
-        io_buffer << CONNECTION_CLOSE if !resp_info[:keep_alive]
+        io_buffer << CONNECTION_CLOSE if !resp_info[:keep_alive] && !resp_info[:app_sent_close]
       else
         io_buffer << CONNECTION_KEEP_ALIVE if resp_info[:keep_alive]
       end
