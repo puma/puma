@@ -1120,6 +1120,21 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
   end
 
+  def test_http_10_expect_continue_is_ignored
+    body = nil
+    server_run do |env|
+      body = env["rack.input"].read
+      [200, {}, ["ok"]]
+    end
+
+    response = send_http_read_all "POST / HTTP/1.0\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\nhello"
+
+    refute_includes response, "100 Continue"
+    assert_includes response, "HTTP/1.0 200 OK"
+    assert_includes response, "ok"
+    assert_equal "hello", body
+  end
+
   def test_Expect_100_continue_callback_false_sends_continue
     seen = Queue.new
     callback = ->(env) { seen << env; false }
