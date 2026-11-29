@@ -538,6 +538,13 @@ module Puma
 
       te = @env[TRANSFER_ENCODING2]
       if te
+        # HTTP/1.0 has no transfer-encoding. The framing is faulty.
+        if @env[SERVER_PROTOCOL] == "HTTP/1.0"
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "Transfer-Encoding is not supported for HTTP/1.0"
+        end
+
         te_lwr = te.downcase
         if te.include? ','
           te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
