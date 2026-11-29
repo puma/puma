@@ -738,6 +738,33 @@ class TestConfigFile < PumaTest
     assert_match expected, log_writer.stdout.string
   end
 
+  def test_on_alias_hook_error_uses_the_configured_name
+    out, _ = capture_io do
+      conf = Puma::Configuration.new do |c|
+        c.on_worker_boot do
+          raise RuntimeError, 'Error from hook'
+        end
+      end
+      conf.clamp
+      log_writer = Puma::LogWriter.strings
+
+      conf.run_hooks(:before_worker_boot, 0, log_writer)
+      assert_match(/WARNING hook on_worker_boot failed with exception \(RuntimeError\) Error from hook/, log_writer.stdout.string)
+    end
+    assert_match(/The code in the `on_worker_boot` block will not execute/, out)
+
+    conf = Puma::Configuration.new do |c|
+      c.before_worker_boot do
+        raise RuntimeError, 'Error from hook'
+      end
+    end
+    conf.clamp
+    log_writer = Puma::LogWriter.strings
+
+    conf.run_hooks(:before_worker_boot, 0, log_writer)
+    assert_match(/WARNING hook before_worker_boot failed with exception \(RuntimeError\) Error from hook/, log_writer.stdout.string)
+  end
+
   def test_hook_error_handler_replaces_default_logging
     seen = []
     conf = hook_error_conf ->(err, hook) { seen << [err.message, hook] }
