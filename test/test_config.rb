@@ -412,6 +412,22 @@ class TestConfigFile < PumaTest
     assert_match(/:3000$/, conf.options[:binds].first)
   end
 
+  def test_plugin_with_config_keeps_the_files_settings
+    Puma::Plugins.register 'test_config_hook', Class.new(Puma::Plugin) {
+      def config(dsl)
+        dsl.workers 2
+      end
+    }
+
+    conf = Puma::Configuration.new(config_files: ['test/config/plugin_with_config.rb'])
+    conf.clamp
+
+    assert_equal 5, conf.options[:min_threads]
+    assert_equal 5, conf.options[:max_threads]
+    assert_match(/:3001$/, conf.options[:binds].first)
+    assert_equal 2, conf.options[:workers]
+  end
+
   def test_parameters_overwrite_files
     conf = Puma::Configuration.new(config_files: ['test/config/settings.rb']) do |c|
       c.port 3030
