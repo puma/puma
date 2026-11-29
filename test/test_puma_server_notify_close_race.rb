@@ -129,6 +129,36 @@ class TestPumaServerNotifyCloseRace < PumaTest
     refute_includes @log_writer.stderr.string, 'notify_safely error'
   end
 
+  def test_notify_safely_does_not_log_a_close_race
+    server = make_server
+    notify = Object.new
+    def notify.closed?
+      false
+    end
+    def notify.write_nonblock(*)
+      raise IOError, "stream closed in another thread"
+    end
+    server.instance_variable_set :@notify, notify
+
+    server.send(:notify_safely, Puma::Const::STOP_COMMAND)
+
+    refute_includes @log_writer.stderr.string, "notify_safely error"
+  end
+
+  def test_notify_safely_logs_an_unexpected_error
+    server = make_server
+    notify = Object.new
+    def notify.closed?
+      false
+    end
+    server.instance_variable_set :@notify, notify
+
+    server.send(:notify_safely, Puma::Const::STOP_COMMAND)
+
+    assert_includes @log_writer.stderr.string, "notify_safely error"
+    assert_includes @log_writer.stderr.string, "NoMethodError"
+  end
+
   # Stress test: many cycles of run + concurrent notify_safely + stop.
   # On platforms where MRI's buffered-IO close-vs-write race fires
   # (puma#3677), Server#stop's join would hang inside handle_servers'
