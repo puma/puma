@@ -427,14 +427,19 @@ module Puma
       @options[:environment] = environment
     end
 
-    # How long to wait for threads to stop when shutting them down.
-    # Specifying `:immediately` will cause Puma to kill the threads immediately.
-    # Otherwise the value is the number of seconds to wait.
+    # How long to wait for threads to finish a request during shutdown.
+    # After this many seconds, Puma raises +ForceShutdown+ in threads that
+    # are still reading a request or inside the application, waits a short
+    # grace period, then kills any thread still running. A client holding a
+    # streaming response open cannot keep the process alive (puma#3569).
+    #
+    # +:immediately+ starts that sequence right away. +:forever+ waits with
+    # no limit, which is the previous default.
     #
     # Puma always waits a few seconds after killing a thread for it to try
-    # to finish up its work, even in `:immediately` mode.
+    # to finish up its work, even in +:immediately+ mode.
     #
-    # The default is +:forever+.
+    # The default is 30 seconds, the same as +worker_shutdown_timeout+.
     #
     # @example
     #   force_shutdown_after 30

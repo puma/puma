@@ -25,7 +25,7 @@ Any of the following will cause a Puma server to perform a hot restart:
 
 ### Client experience
 
-* All platforms: clients with an in-flight request are served responses before the connection is closed gracefully. Puma gracefully disconnects any idle HTTP persistent connections before restarting.
+* All platforms: clients with an in-flight request are served responses before the connection is closed gracefully. Puma gracefully disconnects any idle HTTP persistent connections before restarting. A request still running after `force_shutdown_after` (30 seconds by default) is stopped, so a streaming client cannot hold a restart open. Set `force_shutdown_after :forever` to wait with no limit.
 * On MRI or TruffleRuby on Linux and BSD: Clients who connect just before the server restarts may experience increased latency while the server stops and starts again, but their connections will not be closed prematurely.
 * On Windows and JRuby: Clients who connect just before a restart may experience "connection reset" errors.
 
