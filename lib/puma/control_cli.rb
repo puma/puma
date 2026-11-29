@@ -239,6 +239,11 @@ module Puma
         message "Command #{@command} sent success"
         message response.last if PRINTABLE_COMMANDS.include?(@command)
       end
+    rescue Errno::ECONNREFUSED, Errno::ENOENT
+      # A closed control port or a missing control socket means the server
+      # is down. Other commands keep the system error.
+      raise 'Puma is not running' if @command == 'status'
+      raise
     ensure
       server ||= ssl
       if server
