@@ -134,7 +134,6 @@ module Puma
 
     def _load_from(path)
       if path
-        @path = path
         instance_eval(File.read(path), path, 1)
       end
     ensure
@@ -144,7 +143,6 @@ module Puma
     def _offer_plugins
       @plugins.each do |o|
         if o.respond_to? :config
-          @options.shift
           o.config self
         end
       end
@@ -1225,7 +1223,6 @@ module Puma
     #
     # @note Cluster mode only.
     # @note This is incompatible with +preload_app!+.
-    # @note This is only supported for RubyGems 2.2+.
     #
     # @example
     #   prune_bundler
@@ -1266,7 +1263,7 @@ module Puma
     # @example
     #   extra_runtime_dependencies ['puma_worker_killer', 'puma-heroku']
     #
-    # @see Puma::Launcher#extra_runtime_deps_directories
+    # @see Puma::Launcher::BundlePruner#extra_runtime_deps_paths
     #
     def extra_runtime_dependencies(answer = [])
       @options[:extra_runtime_dependencies] = Array(answer)
@@ -1317,7 +1314,7 @@ module Puma
     # @example
     #   worker_timeout 60
     #
-    # @see Puma::Cluster::Worker#ping_timeout
+    # @see Puma::Cluster::WorkerHandle#ping_timeout
     #
     def worker_timeout(timeout)
       timeout = Integer(timeout)
@@ -1339,7 +1336,7 @@ module Puma
     # @example
     #   worker_boot_timeout 60
     #
-    # @see Puma::Cluster::Worker#ping_timeout
+    # @see Puma::Cluster::WorkerHandle#ping_timeout
     #
     def worker_boot_timeout(timeout)
       @options[:worker_boot_timeout] = Integer(timeout)
@@ -1354,7 +1351,7 @@ module Puma
     # @example
     #   worker_shutdown_timeout 90
     #
-    # @see Puma::Cluster::Worker#term
+    # @see Puma::Cluster::WorkerHandle#term
     #
     def worker_shutdown_timeout(timeout)
       @options[:worker_shutdown_timeout] = Integer(timeout)
@@ -1448,7 +1445,7 @@ module Puma
     # @note Interpreters with forking support only.
     #
     # @see Puma::Server#handle_servers
-    # @see Puma::ThreadPool#wait_for_less_busy_worker
+    # @see Puma::ClusterAcceptLoopDelay
     #
     def wait_for_less_busy_worker(val=0.005)
       @options[:wait_for_less_busy_worker] = val.to_f

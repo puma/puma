@@ -16,12 +16,10 @@ module PumaGemManifest
 
   NOT_SHIPPED = %w[
     .agents/**/*
-    .codeclimate.yml
     .gitattributes
     .github/**/*
     .gitignore
     .rubocop.yml
-    .rubocop_todo.yml
     CODE_OF_CONDUCT.md
     CONTRIBUTING.md
     GOVERNANCE.md

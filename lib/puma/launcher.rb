@@ -63,8 +63,7 @@ module Puma
 
       @events = launcher_args[:events] || Events.new
 
-      @argv = launcher_args[:argv] || []
-      @original_argv = @argv.dup
+      @original_argv = (launcher_args[:argv] || []).dup
 
       ## End minimal initialization
 
@@ -103,7 +102,6 @@ module Puma
         unsupported "worker mode not supported on #{RUBY_ENGINE} on this platform"
       end
 
-      @environment = @options[:environment] if @options[:environment]
       set_rack_environment
 
       if clustered?
@@ -248,7 +246,7 @@ module Puma
       Thread.list.each do |thread|
         name = "Thread: TID-#{thread.object_id.to_s(36)}"
         name += " #{thread['label']}" if thread['label']
-        name += " #{thread.name}" if thread.respond_to?(:name) && thread.name
+        name += " #{thread.name}" if thread.name
         backtrace = thread.backtrace || ["<no backtrace available>"]
 
         yield name, backtrace
@@ -369,7 +367,7 @@ module Puma
     end
 
     def set_process_title
-      Process.respond_to?(:setproctitle) ? Process.setproctitle(title) : $0 = title
+      Process.setproctitle(title)
     end
 
     # @!attribute [r] title

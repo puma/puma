@@ -49,10 +49,8 @@ module Puma
       @command = nil
       @environment = env['APP_ENV'] || env['RACK_ENV'] || env['RAILS_ENV']
 
-      @argv = argv.dup
       @stdout = stdout
       @stderr = stderr
-      @cli_options = {}
 
       opts = OptionParser.new do |o|
         o.banner = "Usage: pumactl (-p PID | -P pidfile | -S status_file | -C url -T token | -F config.rb) (#{CMD_PATH_SIG_MAP.keys.join("|")})"
@@ -226,14 +224,14 @@ module Puma
           raise "Server sent empty response"
         end
 
-        @http, @code, @message = response.first.split(' ',3)
+        _, code, = response.first.split(' ', 3)
 
-        if @code == '403'
+        if code == '403'
           raise 'Unauthorized access to server (wrong auth token)'
-        elsif @code == '404'
+        elsif code == '404'
           raise "Command error: #{response.last}"
-        elsif @code != '200'
-          raise "Bad response from server: #{@code}"
+        elsif code != '200'
+          raise "Bad response from server: #{code}"
         end
 
         message "Command #{@command} sent success"

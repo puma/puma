@@ -7,14 +7,9 @@
 #ifndef http11_parser_h
 #define http11_parser_h
 
-#define RSTRING_NOT_MODIFIED 1
 #include "ruby.h"
 
 #include <sys/types.h>
-
-#if defined(_WIN32)
-#include <stddef.h>
-#endif
 
 #define BUFFER_LEN 1024
 
