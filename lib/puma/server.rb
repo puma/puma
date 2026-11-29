@@ -742,9 +742,18 @@ module Puma
       notify = @notify
       notify.write_nonblock(message, exception: false) if notify && !notify.closed?
     rescue IOError, NoMethodError, Errno::EPIPE, Errno::EBADF => e
+      # The pipe can close between the check and the write. Dropping the
+      # command is the same as a full pipe: one is already queued, or the
+      # server is already shutting down. An unexpected error is still logged.
+      return if closed_notify_error?(e)
       @log_writer.unknown_error(e, nil, "notify_safely error") if Puma::IS_MRI && RUBY_VERSION > '3.3'
     end
-    private :notify_safely
+
+    def closed_notify_error?(error)
+      return true if error.is_a?(Errno::EPIPE) || error.is_a?(Errno::EBADF)
+      error.is_a?(IOError) && error.message.include?("closed")
+    end
+    private :notify_safely, :closed_notify_error?
 
     # Stops the acceptor thread and then causes the processor threads to finish
     # off the request queue before finally exiting.
