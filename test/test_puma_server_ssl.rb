@@ -121,6 +121,27 @@ class TestPumaServerSSL < PumaTest
     assert_equal "https\na=1&b=2", body
   end
 
+  # The body arrives in a later TLS read than the headers, and that read
+  # also contains the next pipelined request. The app must see only the
+  # Content-Length bytes, and the following request must still be served.
+  def test_ssl_content_length_does_not_include_the_next_request
+    start_server
+    @server.app = proc do |env|
+      body = env['rack.input'].read
+      [200, {}, ["#{env['REQUEST_METHOD']} #{env['PATH_INFO']} #{body.bytesize}\n"]]
+    end
+
+    socket = send_http "POST /first HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\n", ctx: new_ctx
+    sleep 0.3
+    socket.write "helloGET /second HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    raw = socket.read_all(timeout: 3)
+
+    assert_includes raw, "POST /first 5\n"
+    assert_includes raw, "GET /second 0\n"
+  ensure
+    socket&.close
+  end
+
   def rejection(version)
     skip_if :jruby, suffix: " - the JDK disables TLS 1.0 and 1.1"
 
