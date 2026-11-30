@@ -1327,6 +1327,30 @@ class TestPumaServer < PumaTest
     assert_includes response, "date: Sun, 06 Nov 1994 08:49:37 GMT\r\n"
   end
 
+  def test_origin_server_omits_date_header_on_1xx_responses
+    server_run(date_header: true) { [101, {'Upgrade' => 'websocket', 'Connection' => 'Upgrade'}, []] }
+
+    response = send_http_read_response "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+
+    assert_match %r{\AHTTP/1\.1 101 Switching Protocols\r\n}, response
+    refute_match(/^date:/i, response, "Origin server MUST NOT send a Date header in 1xx responses (RFC 9110 §6.6.1)")
+  end
+
+  def test_cached_date_header_reuses_within_second_and_updates_next_second
+    sec = 1_700_000_000
+    Process.stub(:clock_gettime, ->(_clock, _unit = :float_second) { sec }) do
+      first = @server.send(:cached_date_header)
+      second = @server.send(:cached_date_header)
+      assert_same first, second
+      assert_equal "date: #{Time.at(sec).utc.httpdate}\r\n", first
+
+      sec += 1
+      third = @server.send(:cached_date_header)
+      refute_same first, third
+      assert_equal "date: #{Time.at(sec).utc.httpdate}\r\n", third
+    end
+  end
+
   def test_chunked_request
     body = nil
     content_length = nil
