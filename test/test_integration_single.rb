@@ -111,11 +111,23 @@ class TestIntegrationSingle < TestIntegration
       begin
         Process.kill :TERM, @pid
         wait_for_server_to_include 'Gracefully stopping'
-        assert_raises(Errno::ECONNREFUSED, Errno::ECONNRESET, EOFError) do
-          second = connect
-          assert second.wait_readable(RESP_READ_TIMEOUT), 'second request was left open'
-          second.readpartial(1)
+        # Single#stop_blocked logs before @server.stop wakes the accept loop
+        # and closes @binder, so wait until the listening socket actually
+        # refuses new connections while `first` is still held in the app.
+        deadline = Process.clock_gettime(PROC_CLK_MONO) + RESP_READ_TIMEOUT
+        refused = false
+        while Process.clock_gettime(PROC_CLK_MONO) < deadline
+          begin
+            TCPSocket.new(HOST, bind_port).close
+          rescue Errno::ECONNREFUSED
+            refused = true
+            break
+          rescue Errno::ECONNRESET, Errno::ECONNABORTED
+            # Listener closed mid-handshake; retry to confirm ECONNREFUSED.
+          end
+          sleep 0.01
         end
+        assert refused, 'server continued accepting new connections after SIGTERM'
       ensure
         release.close
       end
