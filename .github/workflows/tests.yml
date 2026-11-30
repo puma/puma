@@ -19,8 +19,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read # to fetch code (actions/checkout)
@@ -119,18 +119,29 @@ jobs:
       - name: compile
         run: bundle exec rake compile
 
+      - name: Identify runner image for OpenSSL cache
+        if: &legacy_openssl matrix.os == 'ubuntu-24.04' && matrix.ruby == '3.4'
+        run: echo "OPENSSL_CACHE_IMAGE=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_ENV"
+
+      - name: Cache OpenSSL 1.0.2u
+        if: *legacy_openssl
+        id: openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/legacy-openssl
+          key: openssl-${{ env.OPENSSL_CACHE_IMAGE }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/build-legacy-openssl.sh') }}
+
+      - name: Build OpenSSL 1.0.2u
+        if: steps.openssl.outcome == 'success' && steps.openssl.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/build-legacy-openssl.sh"
+
       - name: Build and load MiniSSL with OpenSSL 1.0.2u
-        if: matrix.os == 'ubuntu-24.04' && matrix.ruby == '3.4'
+        if: *legacy_openssl
         working-directory: ${{ runner.temp }}
         run: |
-          curl --fail --location --retry 3 --output openssl.tar.gz https://archive.debian.org/debian/pool/main/o/openssl1.0/openssl1.0_1.0.2u.orig.tar.gz
-          echo 'ecd0c6ffb493dd06707d38b14bb4d8c2288bb7033735606569d8f90f89669d16  openssl.tar.gz' | sha256sum --check
-          tar xf openssl.tar.gz
-          cd openssl-1.0.2u
-          ./config -fPIC no-shared no-asm
-          make -s -j2 build_libs
-          openssl_dir=$PWD
-          mkdir ../puma-openssl-1.0.2 && cd ../puma-openssl-1.0.2
+          openssl_dir="$PWD/legacy-openssl"
+          mkdir puma-openssl-1.0.2 && cd puma-openssl-1.0.2
           ruby "$GITHUB_WORKSPACE/ext/puma_http11/extconf.rb" --with-openssl-include="$openssl_dir/include" --with-openssl-lib="$openssl_dir"
           make
           ruby -r./puma_http11 -e '
@@ -174,11 +185,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-26.04 , ruby: jruby }
-          - { os: ubuntu-26.04 , ruby: jruby-head }
-          - { os: ubuntu-26.04 , ruby: truffleruby }
-          - { os: ubuntu-26.04 , ruby: truffleruby-head }
+        os: [ubuntu-26.04]
+        ruby: [jruby, jruby-head, truffleruby, truffleruby-head]
+        exclude:
+          - ruby: ${{ github.event_name == 'pull_request' && 'truffleruby-head' || '' }}
 
     steps:
       - name: repo checkout

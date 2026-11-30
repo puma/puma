@@ -103,29 +103,24 @@ class TestIntegrationSingle < TestIntegration
   def test_term_not_accepts_new_connections
     skip_unless_signal_exist? :TERM
 
-    cli_server 'test/rackup/sleep.ru'
-
-    _stdin, curl_stdout, _stderr, curl_wait_thread = Open3.popen3({ 'LC_ALL' => 'C' }, "curl http://#{HOST}:#{@bind_port}/sleep10")
-    sleep 1 # ensure curl send a request
-
-    Process.kill :TERM, @pid
-    assert wait_for_server_to_include('Gracefully stopping') # wait for server to begin graceful shutdown
-
-    # Invoke a request which must be rejected
-    _stdin, _stdout, rejected_curl_stderr, rejected_curl_wait_thread = Open3.popen3("curl #{HOST}:#{@bind_port}")
-
-    refute_nil Process.getpgid(@server.pid) # ensure server is still running
-    refute_nil Process.getpgid(curl_wait_thread[:pid]) # ensure first curl invocation still in progress
-
-    curl_wait_thread.join
-    rejected_curl_wait_thread.join
-
-    re_curl_error = TRUFFLE ?
-      /Connection (refused|reset by peer)|(Couldn't|Could not) connect to server/ :
-      /Connection refused|(Couldn't|Could not) connect to server/
-
-    assert_match(/Slept 10/, curl_stdout.read)
-    assert_match(re_curl_error, rejected_curl_stderr.read)
+    TCPServer.open(HOST, 0) do |gate|
+      cli_server 'test/rackup/request_gate.ru', env: { 'GATE_PORT' => gate.addr[1].to_s }
+      first = connect('held')
+      assert gate.wait_readable(LOG_TIMEOUT), 'request did not enter the app'
+      release = gate.accept
+      begin
+        Process.kill :TERM, @pid
+        wait_for_server_to_include 'Gracefully stopping'
+        assert_raises(Errno::ECONNREFUSED, Errno::ECONNRESET, EOFError) do
+          second = connect
+          assert second.wait_readable(RESP_READ_TIMEOUT), 'second request was left open'
+          second.readpartial(1)
+        end
+      ensure
+        release.close
+      end
+      assert_equal 'Finished', read_body(first)
+    end
 
     wait_server 15
   end
