@@ -1,0 +1,66 @@
+name: Benchmark (A/B Macro) comment
+
+# Posts the Benchmark (A/B Macro) markdown report as a PR comment once the
+# benchmark workflow finishes, using a token with pull-requests: write so fork
+# PRs receive comments without granting write permissions to untrusted PR code.
+#
+# (This workflow must be on the default branch before workflow_run triggers it.)
+on:
+  workflow_run:
+    workflows: ["Benchmark (A/B Macro)"]
+    types: [completed]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - name: Download report and post PR comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+
+          ARTIFACT_COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" --jq '[.artifacts[] | select(.name == "ab-macro-comment")] | length')
+          if [ "$ARTIFACT_COUNT" -eq 0 ]; then
+            echo "No ab-macro-comment artifact found for run ${RUN_ID}; skipping."
+            exit 0
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ab-macro-comment"
+          gh run download "$RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name ab-macro-comment \
+            --dir "$RUNNER_TEMP/ab-macro-comment"
+
+          PR_NUMBER=$(tr -d '[:space:]' < "$RUNNER_TEMP/ab-macro-comment/pr_number.txt")
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "Invalid PR number: ${PR_NUMBER}" >&2
+            exit 1
+          fi
+
+          if [ "$RUN_EVENT" = "pull_request" ]; then
+            HAS_PERF=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '[.labels[].name] | index("perf") != null')
+            if [ "$HAS_PERF" != "true" ]; then
+              echo "PR #${PR_NUMBER} does not have the perf label; skipping."
+              exit 0
+            fi
+          fi
+
+          gh pr comment "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --body-file "$RUNNER_TEMP/ab-macro-comment/report.md"
