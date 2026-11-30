@@ -1484,5 +1484,13 @@ class TestConfigFileWithFakeEnv < PumaTest
 
     assert_equal 'admin', conf_none.options[:control_auth_token]
     assert_equal :none, conf_none.options[:control_data_token]
+
+    conf_none_str = Puma::Configuration.new do |c|
+      c.activate_control_app 'tcp://127.0.0.1:9293', auth_token: 'admin', data_token: 'none'
+    end
+    conf_none_str.clamp
+
+    assert_equal 'admin', conf_none_str.options[:control_auth_token]
+    assert_equal 'none', conf_none_str.options[:control_data_token]
   end
 end

@@ -221,6 +221,8 @@ module Puma
     # @example
     #   activate_control_app 'unix:///var/run/pumactl.sock', { auth_token: '12345', data_token: '67890' }
     # @example
+    #   activate_control_app 'unix:///var/run/pumactl.sock', { auth_token: '12345', data_token: 'none' }
+    # @example
     #   activate_control_app 'unix:///var/run/pumactl.sock', { auth_token: '12345', data_token: :none }
     #
     def activate_control_app(url="auto", opts={})
