@@ -1698,6 +1698,20 @@ module Puma
       @options[:http_content_length_limit] = limit
     end
 
+    # Leave +rack.input+ unset for requests with no body, as Rack 3.1 allows,
+    # instead of setting it to an empty stream. Apps then need to check for
+    # +nil+ before reading it. Has no effect with Rack before 3.1, which
+    # requires +rack.input+.
+    #
+    # The default is +false+.
+    #
+    # @example
+    #   nil_rack_input_on_empty_body
+    #
+    def nil_rack_input_on_empty_body(enabled = true)
+      @options[:nil_rack_input_on_empty_body] = enabled
+    end
+
     # The class or callable factory used to parse HTTP requests, instead of the
     # default `Puma::HttpParser` from Puma's `puma_http11` extension.
     #
