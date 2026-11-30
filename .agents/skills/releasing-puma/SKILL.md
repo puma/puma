@@ -29,6 +29,15 @@ Fixes for unpublished security advisories come from the `security-triage` skill.
 
 Done when every finding is fixed or the maintainer has ruled on it.
 
+**Perf check.** Compare the release branch against the previous release tag (`git describe --tags --abbrev=0 origin/X-Y-stable` for a stable series, or the latest `v*` tag for a minor/major release from `main`) using both tiers of the benchmark suite:
+
+- Tier 1 (micro/allocations): `bundle exec duel --base <prev_tag>`
+- Tier 2 (macro): `gh workflow run benchmark.yml -f base_ref=<prev_tag> -f head_ref=release-vX.Y.Z` (or `ruby benchmarks/ab_macro.rb --base <prev_tag> --head HEAD` locally)
+
+Apply two hard rules to the results:
+- **Regression gate (≥25% worse):** If any benchmark metric is worse by **25% or more** than the previous release, **stop the release** and report the regression to the maintainer as a blocker before proceeding.
+- **Release-notes callout (>25% better):** If any benchmark metric improves by **more than 25%** over the previous release, mention it in the release notes (`History.md` and the GitHub release notes) with the workload and measured delta.
+
 **Release commit.** Done when `.github/workflows/release-checks.yml` passes against your branch. To check it before pushing, run `build-gems release-vX.Y.Z` as a smoke build; the gems you publish are rebuilt from the signed tag.
 
 **PR.** First, from the release worktree, run `$MAIN/test/local-ci --all --base origin/X-Y-stable`. It takes about 40 minutes. It reruns each new failure on both commits and labels it. Each `REGRESSION` or job error is a **possible blocker**; bring it to the maintainer before pushing. For a release that carries unpublished advisory fixes, this is the only test matrix until disclosure.
