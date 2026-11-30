@@ -51,3 +51,7 @@ if RUBY_ENGINE == "ruby" && !::Gem.win_platform? && Gem::Version.new(RUBY_VERSIO
   gem "duel", "~> 0.3.1"
   gem "stackprof"
 end
+
+if ENV['PUMA_MEMCHECK']
+  gem "ruby_memcheck"
+end
