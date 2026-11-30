@@ -24,3 +24,4 @@ vendor/
 /Rakefile_wintest
 *.gem
 /lib/puma/puma_http11.su
+/test/tla/*_TTrace_*

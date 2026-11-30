@@ -21,17 +21,18 @@ def expected_violation(cfg)
   File.read(cfg)[/^\\\* expect: (\S+) violated by (#\d+)/] && [$1, $2]
 end
 
-def verdict(output)
+def verdict(output, cfg)
   return [:pass, nil] if output.include?("Model checking completed. No error has been found.")
 
   violated = output[/(?:Invariant|Temporal property) (\w+) (?:is|was) violated/, 1]
+  violated ||= File.read(cfg)[/^PROPERTIES\s+(\w+)\s*\z/, 1] if output.include?("Temporal properties were violated")
   violated ? [:violated, violated] : [:error, nil]
 end
 
 failures = MODELS.filter_map do |cfg|
   name = File.basename(cfg, ".cfg")
   output, = Open3.capture2e(*command(cfg))
-  result, property = verdict(output)
+  result, property = verdict(output, cfg)
   expected, issue = expected_violation(cfg)
 
   message =
