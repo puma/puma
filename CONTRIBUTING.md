@@ -10,8 +10,7 @@ There are lots of ways to contribute to Puma. Some examples include:
 * verifying [existing bug reports] and adding [reproduction steps]
 * reviewing [pull requests] and testing the changes locally on your machine
 * writing or editing [documentation]
-* improving test coverage
-* fixing a [reproducing bug] or adding a new feature
+* becoming an [approved contributor]
 
 [bug report]: https://github.com/puma/puma/issues/new?template=bug_report.md
 [feature request]: https://github.com/puma/puma/issues/new?template=feature_request.md
@@ -20,6 +19,7 @@ There are lots of ways to contribute to Puma. Some examples include:
 [documentation]: https://github.com/puma/puma/tree/main/docs
 [reproduction steps]: https://github.com/puma/puma/blob/main/CONTRIBUTING.md#reproduction-steps
 [reproducing bug]: https://github.com/puma/puma/issues?utf8=%E2%9C%93&q=is%3Aopen+is%3Aissue+label%3Abug
+[approved contributor]: https://github.com/puma/puma/blob/ec0de7a6b189a3c417d02d486d410938d7b1f6b6/.github/APPROVED_CONTRIBUTORS
 
 Newbies welcome! We would be happy to help you make your first contribution to a F/OSS project.
 
@@ -29,43 +29,9 @@ Any questions about contributing may be asked in our [Discussions](https://githu
 
 **If you're nervous, get stuck, need help, or want to know where to start and where you can help**, please don't hesitate to [book 30 minutes with maintainer @nateberkopec here](https://savvycal.com/nateberkopec/puma). He is happy to help!
 
-Nate also [gave a 40 minute conference talk in 2022](https://www.youtube.com/watch?v=w4X_oBuPmTM) detailing how Puma works, a brief overview of its internals, and a quick guide on how to contribute.
-
-#### Clone the repo
-
-Clone the Puma repository:
-```sh
-git clone git@github.com:puma/puma.git && cd puma
-```
-
-#### Ragel
-
-You need to install [ragel] (use Ragel version 7.0.0.9) to generate Puma's extension code.
-
-macOS:
-
-```sh
-brew install ragel
-```
-
-Linux:
-```sh
-apt-get install ragel
-```
-
-Windows (Ruby 2.5 and later):
-```sh
-ridk exec pacman -S mingw-w64-x86_64-openssl mingw-w64-x86_64-ragel
-```
-
-#### Install Ruby dependencies
-
-Install the Ruby dependencies:
-```sh
-bundle install
-```
-
 #### Compile the native extensions
+
+You will need to install [ragel] to generate Puma's extension code.
 
 To run Puma locally, you must compile the native extension. Running the `test` rake task does this automatically, but you may need to manually run the compile command if you want to run Puma and haven't run the tests yet:
 
@@ -163,18 +129,13 @@ test/runner -v test_puma_server.rb
 
 #### Local CI
 
-`test/local-ci` runs the Linux jobs from `.github/workflows/tests.yml` in Docker, on the same Ruby builds that CI uses. It needs Ruby, git, and Docker. Uncommitted changes are included.
+If you're interested in seeing if CI will pass or fail without _actually_ running CI, you can use the `local-ci` utility.
+
+`test/local-ci` runs the Linux jobs from `.github/workflows/tests.yml` in Docker, on the same Ruby builds that CI uses. It needs Ruby, git, and Docker. Your uncommitted changes are included.
 
 ```sh
 test/local-ci                       # quick set: 3.0, newest, head, jruby, truffleruby
-test/local-ci --all                 # every Linux CI job
-test/local-ci --base main           # report only failures that are new compared to main
-test/local-ci --only 3.0,jruby -- test_puma_server
-test/local-ci --only jruby --repeat 20 -- test_integration_cluster
-test/local-ci --list                # show Linux CI jobs; * marks the selected ones
 ```
-
-With `--base`, each new failure is rerun on both commits and labeled `REGRESSION`, `flaky`, `also fails on base`, or `passes on rerun`. macOS and Windows jobs are not run.
 
 #### File limits
 
@@ -194,33 +155,17 @@ We find that values of 4000 or more work well. [Learn more about your file limit
 
 Puma could use your help in several areas!
 
-**First-time PR contributors:** Every pull request in Puma (except docs-only changes under `docs/`) must reference an existing issue. If you haven't had a pull request merged into Puma before, please start by commenting on the issue (or opening a new one) to briefly explain the problem and your proposed approach. A maintainer will approve your account to open pull requests (via `/approve`), after which you can open your PR. Unapproved first-time PRs and PRs without a linked issue are automatically closed.
+**Your human braincells to help us decide what to do next:** In this day and age, we don't need you to open Claude, prompt "open PR for issue X" and submit that to us. We can do that ourselves, thank you! What we _do_ need is for you to help us decide what the correct behavior is, help us clarify the next action on open issues, and basically help us decide "what Puma should be". We _don't_ need your agent or your tokens.
 
-**Don't worry about "claiming an issue". No issues are "claimed" in Puma.** Just leave a quick comment on the issue if you need PR approval or have questions, and start working on it. Once you're approved and have a few lines of code, feel free to post a draft PR — we are happy to help once a draft PR is up.
+**Report bugs with minimal reproducible examples**: One of the most valuable things you can do is to report your actual experiences with Puma. Giving us a bug report about something you encountered really, really helps.
+
+**Help us clarify what to do next on open issues**: All issues can basically be in one of two states: we've decided what the correct Puma behavior is and what to do next, or we haven't decided that yet and are still considering options. In the latter case, we really want your (human) input and opinions! There are no wrong answers.
+
+**First-time PR contributors:** Every pull request in Puma (except docs-only changes under `docs/`) must reference an existing issue. If you haven't had a pull request merged into Puma before, please start by commenting on the issue (or opening a new one) to briefly explain the problem and your proposed approach. A maintainer will approve your account to open pull requests (via `/approve`), after which you can open your PR. Unapproved first-time PRs and PRs without a linked issue are automatically closed.
 
 **New to systems programming? That's ok!** Puma deals with concepts you may not have been familiar with before, like sockets, TCP, UDP, SSL, and Threads. That's ok! You can learn by contributing. Also, see the "Bibliography" section at the end of this document.
 
-**The [contrib-wanted] label indicates that an issue might be approachable to first-time contributors.**
-
-**Reproducing bug reports**: The [needs-repro] label indicates that an issue lacks reproduction steps. You can help by reproducing the issue and sharing the steps you took in the comments.
-
-**Helping with our native extensions**: If you are interested in writing C or Java, we could really use your help. Check out the issue labels for [c-ext] and [JRuby].
-
-**Fixing bugs**: Issues with the [bug] label have working reproduction steps, which you can use to write a test and submit a patch.
-
-**Writing features**: The [feature] label highlights requests for new functionality. Write tests and code up our new feature!
-
 **Code review**: Take a look at open pull requests and offer your feedback. Code review is not just for maintainers. We need your help and eyeballs!
-
-**Write documentation**: Puma needs more docs in many areas, especially where we have open issues with the [docs] label.
-
-[bug]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Abug
-[c-ext]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Ac-ext
-[contrib-wanted]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Acontrib-wanted
-[docs]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Adocs
-[feature]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Afeature
-[jruby]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Ajruby
-[needs-repro]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Aneeds-repro
 
 ## Reproduction steps
 
@@ -253,17 +198,7 @@ All pull requests (except from maintainers or docs-only changes under `docs/`) m
 
 If you use AI tools to assist with a pull request, you are still fully responsible for the submission: disclose any AI assistance in the PR description, verify the changes and tests yourself, and be able to explain your code and respond to review feedback in your own words.
 
-Please open draft PRs as soon as you are ready for feedback from the community.
-
-Code contributions should generally include test coverage. If you aren't sure how to
-test your changes, please open a pull request and leave a comment asking for
-help.
-
 There's no need to update the changelog ([`History.md`](History.md)); that is done [when a new release is made](Release.md).
-
-Puma uses [GitHub Actions](https://docs.github.com/en/actions) for CI testing. Please consider running the workflows in your fork before creating a PR. It is possible to enable GitHub Actions on your fork in the repository's `Actions` tab.
-
-When reporting bugs or reproducing issues, please use the latest patch release of your Ruby minor version, as described in the [Ruby version support policy](docs/puma_support.md#ruby-version-support-policy).
 
 If changes are suggested, and you agree with them, please use a separate commit
 for them.  We can always squash commits when merging.
@@ -281,10 +216,6 @@ the bug exists.
 ## Backports
 
 Puma does not have a backport "policy" - maintainers will not consistently backport bugfixes to previous minor or major versions (we do treat security differently, see [`SECURITY.md`](SECURITY.md)).
-
-For Ruby patch-level bugs, we may add targeted workarounds. When we do, we keep those workarounds in place for the lifetime of the affected Ruby minor series, even if a later patch release fixes the underlying issue.
-
-As a contributor, you may make pull requests against `-stable` branches to backport fixes, and maintainers will release them once they're merged. For example, if you'd like to make a backport for 4.3.x, you can make a pull request against `4-3-stable`. If there is no appropriate branch for the release you'd like to backport against, please just open an issue and we'll make one for you.
 
 ## Join the community
 
