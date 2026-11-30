@@ -9,3 +9,4 @@
 # To regenerate after intentionally bumping the pinned Http11Probe commit:
 #   ruby test/http_probe/check_ratchet.rb --results results.json --baseline test/http_probe/expected_failures.txt --update
 
+COMP-HOST-EMPTY-VALUE # Fail | RFC 9112 §3.2 | Empty Host is valid when the target URI has no authority (e.g. UNIX sockets), see #4300, http-arena/Http11Probe#165
