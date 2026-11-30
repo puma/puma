@@ -1,0 +1,108 @@
+name: http-probe
+
+on:
+  push:
+    branches:
+      - main
+    paths: &http_probe_paths
+      - '**/*'
+      - '!**/*.md'
+      - '!docs/**'
+      - '!.agents/**'
+      - '!benchmarks/**'
+      - '!.github/workflows/*.yml'
+      - '.github/workflows/http_probe.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: *http_probe_paths
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read # to fetch code (actions/checkout)
+
+jobs:
+  http-probe:
+    name: ubuntu-latest Ruby 4.0 http-probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: |
+      github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title, '[ci skip]')
+           || contains(github.event.pull_request.title, '[skip ci]'))
+
+    steps:
+      - name: Checkout Puma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout Http11Probe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: http-arena/Http11Probe
+          ref: 8ea50b610b6a24b2f705d59b9c38bda3e7609cae
+          path: tmp/http11probe
+          persist-credentials: false
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0'
+
+      - name: Compile Puma
+        run: bundle exec rake compile
+
+      - name: Build Http11Probe
+        run: dotnet build tmp/http11probe/Http11Probe.slnx -c Release
+
+      - name: Run Http11Probe against Puma
+        run: |
+          set -euo pipefail
+          bundle exec bin/puma -b tcp://127.0.0.1:8080 test/http_probe/config.ru > tmp/http_probe_puma.log 2>&1 &
+          PUMA_PID=$!
+          trap 'kill "$PUMA_PID" 2>/dev/null || true; wait "$PUMA_PID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$PUMA_PID" 2>/dev/null; then
+              echo "Puma exited prematurely:"
+              cat tmp/http_probe_puma.log
+              exit 1
+            fi
+            if curl -sf http://127.0.0.1:8080/ > /dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "Puma did not become ready in time:"
+            cat tmp/http_probe_puma.log
+            exit 1
+          fi
+
+          dotnet run --no-build -c Release --project tmp/http11probe/src/Http11Probe.Cli -- \
+            --host 127.0.0.1 --port 8080 --output tmp/http_probe_results.json
+
+      - name: Check compliance ratchet
+        run: |
+          ruby test/http_probe/check_ratchet.rb \
+            --results tmp/http_probe_results.json \
+            --baseline test/http_probe/expected_failures.txt
+
+      - name: Puma server log
+        if: failure()
+        run: |
+          if [ -f tmp/http_probe_puma.log ]; then
+            cat tmp/http_probe_puma.log
+          fi
