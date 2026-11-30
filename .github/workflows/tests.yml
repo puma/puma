@@ -12,6 +12,7 @@ on:
       - '!.agents/**'
       - '!benchmarks/**'
       - '!.github/workflows/*.yml'
+      - '!.github/APPROVED_CONTRIBUTORS'
       - '.github/workflows/tests.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

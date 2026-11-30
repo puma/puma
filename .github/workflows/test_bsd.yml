@@ -11,6 +11,7 @@ on:
       - "!.agents/**"
       - "!benchmarks/**"
       - "!.github/workflows/*.yml"
+      - "!.github/APPROVED_CONTRIBUTORS"
       - ".github/workflows/test_bsd.yml"
   pull_request:
     paths: *test_paths

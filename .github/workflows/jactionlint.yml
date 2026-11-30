@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths:
       - '.github/**'
+      - '!.github/APPROVED_CONTRIBUTORS'
   pull_request:
     paths:
       - '.github/**'
+      - '!.github/APPROVED_CONTRIBUTORS'
   workflow_dispatch:
 
 concurrency:

@@ -87,7 +87,7 @@ module ApproveContributor
       new_content = ApproveContributor.format_approved_file(header, users)
       commit_message = "#{action.capitalize} contributor(s): #{changed.join(", ")}"
 
-      update_file(file_data["sha"], commit_message, new_content)
+      update_file(file_data["sha"], commit_message, new_content, issue_number)
 
       reply = if action == "approve"
         "Approved #{format_mentions(changed)} to open pull requests."
@@ -112,13 +112,26 @@ module ApproveContributor
       users.map { |u| "@#{u}" }.join(", ")
     end
 
-    def update_file(sha, message, content)
+    def update_file(sha, message, content, issue_number)
       if @dry_run
-        @out.puts "[dry-run] Would update #{@approved_path} on #{@branch} (#{message})"
+        @out.puts "[dry-run] Would merge a PR updating #{@approved_path} on #{@branch} (#{message})"
         return
       end
 
-      @client.update_file(@approved_path, branch: @branch, sha: sha, message: message, content: content)
+      head = "approve-contributor/#{issue_number}-#{Time.now.to_i}"
+      @client.create_branch(head, sha: @client.branch_sha(@branch))
+      begin
+        @client.update_file(@approved_path, branch: head, sha: sha, message: message, content: content)
+        pr = @client.create_pull_request(head: head, base: @branch, title: message,
+          body: "Requested in ##{issue_number}.")
+        @client.merge_pull_request(pr["number"])
+      ensure
+        begin
+          @client.delete_branch(head)
+        rescue PumaGitHub::Client::Error
+          nil
+        end
+      end
     end
 
     def post_comment(issue_number, body)

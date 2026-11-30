@@ -16,6 +16,7 @@ on:
       - '!benchmarks/**'
       - '!test/**'
       - '!.github/workflows/*.yml'
+      - '!.github/APPROVED_CONTRIBUTORS'
       - '.github/workflows/turbo-rails.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
