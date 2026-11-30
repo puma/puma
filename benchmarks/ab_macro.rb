@@ -98,6 +98,13 @@ module PumaABMacro
       sha
     end
 
+    def bundle_env(dir)
+      env = { "BUNDLE_GEMFILE" => File.join(dir, "Gemfile") }
+      vendor = File.join(@repo_root, "vendor/bundle")
+      env["BUNDLE_PATH"] = vendor if Dir.exist?(vendor)
+      env
+    end
+
     def setup_worktree(dir, sha, label)
       log "Preparing #{label} @ #{sha[0, 8]}..."
       run_cmd!("git", "-C", @repo_root, "worktree", "add", "--detach", dir, sha)
@@ -107,7 +114,7 @@ module PumaABMacro
       FileUtils.touch(parser_c) if File.exist?(parser_c)
 
       Dir.chdir(dir) do
-        run_cmd!("bundle", "exec", "rake", "compile")
+        run_cmd!("bundle", "exec", "rake", "compile", env: bundle_env(dir))
       end
     end
 
@@ -118,8 +125,8 @@ module PumaABMacro
       FileUtils.rm_rf(dir)
     end
 
-    def run_cmd!(*cmd)
-      output = IO.popen(cmd, err: [:child, :out], &:read)
+    def run_cmd!(*cmd, env: {})
+      output = IO.popen(env, cmd, err: [:child, :out], &:read)
       return output if $?.success?
 
       abort "Command failed (#{cmd.join(' ')}):\n#{output}"
@@ -134,8 +141,9 @@ module PumaABMacro
 
     def with_puma(dir, rackup:, workers:, threads:)
       port = free_port
-      env = { "RUBYOPT" => nil }
+      env = bundle_env(dir).merge("RUBYOPT" => nil)
       cmd = [
+        "bundle", "exec",
         RbConfig.ruby,
         "-I#{File.join(dir, 'lib')}",
         File.join(dir, "bin/puma"),
