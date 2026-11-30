@@ -85,10 +85,10 @@ class TestMiniSSL < PumaTest
     end
 
     def test_key_pem_error_does_not_include_the_key
-      examples = File.expand_path "../examples/puma", __dir__
+      ssl = File.expand_path "ssl", __dir__
       ctx = Puma::MiniSSL::Context.new
-      ctx.cert = "#{examples}/client_certs/server.crt" # does not match the key below
-      ctx.key_pem = File.read "#{examples}/puma_keypair.pem"
+      ctx.cert = "#{ssl}/client_certs/server.crt" # does not match the key below
+      ctx.key_pem = File.read "#{ssl}/puma_keypair.pem"
 
       error = assert_raises(Puma::MiniSSL::SSLError) { Puma::MiniSSL::SSLContext.new ctx }
       assert_includes error.message, "key_pem"
