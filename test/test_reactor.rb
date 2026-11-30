@@ -254,6 +254,7 @@ class TestReactor < PumaTest
   end
 
   def test_client_rejected_by_selector_does_not_stop_the_reactor
+    skip_if :jruby, suffix: " - its selector accepts the same IO twice"
     first = client(60)
     rejected = FakeClient.new(first.to_io, first.peer, now + 0.05)
     add first, rejected
