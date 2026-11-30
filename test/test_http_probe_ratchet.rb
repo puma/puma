@@ -41,7 +41,7 @@ class TestHttpProbeRatchet < PumaTest
     ])
 
     result = HttpProbeRatchet.evaluate(report, %w[C-FAIL D-ERR])
-    assert result.ok
+    assert result.ok?
     assert_empty result.regressions
     assert_empty result.stale
   end
@@ -53,7 +53,7 @@ class TestHttpProbeRatchet < PumaTest
     ])
 
     result = HttpProbeRatchet.evaluate(report, [])
-    refute result.ok
+    refute result.ok?
     assert_equal ["B-NEW-FAIL"], result.regressions.map { |r| r["id"] }
     assert_empty result.stale
   end
@@ -64,7 +64,7 @@ class TestHttpProbeRatchet < PumaTest
     ])
 
     result = HttpProbeRatchet.evaluate(report, ["A-FIXED"])
-    refute result.ok
+    refute result.ok?
     assert_empty result.regressions
     assert_equal ["A-FIXED"], result.stale.map { |r| r["id"] }
   end

@@ -4,33 +4,25 @@
 # Used by CI (.github/workflows/http_probe.yml) to run RFC 9110/9112 compliance probes
 # against Puma.
 
-app = proc do |env|
-  if env['PATH_INFO'] == '/echo'
-    headers = env.select { |k, _| k.start_with?('HTTP_') }
-    body = headers.map do |k, v|
-      "#{k.delete_prefix('HTTP_').split('_').map(&:capitalize).join('-')}: #{v}"
-    end.join("\n") + "\n"
-    body += "Content-Type: #{env['CONTENT_TYPE']}\n" if env['CONTENT_TYPE']
-    body += "Content-Length: #{env['CONTENT_LENGTH']}\n" if env['CONTENT_LENGTH']
-    [200, { 'content-type' => 'text/plain' }, [body]]
-  elsif env['PATH_INFO'] == '/cookie'
-    body = +""
-    if env['HTTP_COOKIE']
-      env['HTTP_COOKIE'].split(';').each do |pair|
-        trimmed = pair.lstrip
-        eq = trimmed.index('=')
-        if eq && eq > 0
-          body << "#{trimmed[0...eq]}=#{trimmed[(eq + 1)..]}\n"
-        end
-      end
-    end
-    [200, { 'content-type' => 'text/plain' }, [body]]
-  elsif env['REQUEST_METHOD'] == 'POST'
-    body = env['rack.input'].read
-    [200, { 'content-type' => 'text/plain' }, [body]]
-  else
-    [200, { 'content-type' => 'text/plain' }, ['OK']]
-  end
-end
+run ->(env) {
+  body = case env['PATH_INFO']
+         when '/echo'
+           lines = env.filter_map do |k, v|
+             next unless k.start_with?('HTTP_')
 
-run app
+             "#{k.delete_prefix('HTTP_').split('_').map(&:capitalize).join('-')}: #{v}"
+           end
+           lines << "Content-Type: #{env['CONTENT_TYPE']}" if env['CONTENT_TYPE']
+           lines << "Content-Length: #{env['CONTENT_LENGTH']}" if env['CONTENT_LENGTH']
+           "#{lines.join("\n")}\n"
+         when '/cookie'
+           env['HTTP_COOKIE'].to_s.split(';').filter_map do |pair|
+             name, value = pair.lstrip.split('=', 2)
+             "#{name}=#{value}\n" if value && !name.empty?
+           end.join
+         else
+           env['REQUEST_METHOD'] == 'POST' ? env['rack.input'].read : 'OK'
+         end
+
+  [200, { 'content-type' => 'text/plain' }, [body]]
+}

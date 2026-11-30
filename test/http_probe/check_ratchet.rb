@@ -29,102 +29,95 @@ module HttpProbeRatchet
     #   ruby test/http_probe/check_ratchet.rb --results results.json --baseline test/http_probe/expected_failures.txt --update
   TEXT
 
-  Result = Struct.new(:ok, :summary, :regressions, :stale, :actual_failures, keyword_init: true)
+  Result = Struct.new(:summary, :regressions, :stale, :actual_failures, keyword_init: true) do
+    def ok?
+      regressions.empty? && stale.empty?
+    end
+  end
 
   module_function
 
   def parse_baseline(content)
-    ids = []
-    content.each_line do |line|
-      id = line.split('#', 2).first.to_s.strip
-      ids << id unless id.empty?
-    end
-    ids.uniq.sort
+    content.each_line.map { |line| line.sub(/#.*/, '').strip }.reject(&:empty?).uniq.sort
+  end
+
+  def extract_results(report)
+    results = report['results']
+    raise ArgumentError, 'Http11Probe report contains no results' unless results.is_a?(Array) && !results.empty?
+
+    results
+  end
+
+  def failing_results(results)
+    results.select { |r| FAILURE_VERDICTS.include?(r['verdict']) }.sort_by { |r| r['id'] }
   end
 
   def format_baseline(results)
-    failing = results
-      .select { |r| FAILURE_VERDICTS.include?(r['verdict']) }
-      .sort_by { |r| r['id'] }
-
-    lines = [HEADER.chomp, '']
-    failing.each do |r|
+    entries = failing_results(results).map do |r|
       note = [r['verdict'], r['rfcReference'], r['description']].compact.reject(&:empty?).join(' | ')
-      lines << (note.empty? ? r['id'] : "#{r['id']} # #{note}")
+      note.empty? ? r['id'] : "#{r['id']} # #{note}"
     end
-    "#{lines.join("\n")}\n"
+
+    "#{[HEADER.chomp, '', *entries].join("\n")}\n"
   end
 
   def evaluate(report, expected_ids)
-    results = report['results']
-    raise ArgumentError, 'Http11Probe report contains no results' if !results.is_a?(Array) || results.empty?
+    results = extract_results(report)
+    by_id = results.to_h { |r| [r['id'], r] }
 
-    by_id = {}
-    results.each { |r| by_id[r['id']] = r }
-
-    actual_failures = results
-      .select { |r| FAILURE_VERDICTS.include?(r['verdict']) }
-      .map { |r| r['id'] }
-      .uniq
-      .sort
-
+    actual_failures = failing_results(results).map { |r| r['id'] }.uniq
     expected = expected_ids.uniq.sort
-    regression_ids = actual_failures - expected
-    stale_ids = expected - actual_failures
-
-    regressions = regression_ids.map { |id| by_id[id] }
-    stale = stale_ids.map { |id| by_id[id] || { 'id' => id, 'verdict' => 'Removed' } }
 
     Result.new(
-      ok: regressions.empty? && stale.empty?,
       summary: report['summary'] || {},
-      regressions: regressions,
-      stale: stale,
+      regressions: (actual_failures - expected).map { |id| by_id[id] },
+      stale: (expected - actual_failures).map { |id| by_id[id] || { 'id' => id, 'verdict' => 'Removed' } },
       actual_failures: actual_failures
     )
   end
 
   def format_report(result, baseline_path)
     s = result.summary
-    out = +""
-    out << "Http11Probe summary: "
-    out << "#{s['passed']}/#{s['scored']} scored passed, "
-    out << "#{s['failed']} failed, #{s['errors']} errors, #{s['warnings']} warnings "
-    out << "(#{s['total']} total)\n"
+    lines = [
+      "Http11Probe summary: #{s['passed']}/#{s['scored']} scored passed, " \
+      "#{s['failed']} failed, #{s['errors']} errors, #{s['warnings']} warnings " \
+      "(#{s['total']} total)"
+    ]
 
-    if result.ok
-      out << "Ratchet check PASSED (#{result.actual_failures.size} expected failures/errors).\n"
-      return out
+    if result.ok?
+      lines << "Ratchet check PASSED (#{result.actual_failures.size} expected failures/errors)."
+      return "#{lines.join("\n")}\n"
     end
 
-    unless result.regressions.empty?
-      out << "\nREGRESSIONS (#{result.regressions.size} unexpected Fail/Error verdicts):\n"
+    if result.regressions.any?
+      lines << ''
+      lines << "REGRESSIONS (#{result.regressions.size} unexpected Fail/Error verdicts):"
       result.regressions.each do |r|
-        out << "  - #{r['id']} [#{r['verdict']}]"
-        out << " (#{r['rfcReference']})" if r['rfcReference']
-        out << " status=#{r['statusCode']}" if r['statusCode']
-        out << " — #{r['description']}\n"
+        meta = [
+          ("(#{r['rfcReference']})" if r['rfcReference']),
+          ("status=#{r['statusCode']}" if r['statusCode'])
+        ].compact.join(' ')
+        detail = meta.empty? ? '' : " #{meta}"
+        lines << "  - #{r['id']} [#{r['verdict']}]#{detail} — #{r['description']}"
       end
     end
 
-    unless result.stale.empty?
-      out << "\nSTALE BASELINE ENTRIES (#{result.stale.size} expected failures no longer fail):\n"
+    if result.stale.any?
+      lines << ''
+      lines << "STALE BASELINE ENTRIES (#{result.stale.size} expected failures no longer fail):"
       result.stale.each do |r|
-        out << "  - #{r['id']} [now #{r['verdict']}]"
-        out << " — #{r['description']}" if r['description']
-        out << "\n"
+        desc = r['description'] ? " — #{r['description']}" : ''
+        lines << "  - #{r['id']} [now #{r['verdict']}]#{desc}"
       end
-      out << "\nRemove the fixed test IDs above from #{baseline_path} to tighten the ratchet.\n"
+      lines << ''
+      lines << "Remove the fixed test IDs above from #{baseline_path} to tighten the ratchet."
     end
 
-    out
+    "#{lines.join("\n")}\n"
   end
 
   def run_cli(argv, stdout: $stdout, stderr: $stderr)
-    options = {
-      baseline: File.expand_path('expected_failures.txt', __dir__),
-      update: false
-    }
+    options = { baseline: File.expand_path('expected_failures.txt', __dir__), update: false }
 
     parser = OptionParser.new do |opts|
       opts.banner = "Usage: ruby #{File.basename($PROGRAM_NAME)} --results FILE [--baseline FILE] [--update]"
@@ -142,34 +135,22 @@ module HttpProbeRatchet
     report = JSON.parse(File.read(options[:results]))
 
     if options[:update]
-      results = report['results']
-      raise ArgumentError, 'Http11Probe report contains no results' if !results.is_a?(Array) || results.empty?
-
+      results = extract_results(report)
       File.write(options[:baseline], format_baseline(results))
-      count = results.count { |r| FAILURE_VERDICTS.include?(r['verdict']) }
-      stdout.puts "Updated #{options[:baseline]} with #{count} failing/erroring tests."
+      stdout.puts "Updated #{options[:baseline]} with #{failing_results(results).size} failing/erroring tests."
       return 0
     end
 
-    expected_ids = parse_baseline(File.read(options[:baseline]))
-    result = evaluate(report, expected_ids)
+    result = evaluate(report, parse_baseline(File.read(options[:baseline])))
     text = format_report(result, options[:baseline])
     stdout.puts text
 
-    if ENV['GITHUB_STEP_SUMMARY'] && !ENV['GITHUB_STEP_SUMMARY'].empty?
-      File.open(ENV['GITHUB_STEP_SUMMARY'], 'a') do |f|
-        f.puts "## Http11Probe Compliance Ratchet"
-        f.puts
-        f.puts "```"
-        f.puts text.chomp
-        f.puts "```"
-      end
+    if (summary_path = ENV['GITHUB_STEP_SUMMARY']) && !summary_path.empty?
+      File.write(summary_path, "## Http11Probe Compliance Ratchet\n\n```\n#{text.chomp}\n```\n", mode: 'a')
     end
 
-    result.ok ? 0 : 1
+    result.ok? ? 0 : 1
   end
 end
 
-if $PROGRAM_NAME == __FILE__
-  exit HttpProbeRatchet.run_cli(ARGV)
-end
+exit HttpProbeRatchet.run_cli(ARGV) if $PROGRAM_NAME == __FILE__
