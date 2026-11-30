@@ -13,9 +13,15 @@ module Puma
     include Puma::Const
 
     def validate_env
-      return unless @env[SERVER_PROTOCOL] == HTTP_11
+      if @env[REQUEST_URI] == '*' && @env[REQUEST_METHOD] != 'OPTIONS'
+        @error_status_code = 400
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "Invalid request-target '*' for #{@env[REQUEST_METHOD]}"
+      end
 
-      unless @env.key? HTTP_HOST
+      return if @env[SERVER_PROTOCOL] == HTTP_10
+
+      unless @env.key?(HTTP_HOST)
         @error_status_code = 400
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Missing Host header"

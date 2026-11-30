@@ -459,7 +459,8 @@ module Puma
       resp_info = {}
       resp_info[:no_body] = env[REQUEST_METHOD] == HEAD
 
-      http_11 = env[SERVER_PROTOCOL] == HTTP_11
+      proto = env[SERVER_PROTOCOL]
+      http_11 = proto == HTTP_11 || status == 505 || (proto != HTTP_10 && proto&.start_with?('HTTP/1.'))
       if http_11
         resp_info[:allow_chunked] = true
         resp_info[:keep_alive] = !request_has_close?(env)

@@ -51,10 +51,16 @@ module Puma
     # this tests all values but the last, which must be chunked
     ALLOWED_TRANSFER_ENCODING = %w[compress deflate gzip].freeze
 
-    # chunked body validation
+    # chunked body validation (RFC 9112 §7.1, §7.1.1)
     CHUNK_SIZE_VALID = /\A\h+\z/.freeze
+    CHUNK_EXT_TCHAR = /[!#$%&'*+\-.^_`|~0-9A-Za-z]/.freeze
+    CHUNK_EXT_TOKEN = /#{CHUNK_EXT_TCHAR}+/.freeze
+    CHUNK_EXT_QUOTED = /"(?:[\t \x21\x23-\x5B\x5D-\x7E\x80-\xFF]|\\[\t \x21-\x7E\x80-\xFF])*"/n.freeze
+    CHUNK_EXT_VALID = /\A(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}(?:[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))?)+\z/n.freeze
     CHUNK_VALID_ENDING = Const::LINE_END
     CHUNK_VALID_ENDING_SIZE = CHUNK_VALID_ENDING.bytesize
+    BARE_LF = /(?<!\r)\n/.freeze
+    private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID, :BARE_LF
 
     # The maximum number of bytes we'll buffer looking for a valid
     # chunk header, and the maximum size of a trailer section.
@@ -364,6 +370,12 @@ module Puma
     def parser_execute
       ret = @parser.execute(@env, @buffer, @parsed_bytes)
 
+      if (proto = @env[SERVER_PROTOCOL]) && proto != HTTP_11 && !proto.start_with?('HTTP/1.')
+        @error_status_code = 505
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "HTTP Version Not Supported: #{proto}"
+      end
+
       if @env[REQUEST_METHOD] && @supported_http_methods != :any && !@supported_http_methods.key?(@env[REQUEST_METHOD])
         raise HttpParserError501, "#{@env[REQUEST_METHOD]} method is not supported"
       end
@@ -396,10 +408,12 @@ module Puma
         # protocol is bad
         text = request_line[/[^ ]*\z/]
         raise HttpParserError, "Invalid HTTP format, parsing fails. Bad protocol #{text}"
-      elsif !headers.empty?
+      elsif headers && !headers.empty?
         # headers are bad
         hdrs = headers.split("\r\n").map { |h| h.gsub "\n", '\n'}.join "\n"
         raise HttpParserError, "Invalid HTTP format, parsing fails. Bad headers\n#{hdrs}"
+      else
+        raise e
       end
     end
 
@@ -529,20 +543,20 @@ module Puma
 
       @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
 
-      if @env[HTTP_EXPECT] == CONTINUE
-        if @continue_callback && (response = @continue_callback.call(@env))
-          reject_continue response
-        end
-        write_interim HTTP_11_100
-      end
-
-      @read_header = false
-
-      parser_body = @parser.body
-
       te = @env[TRANSFER_ENCODING2]
+      cl = @env[CONTENT_LENGTH]
+
       if te
-        @env[HTTP_CONNECTION] = CLOSE if @env.key?(CONTENT_LENGTH)
+        if @env.key?(CONTENT_LENGTH)
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "#{TE_ERR_MSG}, cannot be combined with Content-Length"
+        end
+        if te.empty?
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "#{TE_ERR_MSG}, empty value"
+        end
         te_lwr = te.downcase
         if te.include? ','
           te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
@@ -555,30 +569,38 @@ module Puma
           elsif !te_valid
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
-          @env.delete TRANSFER_ENCODING2
-          return setup_chunked_body parser_body
-        elsif te_lwr == CHUNKED
-          @env.delete TRANSFER_ENCODING2
-          return setup_chunked_body parser_body
-        elsif ALLOWED_TRANSFER_ENCODING.include? te_lwr
-          raise HttpParserError     , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
-        else
-          raise HttpParserError501  , "#{TE_ERR_MSG}, unknown value: '#{te}'"
+        elsif te_lwr != CHUNKED
+          if ALLOWED_TRANSFER_ENCODING.include? te_lwr
+            raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
+          else
+            raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
+          end
         end
+      elsif cl && (CONTENT_LENGTH_VALUE_INVALID.match?(cl) || cl.empty?)
+        @error_status_code = 400
+        @env[HTTP_CONNECTION] = 'close'
+        raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
+      end
+
+      if @env[HTTP_EXPECT] == CONTINUE && @env[SERVER_PROTOCOL] != HTTP_10
+        if @continue_callback && (response = @continue_callback.call(@env))
+          reject_continue response
+        end
+        write_interim HTTP_11_100
+      end
+
+      @read_header = false
+
+      parser_body = @parser.body
+
+      if te
+        @env.delete TRANSFER_ENCODING2
+        return setup_chunked_body parser_body
       end
 
       @chunked_body = false
 
-      cl = @env[CONTENT_LENGTH]
-
-      if cl
-        # cannot contain characters that are not \d, or be empty
-        if CONTENT_LENGTH_VALUE_INVALID.match?(cl) || cl.empty?
-          @error_status_code = 400
-          @env[HTTP_CONNECTION] = 'close'
-          raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
-        end
-      else
+      unless cl
         @buffer = parser_body.empty? ? nil : parser_body
         @body = EmptyBody
         set_ready
@@ -796,11 +818,19 @@ module Puma
       while !io.eof?
         line = io.gets
         if line.end_with?(CHUNK_VALID_ENDING)
-          # Puma doesn't process chunk extensions, but should parse if they're
-          # present, which is the reason for the semicolon regex
-          chunk_hex = line.strip[/\A[^;]+/]
-          unless CHUNK_SIZE_VALID.match? chunk_hex
-            err_msg = chunk_hex && !chunk_hex.empty? ?
+          header = line.b.byteslice(0, line.bytesize - CHUNK_VALID_ENDING_SIZE)
+          if semi = header.index(';')
+            chunk_hex = header.byteslice(0, semi).sub(/[ \t]+\z/, '')
+            chunk_ext = header.byteslice(semi, header.bytesize - semi)
+            unless CHUNK_EXT_VALID.match?(chunk_ext)
+              raise HttpParserError, "Invalid chunk extension"
+            end
+          else
+            chunk_hex = header
+          end
+
+          unless CHUNK_SIZE_VALID.match?(chunk_hex)
+            err_msg = !chunk_hex.empty? ?
               "Invalid chunk size: '#{chunk_hex}'" :
               "Chunk size cannot be empty or nil"
             raise HttpParserError, err_msg
@@ -855,6 +885,8 @@ module Puma
             write_chunk(part[0..-2])
             @partial_part_left = len - part.size
           end
+        elsif line.end_with?("\n")
+          raise HttpParserError, "Invalid chunk header: bare LF"
         else
           if @prev_chunk.size + line.size >= MAX_CHUNK_HEADER_SIZE
             raise HttpParserError, "maximum size of chunk header exceeded"
@@ -873,10 +905,21 @@ module Puma
     # CRLF*2. Puma does not surface trailers, so we skip past them. Bytes
     # past the terminator belong to the next pipelined request.
     def finish_last_chunk(rest)
+      rest = rest.b
       if rest.start_with?(CHUNK_VALID_ENDING)
         trailer_end = CHUNK_VALID_ENDING_SIZE
+      elsif rest.start_with?("\n")
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "Invalid chunk trailer: bare LF"
       elsif idx = rest.index(CHUNK_VALID_ENDING * 2)
+        if BARE_LF.match?(rest.byteslice(0, idx))
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "Invalid chunk trailer: bare LF"
+        end
         trailer_end = idx + CHUNK_VALID_ENDING_SIZE * 2
+      elsif BARE_LF.match?(rest)
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "Invalid chunk trailer: bare LF"
       elsif rest.bytesize < MAX_CHUNK_HEADER_SIZE
         @prev_chunk = rest
         return false

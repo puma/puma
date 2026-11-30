@@ -1436,7 +1436,7 @@ class TestPumaServer < PumaTest
       [200, {}, [""]]
     }
 
-    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nContent-Length: 200\r\nTransfer-Encoding: chunked\r\n\r\n"
+    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
 
     chunk_header_size = 6 # 4fb8\r\n
     # Current implementation reads one chunk of CHUNK_SIZE, then more chunks of size 4096.
@@ -1467,7 +1467,7 @@ class TestPumaServer < PumaTest
     max_chunk_header_size = Puma::Client::MAX_CHUNK_HEADER_SIZE
 
     # send valid request except for extension_header larger than limit
-    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nContent-Length: 200\r\nTransfer-Encoding: chunked\r\n\r\n"
+    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
     response = send_http_read_response "#{header}1;t=#{'x' * (max_chunk_header_size + 2)}\r\n1\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
 
     assert_equal "HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
@@ -3370,8 +3370,8 @@ class TestPumaServer < PumaTest
     assert_equal "h", body
   end
 
-  # test to check if content-length is ignored when 'transfer-encoding: chunked'
-  # is used.  See also test_large_chunked_request
+  # test to check that combining Content-Length and Transfer-Encoding is rejected
+  # with 400 Bad Request per RFC 9112 §6.3 to prevent request smuggling.
   def test_cl_and_te_smuggle
     body = nil
     server_run { |env|
@@ -3399,9 +3399,8 @@ class TestPumaServer < PumaTest
 
     response = send_http_read_response req
 
-    assert_includes body, "GET /404 HTTP/1.1\r\n"
-    assert_includes body, "Content-Length: 144\r\n"
-    assert_equal 1, response.scan("HTTP/1.1 200 OK").size
+    assert_nil body
+    assert_equal 1, response.scan("HTTP/1.1 400 Bad Request").size
   end
 
   def test_cl_and_te_closes_connection
@@ -3414,9 +3413,8 @@ class TestPumaServer < PumaTest
     socket = send_http "POST /first HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n#{GET_11}"
     response = socket.read_all
 
-    assert_equal ['200'], response.scan(/HTTP\/1\.1 (\d{3})/).flatten
+    assert_equal ['400'], response.scan(/HTTP\/1\.1 (\d{3})/).flatten
     assert_includes response.downcase, "connection: close\r\n"
-    assert_equal ['/first', 'hello'], requests.pop(true)
     assert_predicate requests, :empty?
   end
 
