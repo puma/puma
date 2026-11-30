@@ -11,9 +11,8 @@ Below is a sample puma.service configuration file for systemd, which can be
 copied or symlinked to `/etc/systemd/system/puma.service`, or if desired, using
 an application or instance-specific name.
 
-Note that this uses `Type=notify`. Like systemd's "simple" type, the start
-command stays running in the foreground (it does not fork and exit), and Puma
-also tells systemd when it is ready.
+Note that this uses the systemd preferred "simple" type where the start command
+remains running in the foreground (does not fork and exit).
 
 ~~~~ ini
 [Unit]
@@ -71,55 +70,17 @@ for additional details.
 
 ### Startup timeout extension
 
-With `Type=notify`, systemd kills Puma if it hasn't reported `READY=1` within
-`TimeoutStartSec` (90 seconds by default). If your app reliably boots within a
-known time, raise `TimeoutStartSec` instead. Startup timeout extension is for
-apps whose boot time varies too much for one fixed deadline.
-
-Set `PUMA_EXTEND_TIMEOUT_SEC` to a number of seconds. Until Puma reports
-`READY=1`, it sends systemd `EXTEND_TIMEOUT_USEC` with that value every half
-interval. Each message gives Puma that many more seconds from the moment systemd
-receives it. The extension is a renewal window, not a total budget.
-
-Set `PUMA_EXTEND_TIMEOUT_MAX_SEC` to cap the total time Puma will extend for.
-Once the cap is reached, Puma stops sending extensions, so a boot that hangs or
-a cluster whose workers keep failing to boot still fails the unit. Without a
-cap, a hung boot keeps the unit `activating` for as long as the extension
-thread can run. Set a cap.
-
-For example, as a drop-in created with `systemctl edit puma.service`:
+If boot time varies too much for a fixed `TimeoutStartSec`, set
+`PUMA_EXTEND_TIMEOUT_SEC` and `PUMA_EXTEND_TIMEOUT_MAX_SEC`. Until `READY=1`,
+Puma asks systemd for that many more seconds, up to the max in total.
 
 ~~~~ ini
-[Service]
-Type=notify
-TimeoutStartSec=60
 Environment=PUMA_EXTEND_TIMEOUT_SEC=30
 Environment=PUMA_EXTEND_TIMEOUT_MAX_SEC=600
 ~~~~
 
-Here Puma sends a 30-second extension every 15 seconds while it boots, and stops
-after 10 minutes.
-
-Some details:
-
-* Extensions start when Puma loads its systemd plugin, after `ExecStartPre=` and
-  after Puma reads its config file. That work must finish within the original
-  `TimeoutStartSec`.
-* Extensions cover app loading in single mode and in cluster mode, with or
-  without `preload_app!`. In cluster mode, Puma reports `READY=1` once every
-  worker has booted. `worker_boot_timeout` still applies to each worker.
-* A `USR2` hot restart re-runs Puma with the same environment, so extensions
-  start again until the new process is ready. A `USR1` phased restart doesn't
-  send extensions.
-* `WatchdogSec=` only starts counting after `READY=1`, so it does not replace a
-  startup deadline.
-* Values must be positive numbers of seconds, like `30` or `0.5`. Puma ignores
-  any other value. An invalid `PUMA_EXTEND_TIMEOUT_SEC` turns extension off, and
-  an invalid `PUMA_EXTEND_TIMEOUT_MAX_SEC` removes the cap.
-
-See [systemd.service](https://www.freedesktop.org/software/systemd/man/systemd.service.html#TimeoutStartSec=)
-and [sd_notify](https://www.freedesktop.org/software/systemd/man/sd_notify.html#EXTEND_TIMEOUT_USEC=%E2%80%A6)
-for how systemd handles these timeouts.
+Extensions start after Puma reads its config, so `ExecStartPre=` and config
+loading must still fit in `TimeoutStartSec`.
 
 ## Socket Activation
 
