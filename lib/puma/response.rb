@@ -548,8 +548,9 @@ module Puma
         end
       end
 
-      # RFC 9110 §6.6.1: an origin server with a clock must send a Date header
-      io_buffer.append "date: ", Time.now.httpdate, line_ending if @date_header && !has_date
+      # RFC 9110 §6.6.1: an origin server with a clock MUST send a Date header
+      # in 2xx/3xx/4xx responses and MUST NOT send one in 1xx responses
+      io_buffer << cached_date_header if @date_header && !has_date && status >= 200
 
       # HTTP/1.1 & 1.0 assume different defaults:
       # - HTTP 1.0 assumes the connection will be closed if not specified
@@ -563,5 +564,18 @@ module Puma
       resp_info
     end
     private :str_headers
+
+    def cached_date_header
+      sec = Process.clock_gettime(Process::CLOCK_REALTIME, :second)
+      thread = Thread.current
+      if thread.thread_variable_get(:puma_date_sec) == sec
+        thread.thread_variable_get(:puma_date_header)
+      else
+        header = -"date: #{Time.at(sec).utc.httpdate}\r\n"
+        thread.thread_variable_set(:puma_date_sec, sec)
+        thread.thread_variable_set(:puma_date_header, header)
+      end
+    end
+    private :cached_date_header
   end
 end
