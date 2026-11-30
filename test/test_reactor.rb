@@ -302,4 +302,35 @@ class TestReactor < PumaTest
 
     assert_includes err, "boom"
   end
+
+  def test_mixed_long_and_short_timeouts_stay_in_monotonic_lanes
+    reactor = Puma::Reactor.new(:auto) { true }
+    base = now
+    older = client(20)
+    older.timeout_at = base + 20.0
+    reactor.send(:insert_timeout, older)
+
+    long_client = client(30)
+    long_client.timeout_at = base + 31.0
+    reactor.send(:insert_timeout, long_client)
+    reactor.send(:delete_timeout, long_client)
+
+    50.times do |i|
+      short_c = client(20)
+      short_c.timeout_at = base + 20.5 + (i * 0.1)
+      reactor.send(:insert_timeout, short_c)
+
+      if i.even?
+        long_c = client(30)
+        long_c.timeout_at = base + 31.5 + (i * 0.1)
+        reactor.send(:insert_timeout, long_c)
+      end
+    end
+
+    assert_empty reactor.instance_variable_get(:@early_timeouts)
+    assert_operator reactor.instance_variable_get(:@lanes).size, :<=, 2
+    assert_in_delta 20.0, reactor.send(:next_timeout), 1.0
+  ensure
+    reactor&.instance_variable_get(:@selector)&.close
+  end
 end
