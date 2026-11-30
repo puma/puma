@@ -743,6 +743,54 @@ class TestRequestChunkedInvalid < TestRequestBase
     refute @client.ready
     assert @client.in_data_phase
   end
+
+  def test_chunked_size_leading_space
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n 5\r\nhello\r\n0\r\n\r\n",
+      "Invalid chunk size: ' 5'"
+  end
+
+  def test_chunked_size_trailing_ows
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n5 \r\nhello\r\n0\r\n\r\n",
+      "Invalid chunk size: '5 '"
+  end
+
+  def test_chunked_ext_bare_semicolon
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n5;\r\nhello\r\n0\r\n\r\n",
+      "Invalid chunk extension"
+  end
+
+  def test_chunked_ext_invalid_token
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n5;bad[=x\r\nhello\r\n0\r\n\r\n",
+      "Invalid chunk extension"
+  end
+
+  def test_chunked_ext_nul
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n5;\x00ext\r\nhello\r\n0\r\n\r\n",
+      "Invalid chunk extension"
+  end
+
+  def test_chunked_ext_bare_cr
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n5;a\rX\r\nhello\r\n0\r\n\r\n",
+      "Invalid chunk extension"
+  end
+
+  def test_chunked_ext_bare_lf
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n5;\nhello\r\n0\r\n\r\n",
+      "Invalid chunk header: bare LF"
+  end
+
+  def test_chunked_trailer_bare_lf
+    te = 'Transfer-Encoding: chunked'
+    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n5\r\nhello\r\n0\r\n\n",
+      "Invalid chunk trailer: bare LF"
+  end
 end
 
 # Tests invalid Transfer-Ecoding headers
@@ -794,6 +842,105 @@ class TestRequestTransferEncodingInvalid < TestRequestBase
 
     assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{CHUNKED}",
       "Invalid Transfer-Encoding, single value must be chunked: 'gzip'"
+  end
+
+  def test_te_with_content_length
+    headers = "Transfer-Encoding: chunked\r\nContent-Length: 5"
+
+    assert_invalid "#{GET_PREFIX}#{headers}\r\n\r\nhello",
+      "Invalid Transfer-Encoding, cannot be combined with Content-Length"
+  end
+
+  def test_te_empty_value
+    assert_invalid "#{GET_PREFIX}Transfer-Encoding: \r\n\r\n",
+      "Invalid Transfer-Encoding, empty value"
+  end
+end
+
+# Tests RFC 9110/9112 compliance checks
+class TestRequestCompliance < TestRequestBase
+
+  def test_asterisk_with_get_rejected
+    assert_invalid "GET * HTTP/1.1\r\nHost: test.com\r\n\r\n",
+      "Invalid request-target '*' for GET"
+  end
+
+  def test_asterisk_with_options_allowed
+    create_client "OPTIONS * HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_equal '*', @client.env[REQUEST_URI]
+    assert_equal 'OPTIONS', @client.env[REQUEST_METHOD]
+  end
+
+  def test_duplicate_host_same_rejected
+    assert_invalid "GET / HTTP/1.1\r\nHost: test.com\r\nHost: test.com\r\n\r\n",
+      "Invalid Host header"
+  end
+
+  def test_duplicate_host_different_rejected
+    assert_invalid "GET / HTTP/1.1\r\nHost: test.com\r\nHost: other.com\r\n\r\n",
+      "Invalid Host header"
+  end
+
+  def test_host_with_comma_rejected
+    assert_invalid "GET / HTTP/1.1\r\nHost: test.com, other.com\r\n\r\n",
+      "Invalid Host header"
+  end
+
+  def test_host_with_userinfo_rejected
+    assert_invalid "GET / HTTP/1.1\r\nHost: user@test.com\r\n\r\n",
+      "Invalid Host header"
+  end
+
+  def test_host_with_path_rejected
+    assert_invalid "GET / HTTP/1.1\r\nHost: test.com/path\r\n\r\n",
+      "Invalid Host header"
+  end
+
+  def test_non_ascii_url_rejected
+    req = "GET /caf\xC3\xA9 HTTP/1.1\r\nHost: test.com\r\n\r\n".b
+    assert_raises(Puma::HttpParserError) { create_client req }
+  end
+
+  def test_overlong_utf8_url_rejected
+    req = "GET /\xC0\xAF HTTP/1.1\r\nHost: test.com\r\n\r\n".b
+    assert_raises(Puma::HttpParserError) { create_client req }
+  end
+
+  def test_version_leading_zeros_rejected
+    assert_raises(Puma::HttpParserError) do
+      create_client "GET / HTTP/01.01\r\nHost: test.com\r\n\r\n"
+    end
+  end
+
+  def test_invalid_major_version_505
+    assert_raises(Puma::HttpParserError) do
+      create_client "GET / HTTP/9.9\r\nHost: test.com\r\n\r\n"
+    end
+    assert_equal 505, @client.error_status_code
+  end
+
+  def test_h2_preface_505
+    assert_raises(Puma::HttpParserError) do
+      create_client "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+    end
+    assert_equal 505, @client.error_status_code
+  end
+
+  def test_cr_only_line_ending_rejected
+    assert_raises(Puma::HttpParserError) do
+      create_client "GET / HTTP/1.1\rHost: test.com\r\n\r\n"
+    end
+  end
+
+  def test_no_100_continue_for_http10
+    written = +""
+    req = "POST / HTTP/1.0\r\nHost: test.com\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello"
+    create_client(req) do |client|
+      client.io.define_singleton_method(:write_nonblock) { |str, **| written << str; str.bytesize }
+    end
+
+    assert_empty written
+    assert_equal "hello", @client.body.read
   end
 end
 

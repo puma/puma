@@ -9,32 +9,3 @@
 # To regenerate after intentionally bumping the pinned Http11Probe commit:
 #   ruby test/http_probe/check_ratchet.rb --results results.json --baseline test/http_probe/expected_failures.txt --update
 
-COMP-ASTERISK-WITH-GET # Fail | RFC 9112 §3.2.4 | Asterisk-form (*) request-target with GET must be rejected
-COMP-DUPLICATE-HOST-SAME # Fail | RFC 9112 §3.2 | Duplicate Host headers with identical values must be rejected
-COMP-HOST-WITH-PATH # Fail | RFC 9112 §3.2 | Host header with path component must be rejected
-COMP-HOST-WITH-USERINFO # Fail | RFC 9112 §3.2 | Host header with userinfo (user@host) must be rejected
-COMP-NO-1XX-HTTP10 # Fail | RFC 9110 §15.2 | Server must not send 1xx responses to an HTTP/1.0 client
-COMP-VERSION-LEADING-ZEROS # Fail | RFC 9112 §2.3 | HTTP/01.01 — leading zeros in version digits are invalid
-MAL-H2-PREFACE # Fail | HTTP/2 connection preface sent to HTTP/1.1 server must be rejected
-MAL-NON-ASCII-URL # Fail | Non-ASCII bytes (UTF-8 é) in URL must be rejected
-MAL-URL-OVERLONG-UTF8 # Fail | Overlong UTF-8 encoding of / (0xC0 0xAF) in URL must be rejected
-NORM-CASE-TE # Fail | All-uppercase TRANSFER-ENCODING — checks if server normalizes header name casing
-RFC9110-5.4-DUPLICATE-HOST # Fail | RFC 9112 §3.2 | Duplicate Host headers with different values must be rejected
-RFC9112-2.3-INVALID-VERSION # Fail | RFC 9112 §2.3 | Invalid HTTP version must be rejected
-RFC9112-3-CR-ONLY-LINE-ENDING # Fail | RFC 9112 §2.2 | CR without LF as line ending must be rejected
-SMUG-CHUNK-BARE-SEMICOLON # Fail | RFC 9112 §7.1.1 | Chunk size with bare semicolon and no extension name must be rejected
-SMUG-CHUNK-EXT-CR # Fail | RFC 9112 §7.1.1 | Bare CR (not CRLF) in chunk extension — some parsers treat CR alone as line ending
-SMUG-CHUNK-EXT-CTRL # Fail | RFC 9112 §7.1.1 | NUL byte in chunk extension must be rejected
-SMUG-CHUNK-EXT-INVALID-TOKEN # Fail | RFC 9112 §7.1.1 | Chunk extension with invalid token character must be rejected
-SMUG-CHUNK-EXT-LF # Fail | RFC 9112 §7.1.1 | Bare LF in chunk extension — server MAY accept bare LF per RFC 9112 §2.2
-SMUG-CHUNK-LEADING-SP # Fail | RFC 9112 §7.1 | Chunk size with leading space must be rejected
-SMUG-CHUNK-LF-TRAILER # Fail | RFC 9112 §7.1 | Bare LF in chunked trailer termination — server MAY accept bare LF per RFC 9112 §2.2
-SMUG-CHUNK-SIZE-TRAILING-OWS # Fail | RFC 9112 §7.1 | Chunk size with trailing whitespace before CRLF must be rejected
-SMUG-CHUNKED-WITH-PARAMS # Fail | RFC 9112 §7 | Transfer-Encoding: chunked;ext=val — parameters on chunked encoding
-SMUG-MULTIPLE-HOST-COMMA # Fail | RFC 9110 §7.2 | Host header with comma-separated values must be rejected
-SMUG-TE-CASE-MISMATCH # Fail | RFC 9112 §6.1 | Transfer-Encoding: Chunked (capital C) with CL — case-insensitive is valid
-SMUG-TE-EMPTY-VALUE # Fail | RFC 9112 §6.1 | Transfer-Encoding with empty value must be rejected
-SMUG-TE-LEADING-COMMA # Fail | RFC 9110 §5.6.1 | Transfer-Encoding with leading comma (, chunked) — RFC says empty list elements MUST be ignored
-SMUG-TE-TAB-BEFORE-VALUE # Fail | RFC 9110 §5.5 | Transfer-Encoding with tab as OWS before value
-SMUG-TE-TRAILING-COMMA # Fail | RFC 9110 §5.6.1 | Transfer-Encoding: chunked, — trailing comma produces empty list element
-SMUG-TE-TRAILING-SPACE # Fail | RFC 9112 §6.1 | Transfer-Encoding: 'chunked ' (trailing space) must not be treated as chunked
