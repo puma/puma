@@ -6,13 +6,34 @@ require 'tempfile'
 require 'uri'
 require 'stringio'
 
-# use require, see https://github.com/puma/puma/pull/2381
-require 'puma/puma_http11'
+require_relative 'puma/http_parser_error'
+
+# The puma_http11 extension provides `Puma::HttpParser` and `MiniSSL::Engine`.
+# Puma loads without it, and a server then needs a parser class or factory
+# from the `http_parser` option.
+begin
+  # use require, see https://github.com/puma/puma/pull/2381
+  require 'puma/puma_http11'
+rescue LoadError => e
+  Puma.instance_variable_set(:@http11_load_error, e)
+end
 
 require_relative 'puma/detect'
 require_relative 'puma/json_serialization'
 
 module Puma
+  @http11_load_error ||= nil
+
+  # Returns the default HTTP parser class from the `puma_http11` extension,
+  # or raises `LoadError` (preserving the original cause) if it could not be loaded.
+  def self.default_http_parser
+    return HttpParser if const_defined?(:HttpParser, false)
+
+    message = "Puma's puma_http11 extension could not be loaded, so there is no default HTTP parser. " \
+      "Reinstall Puma with a compiler, or set the http_parser option."
+    message = "#{message} (#{@http11_load_error.message})" if @http11_load_error
+    raise LoadError, message, cause: @http11_load_error
+  end
   # when Puma is loaded via `Puma::CLI`, all files are loaded via
   # `require_relative`.  The below are for non-standard loading
   autoload :Const,     "#{__dir__}/puma/const"

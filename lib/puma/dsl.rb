@@ -1678,6 +1678,26 @@ module Puma
       @options[:http_content_length_limit] = limit
     end
 
+    # The class or callable factory used to parse HTTP requests, instead of the
+    # default `Puma::HttpParser` from Puma's `puma_http11` extension.
+    #
+    # Pass a class (instantiated with +new+ per connection), a callable object
+    # responding to +call+, or a block that returns a new parser instance.
+    # The parser instance must follow the same interface as `Puma::HttpParser`.
+    #
+    # The default is +nil+, which uses `Puma::HttpParser`.
+    #
+    # @example With a parser class
+    #   require "puma/http1"
+    #   http_parser Puma::HTTP1::Parser
+    #
+    # @example With a block factory
+    #   http_parser { MyParser.new(max_header_size: 8192) }
+    #
+    def http_parser(parser = nil, &block)
+      @options[:http_parser] = parser || block
+    end
+
     # Supported http methods, which will replace `Puma::Const::SUPPORTED_HTTP_METHODS`.
     # The value of `:any` will allow all methods, otherwise, the value must be
     # an array of strings. Note that methods are all uppercase.
