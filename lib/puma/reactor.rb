@@ -83,8 +83,8 @@ module Puma
     def select_loop
       begin
         until @input.closed? && @input.empty?
-          @earliest ||= @timeouts.each_key { |k| break k } unless @timeouts.empty?
-          @early_earliest ||= @early_timeouts.each_key { |k| break k } unless @early_timeouts.empty?
+          @earliest ||= first_key(@timeouts)
+          @early_earliest ||= first_key(@early_timeouts)
 
           if @needs_early_sort ||
              (@earliest && @timeouts[@earliest] < @earliest.timeout_at) ||
@@ -93,8 +93,8 @@ module Puma
               @timeouts[@earliest] = @last_timeout_at = @earliest.timeout_at
             else
               requeue_moved_timeouts
-              @earliest ||= @timeouts.each_key { |k| break k } unless @timeouts.empty?
-              @early_earliest ||= @early_timeouts.each_key { |k| break k } unless @early_timeouts.empty?
+              @earliest ||= first_key(@timeouts)
+              @early_earliest ||= first_key(@early_timeouts)
             end
           end
 
@@ -114,11 +114,11 @@ module Puma
 
           # Wakeup all objects that timed out.
           unless @early_timeouts.empty?
-            @early_earliest ||= @early_timeouts.each_key { |k| break k }
+            @early_earliest ||= first_key(@early_timeouts)
             expire_timeouts(@early_timeouts) if @early_earliest.timeout == 0
           end
           unless @timeouts.empty?
-            @earliest ||= @timeouts.each_key { |k| break k }
+            @earliest ||= first_key(@timeouts)
             expire_timeouts(@timeouts) if @earliest.timeout == 0
           end
 
@@ -151,9 +151,9 @@ module Puma
       end
       timed_out.each { |client| wakeup!(client) }
       if map.equal?(@timeouts)
-        @earliest = (@timeouts.each_key { |k| break k } unless @timeouts.empty?)
+        @earliest = first_key(@timeouts)
       else
-        @early_earliest = (@early_timeouts.each_key { |k| break k } unless @early_timeouts.empty?)
+        @early_earliest = first_key(@early_timeouts)
       end
     end
 
@@ -162,24 +162,15 @@ module Puma
       @selector.register(client.to_io, interests(client)).value = client
       @reactor_size += 1
       @reactor_max = @reactor_size if @reactor_max < @reactor_size
-      t_at = client.timeout_at
-      if @timeouts.empty? || t_at >= @last_timeout_at
-        @earliest = client if @timeouts.empty?
-        @last_timeout_at = t_at
-        @timeouts[client] = t_at
-      else
-        if @early_timeouts.empty?
-          @early_earliest = client
-          @early_last_timeout_at = t_at
-        elsif t_at < @early_last_timeout_at
-          @needs_early_sort = true
-        else
-          @early_last_timeout_at = t_at
-        end
-        @early_timeouts[client] = t_at
-      end
+      insert_timeout(client)
     rescue ArgumentError
       # unreadable clients raise error when processed by NIO
+    end
+
+    # Returns the first key of a Hash without Hash#first's Array allocation.
+    def first_key(map)
+      return nil if map.empty?
+      map.each_key { |k| break k }
     end
 
     def insert_timeout(client)
@@ -230,13 +221,7 @@ module Puma
       if @block.call client
         @selector.deregister client.to_io
         @reactor_size -= 1
-        if @timeouts.delete(client)
-          @earliest = nil if @earliest.equal?(client)
-          @last_timeout_at = 0.0 if @timeouts.empty?
-        elsif @early_timeouts.delete(client)
-          @early_earliest = nil if @early_earliest.equal?(client)
-          @early_last_timeout_at = 0.0 if @early_timeouts.empty?
-        end
+        delete_timeout(client)
         true
       else
         queued_at = @timeouts[client] || @early_timeouts[client]
@@ -256,7 +241,7 @@ module Puma
       sort_early_timeouts! if @needs_early_sort
 
       unless @timeouts.empty?
-        while (client = (@earliest ||= @timeouts.each_key { |k| break k })) && @timeouts[client] < client.timeout_at
+        while (client = (@earliest ||= first_key(@timeouts))) && @timeouts[client] < client.timeout_at
           delete_timeout(client)
           insert_timeout(client)
           break if @timeouts.empty?
@@ -264,7 +249,7 @@ module Puma
       end
 
       unless @early_timeouts.empty?
-        while (client = (@early_earliest ||= @early_timeouts.each_key { |k| break k })) && @early_timeouts[client] < client.timeout_at
+        while (client = (@early_earliest ||= first_key(@early_timeouts))) && @early_timeouts[client] < client.timeout_at
           delete_timeout(client)
           insert_timeout(client)
           break if @early_timeouts.empty?
