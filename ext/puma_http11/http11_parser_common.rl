@@ -12,7 +12,7 @@
   extra = ("!" | "*" | "'" | "(" | ")" | ",");
   reserved = (";" | "/" | "?" | ":" | "@" | "&" | "=" | "+");
   unsafe = (CTL | " " | "\"" | "#" | "%" | "<" | ">");
-  national = ascii -- (alpha | digit | reserved | extra | safe | unsafe);
+  national = any -- (alpha | digit | reserved | extra | safe | unsafe);
   unreserved = (alpha | digit | safe | extra | national);
   escape = ("%" xdigit xdigit);
   uchar = (unreserved | escape | "%");

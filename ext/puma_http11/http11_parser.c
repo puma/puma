@@ -161,7 +161,7 @@ tr8:
     parser->request_uri(parser, PTR_TO(mark), LEN(mark, p));
   }
 	goto st5;
-tr30:
+tr31:
 #line 23 "ext/puma_http11/http11_parser.rl"
 	{ MARK(mark, p); }
 #line 42 "ext/puma_http11/http11_parser.rl"
@@ -169,13 +169,13 @@ tr30:
     parser->fragment(parser, PTR_TO(mark), LEN(mark, p));
   }
 	goto st5;
-tr32:
+tr33:
 #line 42 "ext/puma_http11/http11_parser.rl"
 	{
     parser->fragment(parser, PTR_TO(mark), LEN(mark, p));
   }
 	goto st5;
-tr36:
+tr37:
 #line 55 "ext/puma_http11/http11_parser.rl"
 	{
     parser->request_path(parser, PTR_TO(mark), LEN(mark,p));
@@ -185,7 +185,7 @@ tr36:
     parser->request_uri(parser, PTR_TO(mark), LEN(mark, p));
   }
 	goto st5;
-tr40:
+tr41:
 #line 46 "ext/puma_http11/http11_parser.rl"
 	{ MARK(query_start, p); }
 #line 47 "ext/puma_http11/http11_parser.rl"
@@ -197,7 +197,7 @@ tr40:
     parser->request_uri(parser, PTR_TO(mark), LEN(mark, p));
   }
 	goto st5;
-tr43:
+tr44:
 #line 47 "ext/puma_http11/http11_parser.rl"
 	{
     parser->query_string(parser, PTR_TO(query_start), LEN(query_start, p));
@@ -481,17 +481,18 @@ st20:
 case 20:
 #line 483 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
-		case 32: goto tr30;
-		case 33: goto tr31;
-		case 61: goto tr31;
+		case 32: goto tr31;
+		case 60: goto st0;
+		case 62: goto st0;
+		case 127: goto st0;
 	}
-	if ( (*p) > 59 ) {
-		if ( 63 <= (*p) && (*p) <= 126 )
-			goto tr31;
-	} else if ( (*p) >= 36 )
-		goto tr31;
-	goto st0;
-tr31:
+	if ( (*p) > 31 ) {
+		if ( 34 <= (*p) && (*p) <= 35 )
+			goto st0;
+	} else if ( (*p) >= 0 )
+		goto st0;
+	goto tr30;
+tr30:
 #line 23 "ext/puma_http11/http11_parser.rl"
 	{ MARK(mark, p); }
 	goto st21;
@@ -499,18 +500,19 @@ st21:
 	if ( ++p == pe )
 		goto _test_eof21;
 case 21:
-#line 503 "ext/puma_http11/http11_parser.c"
+#line 504 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
-		case 32: goto tr32;
-		case 33: goto st21;
-		case 61: goto st21;
+		case 32: goto tr33;
+		case 60: goto st0;
+		case 62: goto st0;
+		case 127: goto st0;
 	}
-	if ( (*p) > 59 ) {
-		if ( 63 <= (*p) && (*p) <= 126 )
-			goto st21;
-	} else if ( (*p) >= 36 )
-		goto st21;
-	goto st0;
+	if ( (*p) > 31 ) {
+		if ( 34 <= (*p) && (*p) <= 35 )
+			goto st0;
+	} else if ( (*p) >= 0 )
+		goto st0;
+	goto st21;
 tr5:
 #line 23 "ext/puma_http11/http11_parser.rl"
 	{ MARK(mark, p); }
@@ -519,7 +521,7 @@ st22:
 	if ( ++p == pe )
 		goto _test_eof22;
 case 22:
-#line 523 "ext/puma_http11/http11_parser.c"
+#line 525 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 43: goto st22;
 		case 58: goto st23;
@@ -544,19 +546,18 @@ st23:
 	if ( ++p == pe )
 		goto _test_eof23;
 case 23:
-#line 548 "ext/puma_http11/http11_parser.c"
+#line 550 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr8;
-		case 33: goto st23;
+		case 34: goto st0;
 		case 35: goto tr9;
-		case 61: goto st23;
+		case 60: goto st0;
+		case 62: goto st0;
+		case 127: goto st0;
 	}
-	if ( (*p) > 59 ) {
-		if ( 63 <= (*p) && (*p) <= 126 )
-			goto st23;
-	} else if ( (*p) >= 36 )
-		goto st23;
-	goto st0;
+	if ( 0 <= (*p) && (*p) <= 31 )
+		goto st0;
+	goto st23;
 tr6:
 #line 23 "ext/puma_http11/http11_parser.rl"
 	{ MARK(mark, p); }
@@ -565,28 +566,23 @@ st24:
 	if ( ++p == pe )
 		goto _test_eof24;
 case 24:
-#line 569 "ext/puma_http11/http11_parser.c"
+#line 570 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
-		case 32: goto tr36;
-		case 33: goto st24;
+		case 32: goto tr37;
+		case 34: goto st0;
 		case 35: goto tr38;
-		case 61: goto st24;
+		case 60: goto st0;
+		case 62: goto st0;
 		case 63: goto tr39;
-		case 124: goto st24;
-		case 126: goto st24;
+		case 92: goto st0;
+		case 96: goto st0;
+		case 123: goto st0;
+		case 125: goto st0;
+		case 127: goto st0;
 	}
-	if ( (*p) < 64 ) {
-		if ( 36 <= (*p) && (*p) <= 59 )
-			goto st24;
-	} else if ( (*p) > 91 ) {
-		if ( (*p) > 95 ) {
-			if ( 97 <= (*p) && (*p) <= 122 )
-				goto st24;
-		} else if ( (*p) >= 93 )
-			goto st24;
-	} else
-		goto st24;
-	goto st0;
+	if ( 0 <= (*p) && (*p) <= 31 )
+		goto st0;
+	goto st24;
 tr39:
 #line 55 "ext/puma_http11/http11_parser.rl"
 	{
@@ -597,20 +593,19 @@ st25:
 	if ( ++p == pe )
 		goto _test_eof25;
 case 25:
-#line 601 "ext/puma_http11/http11_parser.c"
+#line 597 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
-		case 32: goto tr40;
-		case 33: goto tr41;
+		case 32: goto tr41;
+		case 34: goto st0;
 		case 35: goto tr42;
-		case 61: goto tr41;
+		case 60: goto st0;
+		case 62: goto st0;
+		case 127: goto st0;
 	}
-	if ( (*p) > 59 ) {
-		if ( 63 <= (*p) && (*p) <= 126 )
-			goto tr41;
-	} else if ( (*p) >= 36 )
-		goto tr41;
-	goto st0;
-tr41:
+	if ( 0 <= (*p) && (*p) <= 31 )
+		goto st0;
+	goto tr40;
+tr40:
 #line 46 "ext/puma_http11/http11_parser.rl"
 	{ MARK(query_start, p); }
 	goto st26;
@@ -618,19 +613,18 @@ st26:
 	if ( ++p == pe )
 		goto _test_eof26;
 case 26:
-#line 622 "ext/puma_http11/http11_parser.c"
+#line 617 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
-		case 32: goto tr43;
-		case 33: goto st26;
+		case 32: goto tr44;
+		case 34: goto st0;
 		case 35: goto tr45;
-		case 61: goto st26;
+		case 60: goto st0;
+		case 62: goto st0;
+		case 127: goto st0;
 	}
-	if ( (*p) > 59 ) {
-		if ( 63 <= (*p) && (*p) <= 126 )
-			goto st26;
-	} else if ( (*p) >= 36 )
-		goto st26;
-	goto st0;
+	if ( 0 <= (*p) && (*p) <= 31 )
+		goto st0;
+	goto st26;
 st27:
 	if ( ++p == pe )
 		goto _test_eof27;

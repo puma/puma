@@ -12,12 +12,6 @@ module Puma
 
     include Puma::Const
 
-    # RFC 9110 §7.2 / RFC 3986 §3.2.2: uri-host [ ":" port ]
-    # Rejects commas (including duplicate Host headers joined by the parser),
-    # userinfo (@), path (/), whitespace, and non-numeric ports.
-    VALID_HOST = /\A(?:\[[0-9a-fA-F:.]+\]|(?:[a-zA-Z0-9._~-]|%[0-9a-fA-F]{2})+)(?::\d*)?\z/.freeze
-    private_constant :VALID_HOST
-
     def validate_env
       if @env[REQUEST_URI] == '*' && @env[REQUEST_METHOD] != 'OPTIONS'
         @error_status_code = 400
@@ -33,7 +27,7 @@ module Puma
         raise HttpParserError, "Missing Host header"
       end
 
-      unless VALID_HOST.match?(@env[HTTP_HOST])
+      if @env[HTTP_HOST].empty?
         @error_status_code = 400
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid Host header"

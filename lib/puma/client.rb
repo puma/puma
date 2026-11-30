@@ -370,7 +370,7 @@ module Puma
     def parser_execute
       ret = @parser.execute(@env, @buffer, @parsed_bytes)
 
-      if (proto = @env[SERVER_PROTOCOL]) && !proto.start_with?('HTTP/1.')
+      if (proto = @env[SERVER_PROTOCOL]) && proto != HTTP_11 && !proto.start_with?('HTTP/1.')
         @error_status_code = 505
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "HTTP Version Not Supported: #{proto}"
