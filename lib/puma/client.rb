@@ -543,18 +543,9 @@ module Puma
 
       @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
 
-      if @env[HTTP_EXPECT] == CONTINUE && @env[SERVER_PROTOCOL] != HTTP_10
-        if @continue_callback && (response = @continue_callback.call(@env))
-          reject_continue response
-        end
-        write_interim HTTP_11_100
-      end
-
-      @read_header = false
-
-      parser_body = @parser.body
-
       te = @env[TRANSFER_ENCODING2]
+      cl = @env[CONTENT_LENGTH]
+
       if te
         if @env.key?(CONTENT_LENGTH)
           @error_status_code = 400
@@ -578,30 +569,38 @@ module Puma
           elsif !te_valid
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
-          @env.delete TRANSFER_ENCODING2
-          return setup_chunked_body parser_body
-        elsif te_lwr == CHUNKED
-          @env.delete TRANSFER_ENCODING2
-          return setup_chunked_body parser_body
-        elsif ALLOWED_TRANSFER_ENCODING.include? te_lwr
-          raise HttpParserError     , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
-        else
-          raise HttpParserError501  , "#{TE_ERR_MSG}, unknown value: '#{te}'"
+        elsif te_lwr != CHUNKED
+          if ALLOWED_TRANSFER_ENCODING.include? te_lwr
+            raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
+          else
+            raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
+          end
         end
+      elsif cl && (CONTENT_LENGTH_VALUE_INVALID.match?(cl) || cl.empty?)
+        @error_status_code = 400
+        @env[HTTP_CONNECTION] = 'close'
+        raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
+      end
+
+      if @env[HTTP_EXPECT] == CONTINUE && @env[SERVER_PROTOCOL] != HTTP_10
+        if @continue_callback && (response = @continue_callback.call(@env))
+          reject_continue response
+        end
+        write_interim HTTP_11_100
+      end
+
+      @read_header = false
+
+      parser_body = @parser.body
+
+      if te
+        @env.delete TRANSFER_ENCODING2
+        return setup_chunked_body parser_body
       end
 
       @chunked_body = false
 
-      cl = @env[CONTENT_LENGTH]
-
-      if cl
-        # cannot contain characters that are not \d, or be empty
-        if CONTENT_LENGTH_VALUE_INVALID.match?(cl) || cl.empty?
-          @error_status_code = 400
-          @env[HTTP_CONNECTION] = 'close'
-          raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
-        end
-      else
+      unless cl
         @buffer = parser_body.empty? ? nil : parser_body
         @body = EmptyBody
         set_ready
@@ -819,7 +818,7 @@ module Puma
       while !io.eof?
         line = io.gets
         if line.end_with?(CHUNK_VALID_ENDING)
-          header = line.byteslice(0, line.bytesize - CHUNK_VALID_ENDING_SIZE)
+          header = line.b.byteslice(0, line.bytesize - CHUNK_VALID_ENDING_SIZE)
           if semi = header.index(';')
             chunk_hex = header.byteslice(0, semi).sub(/[ \t]+\z/, '')
             chunk_ext = header.byteslice(semi, header.bytesize - semi)
@@ -906,6 +905,7 @@ module Puma
     # CRLF*2. Puma does not surface trailers, so we skip past them. Bytes
     # past the terminator belong to the next pipelined request.
     def finish_last_chunk(rest)
+      rest = rest.b
       if rest.start_with?(CHUNK_VALID_ENDING)
         trailer_end = CHUNK_VALID_ENDING_SIZE
       elsif rest.start_with?("\n")

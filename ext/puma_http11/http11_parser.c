@@ -75,7 +75,6 @@ size_t puma_parser_execute(puma_parser *parser, const char *buffer, size_t len, 
 		goto _test_eof;
 	switch ( cs )
 	{
-	/* fall through */
 case 1:
 	switch( (*p) ) {
 		case 36: goto tr0;
@@ -100,9 +99,8 @@ tr0:
 st2:
 	if ( ++p == pe )
 		goto _test_eof2;
-	/* fall through */
 case 2:
-#line 106 "ext/puma_http11/http11_parser.c"
+#line 104 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr2;
 		case 36: goto st27;
@@ -126,9 +124,8 @@ tr2:
 st3:
 	if ( ++p == pe )
 		goto _test_eof3;
-	/* fall through */
 case 3:
-#line 132 "ext/puma_http11/http11_parser.c"
+#line 129 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 42: goto tr4;
 		case 43: goto tr5;
@@ -151,9 +148,8 @@ tr4:
 st4:
 	if ( ++p == pe )
 		goto _test_eof4;
-	/* fall through */
 case 4:
-#line 157 "ext/puma_http11/http11_parser.c"
+#line 153 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr8;
 		case 35: goto tr9;
@@ -214,9 +210,8 @@ tr43:
 st5:
 	if ( ++p == pe )
 		goto _test_eof5;
-	/* fall through */
 case 5:
-#line 220 "ext/puma_http11/http11_parser.c"
+#line 215 "ext/puma_http11/http11_parser.c"
 	if ( (*p) == 72 )
 		goto tr10;
 	goto st0;
@@ -227,16 +222,14 @@ tr10:
 st6:
 	if ( ++p == pe )
 		goto _test_eof6;
-	/* fall through */
 case 6:
-#line 233 "ext/puma_http11/http11_parser.c"
+#line 227 "ext/puma_http11/http11_parser.c"
 	if ( (*p) == 84 )
 		goto st7;
 	goto st0;
 st7:
 	if ( ++p == pe )
 		goto _test_eof7;
-	/* fall through */
 case 7:
 	if ( (*p) == 84 )
 		goto st8;
@@ -244,7 +237,6 @@ case 7:
 st8:
 	if ( ++p == pe )
 		goto _test_eof8;
-	/* fall through */
 case 8:
 	if ( (*p) == 80 )
 		goto st9;
@@ -252,7 +244,6 @@ case 8:
 st9:
 	if ( ++p == pe )
 		goto _test_eof9;
-	/* fall through */
 case 9:
 	if ( (*p) == 47 )
 		goto st10;
@@ -260,7 +251,6 @@ case 9:
 st10:
 	if ( ++p == pe )
 		goto _test_eof10;
-	/* fall through */
 case 10:
 	if ( 48 <= (*p) && (*p) <= 57 )
 		goto st11;
@@ -268,7 +258,6 @@ case 10:
 st11:
 	if ( ++p == pe )
 		goto _test_eof11;
-	/* fall through */
 case 11:
 	if ( (*p) == 46 )
 		goto st12;
@@ -276,7 +265,6 @@ case 11:
 st12:
 	if ( ++p == pe )
 		goto _test_eof12;
-	/* fall through */
 case 12:
 	if ( 48 <= (*p) && (*p) <= 57 )
 		goto st13;
@@ -284,7 +272,6 @@ case 12:
 st13:
 	if ( ++p == pe )
 		goto _test_eof13;
-	/* fall through */
 case 13:
 	if ( (*p) == 13 )
 		goto tr18;
@@ -312,16 +299,14 @@ tr29:
 st14:
 	if ( ++p == pe )
 		goto _test_eof14;
-	/* fall through */
 case 14:
-#line 318 "ext/puma_http11/http11_parser.c"
+#line 304 "ext/puma_http11/http11_parser.c"
 	if ( (*p) == 10 )
 		goto st15;
 	goto st0;
 st15:
 	if ( ++p == pe )
 		goto _test_eof15;
-	/* fall through */
 case 15:
 	switch( (*p) ) {
 		case 13: goto st16;
@@ -350,7 +335,6 @@ case 15:
 st16:
 	if ( ++p == pe )
 		goto _test_eof16;
-	/* fall through */
 case 16:
 	if ( (*p) == 10 )
 		goto tr22;
@@ -366,9 +350,8 @@ tr22:
 st46:
 	if ( ++p == pe )
 		goto _test_eof46;
-	/* fall through */
 case 46:
-#line 372 "ext/puma_http11/http11_parser.c"
+#line 355 "ext/puma_http11/http11_parser.c"
 	goto st0;
 tr21:
 #line 26 "ext/puma_http11/http11_parser.rl"
@@ -383,9 +366,8 @@ tr23:
 st17:
 	if ( ++p == pe )
 		goto _test_eof17;
-	/* fall through */
 case 17:
-#line 389 "ext/puma_http11/http11_parser.c"
+#line 371 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 33: goto tr23;
 		case 58: goto tr24;
@@ -423,9 +405,8 @@ tr27:
 st18:
 	if ( ++p == pe )
 		goto _test_eof18;
-	/* fall through */
 case 18:
-#line 429 "ext/puma_http11/http11_parser.c"
+#line 410 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 13: goto tr26;
 		case 32: goto tr27;
@@ -444,9 +425,8 @@ tr25:
 st19:
 	if ( ++p == pe )
 		goto _test_eof19;
-	/* fall through */
 case 19:
-#line 450 "ext/puma_http11/http11_parser.c"
+#line 430 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 13: goto tr29;
 		case 127: goto st0;
@@ -498,9 +478,8 @@ tr45:
 st20:
 	if ( ++p == pe )
 		goto _test_eof20;
-	/* fall through */
 case 20:
-#line 504 "ext/puma_http11/http11_parser.c"
+#line 483 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr30;
 		case 33: goto tr31;
@@ -519,9 +498,8 @@ tr31:
 st21:
 	if ( ++p == pe )
 		goto _test_eof21;
-	/* fall through */
 case 21:
-#line 525 "ext/puma_http11/http11_parser.c"
+#line 503 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr32;
 		case 33: goto st21;
@@ -540,9 +518,8 @@ tr5:
 st22:
 	if ( ++p == pe )
 		goto _test_eof22;
-	/* fall through */
 case 22:
-#line 546 "ext/puma_http11/http11_parser.c"
+#line 523 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 43: goto st22;
 		case 58: goto st23;
@@ -566,9 +543,8 @@ tr7:
 st23:
 	if ( ++p == pe )
 		goto _test_eof23;
-	/* fall through */
 case 23:
-#line 572 "ext/puma_http11/http11_parser.c"
+#line 548 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr8;
 		case 33: goto st23;
@@ -588,9 +564,8 @@ tr6:
 st24:
 	if ( ++p == pe )
 		goto _test_eof24;
-	/* fall through */
 case 24:
-#line 594 "ext/puma_http11/http11_parser.c"
+#line 569 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr36;
 		case 33: goto st24;
@@ -621,9 +596,8 @@ tr39:
 st25:
 	if ( ++p == pe )
 		goto _test_eof25;
-	/* fall through */
 case 25:
-#line 627 "ext/puma_http11/http11_parser.c"
+#line 601 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr40;
 		case 33: goto tr41;
@@ -643,9 +617,8 @@ tr41:
 st26:
 	if ( ++p == pe )
 		goto _test_eof26;
-	/* fall through */
 case 26:
-#line 649 "ext/puma_http11/http11_parser.c"
+#line 622 "ext/puma_http11/http11_parser.c"
 	switch( (*p) ) {
 		case 32: goto tr43;
 		case 33: goto st26;
@@ -661,7 +634,6 @@ case 26:
 st27:
 	if ( ++p == pe )
 		goto _test_eof27;
-	/* fall through */
 case 27:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -680,7 +652,6 @@ case 27:
 st28:
 	if ( ++p == pe )
 		goto _test_eof28;
-	/* fall through */
 case 28:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -699,7 +670,6 @@ case 28:
 st29:
 	if ( ++p == pe )
 		goto _test_eof29;
-	/* fall through */
 case 29:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -718,7 +688,6 @@ case 29:
 st30:
 	if ( ++p == pe )
 		goto _test_eof30;
-	/* fall through */
 case 30:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -737,7 +706,6 @@ case 30:
 st31:
 	if ( ++p == pe )
 		goto _test_eof31;
-	/* fall through */
 case 31:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -756,7 +724,6 @@ case 31:
 st32:
 	if ( ++p == pe )
 		goto _test_eof32;
-	/* fall through */
 case 32:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -775,7 +742,6 @@ case 32:
 st33:
 	if ( ++p == pe )
 		goto _test_eof33;
-	/* fall through */
 case 33:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -794,7 +760,6 @@ case 33:
 st34:
 	if ( ++p == pe )
 		goto _test_eof34;
-	/* fall through */
 case 34:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -813,7 +778,6 @@ case 34:
 st35:
 	if ( ++p == pe )
 		goto _test_eof35;
-	/* fall through */
 case 35:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -832,7 +796,6 @@ case 35:
 st36:
 	if ( ++p == pe )
 		goto _test_eof36;
-	/* fall through */
 case 36:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -851,7 +814,6 @@ case 36:
 st37:
 	if ( ++p == pe )
 		goto _test_eof37;
-	/* fall through */
 case 37:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -870,7 +832,6 @@ case 37:
 st38:
 	if ( ++p == pe )
 		goto _test_eof38;
-	/* fall through */
 case 38:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -889,7 +850,6 @@ case 38:
 st39:
 	if ( ++p == pe )
 		goto _test_eof39;
-	/* fall through */
 case 39:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -908,7 +868,6 @@ case 39:
 st40:
 	if ( ++p == pe )
 		goto _test_eof40;
-	/* fall through */
 case 40:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -927,7 +886,6 @@ case 40:
 st41:
 	if ( ++p == pe )
 		goto _test_eof41;
-	/* fall through */
 case 41:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -946,7 +904,6 @@ case 41:
 st42:
 	if ( ++p == pe )
 		goto _test_eof42;
-	/* fall through */
 case 42:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -965,7 +922,6 @@ case 42:
 st43:
 	if ( ++p == pe )
 		goto _test_eof43;
-	/* fall through */
 case 43:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -984,7 +940,6 @@ case 43:
 st44:
 	if ( ++p == pe )
 		goto _test_eof44;
-	/* fall through */
 case 44:
 	switch( (*p) ) {
 		case 32: goto tr2;
@@ -1003,7 +958,6 @@ case 44:
 st45:
 	if ( ++p == pe )
 		goto _test_eof45;
-	/* fall through */
 case 45:
 	if ( (*p) == 32 )
 		goto tr2;

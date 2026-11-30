@@ -25,7 +25,7 @@ module Puma
         raise HttpParserError, "Invalid request-target '*' for #{@env[REQUEST_METHOD]}"
       end
 
-      return unless @env[SERVER_PROTOCOL] == HTTP_11
+      return if @env[SERVER_PROTOCOL] == HTTP_10
 
       unless @env.key?(HTTP_HOST)
         @error_status_code = 400

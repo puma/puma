@@ -942,6 +942,28 @@ class TestRequestCompliance < TestRequestBase
     assert_empty written
     assert_equal "hello", @client.body.read
   end
+
+  def test_no_100_continue_before_te_cl_rejection
+    written = +""
+    req = "POST / HTTP/1.1\r\nHost: test.com\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\nhello"
+    assert_raises(Puma::HttpParserError) do
+      create_client(req) do |client|
+        client.io.define_singleton_method(:write_nonblock) { |str, **| written << str; str.bytesize }
+      end
+    end
+
+    assert_empty written
+  end
+
+  def test_http12_requires_host
+    assert_invalid "GET / HTTP/1.2\r\n\r\n", "Missing Host header"
+  end
+
+  def test_chunked_ext_utf8_non_ascii_does_not_raise_encoding_error
+    req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=\"caf\u00e9\"\r\nhello\r\n0\r\n\r\n"
+    create_client req
+    assert_equal "hello", @client.body.read
+  end
 end
 
 # Tests reset clears per-request error state
