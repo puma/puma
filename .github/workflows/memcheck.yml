@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   memcheck:
-    name: memcheck ubuntu-24.04 Ruby 3.4
+    name: memcheck ubuntu-24.04 Ruby 4.0
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     if: |
@@ -46,7 +46,7 @@ jobs:
       - name: Set up Ruby and Valgrind
         uses: ruby/setup-ruby-pkgs@2233d39c1315c667a2970436418b520a6300124e # v1.33.5
         with:
-          ruby-version: '3.4'
+          ruby-version: '4.0'
           apt-get: valgrind libc6-dbg
           bundler-cache: true
           cache-version: memcheck
