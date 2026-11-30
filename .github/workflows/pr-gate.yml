@@ -24,168 +24,23 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
-      - name: Check contributor approval and linked issue
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
         with:
-          script: |
-            const fs = require('fs');
-            const path = require('path');
+          ruby-version: '3.4'
 
-            const pr = context.payload.pull_request;
-            if (!pr || pr.state !== 'open') {
-              return;
-            }
-
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const author = pr.user.login;
-            const authorLower = author.toLowerCase();
-
-            const TRUSTED_BOTS = new Set([
-              'dependabot[bot]',
-              'renovate[bot]',
-              'github-actions[bot]'
-            ]);
-
-            if (TRUSTED_BOTS.has(authorLower)) {
-              console.log(`Skipping trusted bot: ${author}`);
-              return;
-            }
-
-            function readUsernameList(filePath) {
-              if (!fs.existsSync(filePath)) {
-                return new Set();
-              }
-              return new Set(
-                fs
-                  .readFileSync(filePath, 'utf8')
-                  .split('\n')
-                  .map((line) => line.replace(/#.*$/, '').trim().toLowerCase())
-                  .filter(Boolean)
-              );
-            }
-
-            const maintainers = readUsernameList(path.join(process.cwd(), 'MAINTAINERS'));
-            if (maintainers.has(authorLower)) {
-              console.log(`Skipping maintainer: ${author}`);
-              return;
-            }
-
-            try {
-              const { data: perm } = await github.rest.repos.getCollaboratorPermissionLevel({
-                owner,
-                repo,
-                username: author
-              });
-              if (['admin', 'maintain', 'write'].includes(perm.permission)) {
-                console.log(`Skipping collaborator (${perm.permission}): ${author}`);
-                return;
-              }
-            } catch (err) {
-              console.log(`Collaborator lookup failed for ${author}: ${err.message}`);
-            }
-
-            // Exempt PRs that only modify files under docs/.
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner,
-              repo,
-              pull_number: pr.number,
-              per_page: 100
-            });
-            const isDocsOnly =
-              files.length > 0 &&
-              files.every(
-                (file) =>
-                  file.filename.startsWith('docs/') &&
-                  (!file.previous_filename || file.previous_filename.startsWith('docs/'))
-              );
-            if (isDocsOnly) {
-              console.log(`Skipping docs-only PR #${pr.number}`);
-              return;
-            }
-
-            const approved = readUsernameList(
-              path.join(process.cwd(), '.github', 'APPROVED_CONTRIBUTORS')
-            );
-
-            if (!approved.has(authorLower)) {
-              console.log(`Closing PR #${pr.number}: ${author} is not in APPROVED_CONTRIBUTORS`);
-              await github.rest.issues.createComment({
-                owner,
-                repo,
-                issue_number: pr.number,
-                body: [
-                  `Hi @${author}, thanks for your interest in contributing to Puma!`,
-                  '',
-                  'To keep our review queue manageable, pull requests from first-time contributors require brief discussion on an issue before opening a PR:',
-                  '',
-                  '1. Find an existing issue for this change (or open a new one) and leave a short comment explaining the problem and your proposed approach.',
-                  '2. A maintainer will approve your account to open pull requests.',
-                  '3. Once approved, you can reopen this PR (or open a new one) with a link to that issue.',
-                  '',
-                  'See [CONTRIBUTING.md](https://github.com/puma/puma/blob/main/CONTRIBUTING.md#pull-requests) for more details.'
-                ].join('\n')
-              });
-              await github.rest.pulls.update({
-                owner,
-                repo,
-                pull_number: pr.number,
-                state: 'closed'
-              });
-              return;
-            }
-
-            // Approved contributor: require a linked issue in the PR body.
-            const rawBody = (pr.body || '').replace(/<!--[\s\S]*?-->/g, '');
-            const candidateNumbers = new Set();
-            const issueRefPattern = new RegExp(
-              `(?:https?://github\\.com/${owner}/${repo}/issues/|\\b${owner}/${repo}#|(?<![\\w/])#)(\\d+)\\b`,
-              'gi'
-            );
-
-            for (const match of rawBody.matchAll(issueRefPattern)) {
-              const num = Number.parseInt(match[1], 10);
-              if (num > 0 && num !== pr.number) {
-                candidateNumbers.add(num);
-              }
-            }
-
-            let hasValidIssue = false;
-            for (const num of candidateNumbers) {
-              try {
-                const { data: issue } = await github.rest.issues.get({
-                  owner,
-                  repo,
-                  issue_number: num
-                });
-                if (!issue.pull_request) {
-                  hasValidIssue = true;
-                  console.log(`PR #${pr.number} references valid issue #${num}`);
-                  break;
-                }
-              } catch {
-                // Not a valid issue number in this repo; keep checking others.
-              }
-            }
-
-            if (!hasValidIssue) {
-              console.log(`Closing PR #${pr.number}: no linked issue found`);
-              await github.rest.issues.createComment({
-                owner,
-                repo,
-                issue_number: pr.number,
-                body: [
-                  `Hi @${author}, thanks for the pull request!`,
-                  '',
-                  'Puma requires pull requests to reference an existing issue (for example, `Fixes #123` or `Related to #123`) in the PR description so we can track context and discussion.',
-                  '',
-                  'Please open or find the relevant issue, add the issue reference to this PR description, and reopen the PR.'
-                ].join('\n')
-              });
-              await github.rest.pulls.update({
-                owner,
-                repo,
-                pull_number: pr.number,
-                state: 'closed'
-              });
-            }
+      - name: Check contributor approval and linked issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_STATE: ${{ github.event.pull_request.state }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          .github/scripts/pr_gate.rb \
+            --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUMBER" \
+            --state "$PR_STATE" \
+            --author "$PR_AUTHOR" \
+            --body="$PR_BODY" \
+            --maintainers MAINTAINERS \
+            --approved-contributors .github/APPROVED_CONTRIBUTORS

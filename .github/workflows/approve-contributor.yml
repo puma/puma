@@ -12,6 +12,9 @@ permissions: {}
 
 jobs:
   manage-contributors:
+    if: >-
+      contains(github.event.comment.body, '/approve') ||
+      contains(github.event.comment.body, '/revoke')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -19,131 +22,29 @@ jobs:
       pull-requests: write
     timeout-minutes: 5
     steps:
-      - name: Update APPROVED_CONTRIBUTORS
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          script: |
-            const APPROVED_PATH = '.github/APPROVED_CONTRIBUTORS';
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const defaultBranch = context.payload.repository.default_branch;
-            const commenter = context.payload.comment.user.login;
-            const issue = context.payload.issue;
-            const commentBody = context.payload.comment.body || '';
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
 
-            // Match /approve or /revoke at the start of a line.
-            const commandMatch = commentBody.match(/^[ \t]*\/(approve|revoke)(?:[ \t]+([^\r\n]*))?$/im);
-            if (!commandMatch) {
-              return;
-            }
+      - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        with:
+          ruby-version: '3.4'
 
-            const action = commandMatch[1].toLowerCase();
-            const argsText = (commandMatch[2] || '').trim();
-
-            // Verify the commenter has write/maintain/admin permission.
-            let isAuthorized = false;
-            try {
-              const { data: perm } = await github.rest.repos.getCollaboratorPermissionLevel({
-                owner,
-                repo,
-                username: commenter
-              });
-              isAuthorized = ['admin', 'maintain', 'write'].includes(perm.permission);
-            } catch (err) {
-              console.log(`Permission check failed for ${commenter}: ${err.message}`);
-            }
-
-            if (!isAuthorized) {
-              console.log(`Ignoring /${action} from non-collaborator ${commenter}`);
-              return;
-            }
-
-            // Collect target usernames from mentions on the command line, or default to the issue/PR author.
-            const targets = [];
-            const seen = new Set();
-            for (const match of argsText.matchAll(/@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/g)) {
-              const login = match[1].toLowerCase();
-              if (!seen.has(login)) {
-                seen.add(login);
-                targets.push(login);
-              }
-            }
-
-            if (targets.length === 0) {
-              targets.push(issue.user.login.toLowerCase());
-            }
-
-            // Read current APPROVED_CONTRIBUTORS from the default branch.
-            const { data: fileData } = await github.rest.repos.getContent({
-              owner,
-              repo,
-              path: APPROVED_PATH,
-              ref: defaultBranch
-            });
-
-            const existingContent = Buffer.from(fileData.content, 'base64').toString('utf8');
-            const headerLines = [];
-            const users = new Set();
-            let inHeader = true;
-
-            for (const line of existingContent.split('\n')) {
-              const trimmed = line.trim();
-              if (inHeader && (trimmed === '' || trimmed.startsWith('#'))) {
-                headerLines.push(line);
-                continue;
-              }
-              inHeader = false;
-              const cleaned = line.replace(/#.*$/, '').trim().toLowerCase();
-              if (cleaned) {
-                users.add(cleaned);
-              }
-            }
-
-            const changed = [];
-            for (const user of targets) {
-              if (action === 'approve' && !users.has(user)) {
-                users.add(user);
-                changed.push(user);
-              } else if (action === 'revoke' && users.has(user)) {
-                users.delete(user);
-                changed.push(user);
-              }
-            }
-
-            if (changed.length === 0) {
-              const verb = action === 'approve' ? 'already approved' : 'not on the approved list';
-              await github.rest.issues.createComment({
-                owner,
-                repo,
-                issue_number: issue.number,
-                body: `${targets.map((u) => `@${u}`).join(', ')} ${targets.length === 1 ? 'is' : 'are'} ${verb}.`
-              });
-              return;
-            }
-
-            const sortedUsers = Array.from(users).sort((a, b) => a.localeCompare(b));
-            const trimmedHeader = headerLines.join('\n').replace(/\n+$/, '');
-            const newContent = `${trimmedHeader}\n\n${sortedUsers.join('\n')}\n`;
-
-            await github.rest.repos.createOrUpdateFileContents({
-              owner,
-              repo,
-              path: APPROVED_PATH,
-              branch: defaultBranch,
-              sha: fileData.sha,
-              message: `${action === 'approve' ? 'Approve' : 'Revoke'} contributor(s): ${changed.join(', ')}`,
-              content: Buffer.from(newContent, 'utf8').toString('base64')
-            });
-
-            const mentions = changed.map((u) => `@${u}`).join(', ');
-            const reply =
-              action === 'approve'
-                ? `Approved ${mentions} to open pull requests.`
-                : `Removed ${mentions} from the approved contributors list.`;
-
-            await github.rest.issues.createComment({
-              owner,
-              repo,
-              issue_number: issue.number,
-              body: reply
-            });
+      - name: Update APPROVED_CONTRIBUTORS
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          .github/scripts/approve_contributor.rb \
+            --repo "$GITHUB_REPOSITORY" \
+            --branch "$DEFAULT_BRANCH" \
+            --issue "$ISSUE_NUMBER" \
+            --issue-author "$ISSUE_AUTHOR" \
+            --commenter "$COMMENTER" \
+            --body="$COMMENT_BODY" \
+            --approved-contributors .github/APPROVED_CONTRIBUTORS
