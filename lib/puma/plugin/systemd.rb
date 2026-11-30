@@ -19,22 +19,35 @@ Puma::Plugin.create do
       extend_sleep_time = extend_timeout_usec / usec_per_sec / 2
       extend_deadline = monotonic_time + extend_timeout_max_usec / usec_per_sec if extend_timeout_max_usec.positive?
 
+      pipe_r, @extend_stop = IO.pipe
+
+      launcher.log_writer.log "Extending systemd startup timeout every #{extend_sleep_time.round(1)} sec"
+
       @extend_thread = Thread.new do
         Puma.set_thread_name "systemd extend"
-        launcher.log_writer.log "Extending systemd startup timeout every #{extend_sleep_time.round(1)} sec"
-        loop do
-          usec = extend_timeout_usec
-          if extend_deadline
-            remaining_usec = ((extend_deadline - monotonic_time) * usec_per_sec).ceil
-            break unless remaining_usec.positive?
+        begin
+          loop do
+            break if IO.select([pipe_r], nil, nil, 0)
 
-            usec = [usec, remaining_usec].min
+            usec = extend_timeout_usec
+            if extend_deadline
+              remaining_usec = ((extend_deadline - monotonic_time) * usec_per_sec).ceil
+              break unless remaining_usec.positive?
+
+              usec = [usec, remaining_usec].min
+            end
+
+            begin
+              Puma::SdNotify.extend_timeout(usec)
+            rescue Puma::SdNotify::NotifyError
+              break
+            end
+            break if usec < extend_timeout_usec
+
+            break if IO.select([pipe_r], nil, nil, extend_sleep_time)
           end
-
-          Puma::SdNotify.extend_timeout(usec)
-          break if usec < extend_timeout_usec
-
-          sleep extend_sleep_time
+        ensure
+          pipe_r.close
         end
       end
     end
@@ -96,8 +109,16 @@ Puma::Plugin.create do
   end
 
   def stop_extending
-    @extend_thread&.kill&.join
+    stop = @extend_stop
+    thread = @extend_thread
+    @extend_stop = nil
     @extend_thread = nil
+
+    begin
+      stop&.close
+    rescue IOError
+    end
+    thread&.join
   end
 
   def monotonic_time

@@ -209,3 +209,91 @@ class TestPluginSystemd < TestIntegration
     assert_equal msg, next_message(drop_status: !msg.start_with?('STATUS='))
   end
 end
+
+class TestPluginSystemdUnit < PumaTest
+  def setup
+    require "puma/plugin"
+    require "puma/events"
+    require "puma/sd_notify"
+    @had_systemd_plugin = Puma::Plugins.instance_variable_get(:@plugins).key?("systemd")
+    @plugin = Puma::Plugins.find("systemd").new
+    @plugin.define_singleton_method(:in_background){}
+    @events = Puma::Events.new
+    @logs = []
+    @log_threads = []
+    log_writer = Object.new
+    logs = @logs
+    log_threads = @log_threads
+    log_writer.define_singleton_method(:log) do |msg|
+      logs << msg
+      log_threads << Thread.current
+    end
+    @launcher = Struct.new(:log_writer, :events).new(log_writer, @events)
+  end
+
+  def teardown
+    @plugin.send(:stop_extending)
+    unless @had_systemd_plugin
+      Puma::Plugins.instance_variable_get(:@plugins).delete("systemd")
+      $LOADED_FEATURES.delete_if { |f| f.end_with?("/puma/plugin/systemd.rb") }
+    end
+    super
+  end
+
+  def test_extend_timeout_notify_error_does_not_prevent_ready
+    ready_called = false
+    extend_called = Queue.new
+
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "10") do
+      Puma::SdNotify.stub(:extend_timeout, ->(_usec) {
+        extend_called << true
+        raise Puma::SdNotify::NotifyError, "socket error"
+      }) do
+        Puma::SdNotify.stub(:ready, -> { ready_called = true }) do
+          @plugin.start(@launcher)
+          extend_called.pop
+          @events.fire_after_booted!
+        end
+      end
+    end
+
+    assert ready_called, "expected Puma::SdNotify.ready to be called even after NotifyError"
+  end
+
+  def test_stop_extending_wakes_sleeping_thread_promptly
+    extend_called = Queue.new
+    ready_called = false
+
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "60") do
+      Puma::SdNotify.stub(:extend_timeout, ->(_usec) { extend_called << true }) do
+        Puma::SdNotify.stub(:ready, -> { ready_called = true }) do
+          @plugin.start(@launcher)
+          extend_called.pop
+
+          start_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          @events.fire_after_booted!
+          elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start_time
+
+          assert_operator elapsed, :<, 2.0, "expected stop_extending to wake sleeping thread immediately"
+        end
+      end
+    end
+
+    assert ready_called
+  end
+
+  def test_extend_timeout_logs_on_caller_thread_before_spawning
+    caller_thread = Thread.current
+
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "60") do
+      Puma::SdNotify.stub(:extend_timeout, ->(_usec){}) do
+        @plugin.start(@launcher)
+      end
+    end
+
+    idx = @logs.index { |m| m.include?("Extending systemd startup timeout") }
+    assert idx, "expected startup timeout extension log message"
+    assert_equal caller_thread, @log_threads[idx],
+      "expected startup timeout log to run on caller thread before spawning background thread"
+  end
+end
