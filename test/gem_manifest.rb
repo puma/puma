@@ -2,6 +2,7 @@
 
 module PumaGemManifest
   SHIPPED = %w[
+    GLOSSARY.md
     History.md
     LICENSE
     README.md
