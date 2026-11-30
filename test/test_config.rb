@@ -1438,4 +1438,22 @@ class TestConfigFileWithFakeEnv < PumaTest
   ensure
     Puma::Plugins.instance_variable_get(:@plugins).delete('config_preserves_options_test')
   end
+
+  def test_activate_control_app_data_token
+    conf = Puma::Configuration.new do |c|
+      c.activate_control_app 'tcp://127.0.0.1:9293', auth_token: 'admin', data_token: 'readonly'
+    end
+    conf.clamp
+
+    assert_equal 'admin', conf.options[:control_auth_token]
+    assert_equal 'readonly', conf.options[:control_data_token]
+
+    conf_none = Puma::Configuration.new do |c|
+      c.activate_control_app 'tcp://127.0.0.1:9293', auth_token: 'admin', data_token: :none
+    end
+    conf_none.clamp
+
+    assert_equal 'admin', conf_none.options[:control_auth_token]
+    assert_equal :none, conf_none.options[:control_data_token]
+  end
 end
