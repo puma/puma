@@ -18,12 +18,7 @@ module Puma
         @launcher = launcher
         @auth_token = token
         @enabled_commands = READ_ONLY_COMMANDS if data_only
-        @data_token =
-          case data_token
-          when :none, 'none' then :none
-          when '' then nil
-          else data_token
-          end
+        @data_token = data_token == '' ? nil : data_token
       end
 
       # most commands call methods in `::Puma::Launcher` based on command in

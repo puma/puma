@@ -150,29 +150,26 @@ class TestAppStatus < PumaTest
   end
 
   def test_data_token_none
-    [:none, 'none'].each do |none_val|
-      @server = FakeServer.new
-      @app = Puma::App::Status.new(@server, token: "admin", data_token: none_val)
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: :none)
 
-      status, _, app = lint('/stats')
-      assert_equal 200, status
-      assert_equal ['{}'], app.enum_for.to_a
+    status, _, app = lint('/stats')
+    assert_equal 200, status
+    assert_equal ['{}'], app.enum_for.to_a
 
-      status, _, _ = lint('/gc-stats')
-      assert_equal 200, status
+    status, _, _ = lint('/gc-stats')
+    assert_equal 200, status
 
-      status, _, _ = lint('/stop')
-      assert_equal 403, status
-      assert_equal :running, @server.status
+    status, _, _ = lint('/stop')
+    assert_equal 403, status
+    assert_equal :running, @server.status
 
-      status, _, _ = lint('/halt')
-      assert_equal 403, status
-      assert_equal :running, @server.status
+    status, _, _ = lint('/halt')
+    assert_equal 403, status
+    assert_equal :running, @server.status
 
-      status, _, _ = lint('/stop?token=admin')
-      assert_equal 200, status
-      assert_equal :stop, @server.status
-    end
+    status, _, _ = lint('/stop?token=admin')
+    assert_equal 200, status
+    assert_equal :stop, @server.status
   end
 
   def test_data_token_empty_string_fails_closed

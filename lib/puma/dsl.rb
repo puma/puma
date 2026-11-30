@@ -245,7 +245,7 @@ module Puma
       end
 
       @options[:control_auth_token] = auth_token
-      @options[:control_data_token] = opts[:data_token] if opts.key?(:data_token)
+      @options[:control_data_token] = opts[:data_token] if opts[:data_token]
       @options[:control_url_umask] = opts[:umask] if opts[:umask]
       @options[:control_data_only] = opts[:data_only] if opts[:data_only]
     end
