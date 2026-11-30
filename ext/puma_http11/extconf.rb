@@ -10,6 +10,8 @@ end
 
 have_func "prctl(PR_SET_CHILD_SUBREAPER, 1)", "sys/prctl.h"
 
+has_ssl = false
+
 unless ENV["PUMA_DISABLE_SSL"]
   # don't use pkg_config('openssl') if '--with-openssl-dir' is used
   has_openssl_dir = dir_config('openssl').any? ||
@@ -30,9 +32,8 @@ unless ENV["PUMA_DISABLE_SSL"]
     false
   end
 
-  if found_ssl
-    have_header "openssl/bio.h"
-
+  if found_ssl && have_header("openssl/bio.h")
+    has_ssl = true
     ssl_h = "openssl/ssl.h".freeze
 
     puts "\n──── Below are yes for 1.0.2 & later ────"
@@ -57,11 +58,12 @@ unless ENV["PUMA_DISABLE_SSL"]
   end
 end
 
+$srcs = %w[http11_parser.c puma_http11.c] unless has_ssl
+
 if ENV["PUMA_MAKE_WARNINGS_INTO_ERRORS"]
-  # Make all warnings into errors
-  # Except `implicit-fallthrough` since most failures comes from ragel state machine generated code
   append_cflags(config_string('WERRORFLAG') || '-Werror')
   append_cflags '-Wno-implicit-fallthrough'
+  append_cflags '-Wno-error=type-limits'
 end
 
 create_makefile("puma/puma_http11")

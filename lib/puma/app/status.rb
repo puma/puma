@@ -12,23 +12,26 @@ module Puma
       # @param launcher [::Puma::Launcher]
       # @param token [String, nil] the token used for authentication
       # @param data_only [Boolean] if true, restrict to read-only data commands
+      # @param data_token [String, Symbol, nil] optional token (or :none) for read-only data commands
       #
-      def initialize(launcher, token: nil, data_only: false)
+      def initialize(launcher, token: nil, data_only: false, data_token: nil)
         @launcher = launcher
         @auth_token = token
         @enabled_commands = READ_ONLY_COMMANDS if data_only
+        @data_token = data_token unless data_token == ''
       end
 
       # most commands call methods in `::Puma::Launcher` based on command in
       # `env['PATH_INFO']`
       def call(env)
-        unless authenticate(env)
-          return rack_response(403, 'Invalid auth token', 'text/plain')
-        end
-
         # resp_type is processed by following case statement, return
         # is a number (status) or a string used as the body of a 200 response
         command = env['PATH_INFO'][/\/([^\/]+)$/, 1]
+
+        unless authenticate(env, command)
+          return rack_response(403, 'Invalid auth token', 'text/plain')
+        end
+
         if @enabled_commands && !@enabled_commands.include?(command)
           return rack_response(404, "Command #{command.inspect} unavailable", 'text/plain')
         end
@@ -86,9 +89,16 @@ module Puma
 
       private
 
-      def authenticate(env)
+      def authenticate(env, command)
         return true unless @auth_token
-        env['QUERY_STRING'].to_s.split(/[&;]/).include? "token=#{@auth_token}"
+        return true if token_matches?(env, @auth_token)
+        return false unless @data_token && READ_ONLY_COMMANDS.include?(command)
+
+        @data_token == :none || token_matches?(env, @data_token)
+      end
+
+      def token_matches?(env, token)
+        env['QUERY_STRING'].to_s.split(/[&;]/).include?("token=#{token}")
       end
 
       def rack_response(status, body, content_type='application/json')

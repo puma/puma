@@ -9,6 +9,12 @@ require 'rack'
 class TestConfigFile < PumaTest
   parallelize_me!
 
+  def test_default_mode
+    conf = Puma::Configuration.new
+    conf.clamp
+    assert_equal :http, conf.options[:mode]
+  end
+
   def test_default_max_threads
     max_threads = 16
     max_threads = 5 if RUBY_ENGINE.nil? || RUBY_ENGINE == 'ruby'
@@ -410,6 +416,22 @@ class TestConfigFile < PumaTest
     conf = Puma::Configuration.new(config_files: ['test/config/settings.rb'])
     conf.clamp
     assert_match(/:3000$/, conf.options[:binds].first)
+  end
+
+  def test_plugin_with_config_keeps_the_files_settings
+    Puma::Plugins.register 'test_config_hook', Class.new(Puma::Plugin) {
+      def config(dsl)
+        dsl.workers 2
+      end
+    }
+
+    conf = Puma::Configuration.new(config_files: ['test/config/plugin_with_config.rb'])
+    conf.clamp
+
+    assert_equal 5, conf.options[:min_threads]
+    assert_equal 5, conf.options[:max_threads]
+    assert_match(/:3001$/, conf.options[:binds].first)
+    assert_equal 2, conf.options[:workers]
   end
 
   def test_parameters_overwrite_files
@@ -1395,5 +1417,43 @@ class TestConfigFileWithFakeEnv < PumaTest
 
     assert_match(/Use 'after_stopped', 'on_stopped' is deprecated and will be removed in Puma v9/, err)
     assert ran, "on_stopped callback should have run"
+  end
+
+  def test_plugin_config_preserves_existing_options
+    plugin_class = Class.new(Puma::Plugin) do
+      def config(dsl)
+        dsl.tag 'from-plugin'
+      end
+    end
+
+    Puma::Plugins.register('config_preserves_options_test', plugin_class)
+    conf = Puma::Configuration.new do |c|
+      c.workers 2
+      c.plugin 'config_preserves_options_test'
+    end
+    conf.clamp
+
+    assert_equal 2, conf.options[:workers]
+    assert_equal 'from-plugin', conf.options[:tag]
+  ensure
+    Puma::Plugins.instance_variable_get(:@plugins).delete('config_preserves_options_test')
+  end
+
+  def test_activate_control_app_data_token
+    conf = Puma::Configuration.new do |c|
+      c.activate_control_app 'tcp://127.0.0.1:9293', auth_token: 'admin', data_token: 'readonly'
+    end
+    conf.clamp
+
+    assert_equal 'admin', conf.options[:control_auth_token]
+    assert_equal 'readonly', conf.options[:control_data_token]
+
+    conf_none = Puma::Configuration.new do |c|
+      c.activate_control_app 'tcp://127.0.0.1:9293', auth_token: 'admin', data_token: :none
+    end
+    conf_none.clamp
+
+    assert_equal 'admin', conf_none.options[:control_auth_token]
+    assert_equal :none, conf_none.options[:control_data_token]
   end
 end

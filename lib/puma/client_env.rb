@@ -28,10 +28,8 @@ module Puma
       end
     end
 
-    # Given a Hash +env+ for the request read from +client+, add
+    # Given a Hash +@env+ for the request, add
     # and fixup keys to comply with Rack's env guidelines.
-    # @param env [Hash] see Puma::Client#env, from request
-    # @param client [Puma::Client] only needed for Client#peerip
     #
     def normalize_env
       if host = @env[HTTP_HOST]
@@ -54,7 +52,7 @@ module Puma
       unless @env[REQUEST_PATH]
         # it might be a dumbass full host request header
         uri = begin
-          URI.parse(@env[REQUEST_URI])
+          URI::Generic.new(*URI.split(@env[REQUEST_URI]))
         rescue URI::InvalidURIError
           raise Puma::HttpParserError
         end
@@ -126,7 +124,6 @@ module Puma
     #       ignore the `,` version. This prevents clobbering headers managed by
     #       proxies but not by clients (Like X-Forwarded-For).
     #
-    # @param env [Hash] see Puma::Client#env, from request, modifies in place
     # @version 5.0.3
     #
     def req_env_post_parse

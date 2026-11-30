@@ -102,23 +102,38 @@ class TestIntegrationSSL < TestIntegration
       end
     CONFIG
 
-    client_cert = File.read "#{cert_path}/client.crt"
-
-    body = send_http_read_resp_body host: LOCALHOST, port: @bind_port, ctx: new_ctx { |c|
-        ca   = "#{cert_path}/ca.crt"
-        key  = "#{cert_path}/client.key"
-        c.ca_file = ca
-        c.cert = ::OpenSSL::X509::Certificate.new client_cert
-        c.key  = ::OpenSSL::PKey::RSA.new File.read(key)
-        c.verify_mode = ::OpenSSL::SSL::VERIFY_PEER
-        c.max_version = :TLS1_2 if tls1_2
-      }
-
-    assert_equal client_cert, body
+    assert_client_cert_roundtrip cert_path, LOCALHOST, @bind_port, tls1_2
   end
 
   def test_verify_client_cert_roundtrip_tls1_2
     test_verify_client_cert_roundtrip true
+  end
+
+  def test_jruby_client_cert_with_programmatic_listener
+    skip_unless :jruby
+
+    cert_path = File.expand_path 'ssl/client_certs', __dir__
+    script = <<~'RUBY'
+      require 'puma'
+      ctx = Puma::MiniSSL::Context.new
+      ctx.keystore = File.join(ARGV.fetch(0), 'keystore.jks')
+      ctx.keystore_pass = 'jruby_puma'
+      ctx.verify_mode = Puma::MiniSSL::VERIFY_PEER | Puma::MiniSSL::VERIFY_FAIL_IF_NO_PEER_CERT
+      app = ->(env) { [200, {}, [env.fetch('puma.peercert').to_pem]] }
+      server = Puma::Server.new(app, nil, queue_requests: false)
+      listener = server.add_ssl_listener('127.0.0.1', 0, ctx)
+      server.run
+      STDOUT.sync = true
+      puts listener.addr[1]
+      STDIN.gets
+      server.stop(true)
+    RUBY
+
+    IO.popen([{ 'RUBYOPT' => nil }, Gem.ruby, '-Ilib', '-e', script, cert_path], 'r+') do |child|
+      assert_client_cert_roundtrip cert_path, HOST, Integer(child.readline)
+    ensure
+      child.close_write
+    end
   end
 
   def test_ssl_run_with_curl_client
@@ -286,6 +301,19 @@ class TestIntegrationSSL < TestIntegration
   end
 
   private
+
+  def assert_client_cert_roundtrip(cert_path, host, port, tls1_2 = false)
+    client_cert = File.read "#{cert_path}/client.crt"
+    ctx = new_ctx do |c|
+      c.ca_file = "#{cert_path}/ca.crt"
+      c.cert = OpenSSL::X509::Certificate.new client_cert
+      c.key = OpenSSL::PKey::RSA.new File.read("#{cert_path}/client.key")
+      c.verify_mode = OpenSSL::SSL::VERIFY_PEER
+      c.max_version = :TLS1_2 if tls1_2
+    end
+
+    assert_equal client_cert, send_http_read_resp_body(host: host, port: port, ctx: ctx)
+  end
 
   def curl_and_get_response(url, method: :get, args: nil); require 'open3'
     cmd = "curl -s -v --show-error #{args} -X #{method.to_s.upcase} -k #{url}"

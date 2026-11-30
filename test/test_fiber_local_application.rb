@@ -32,8 +32,6 @@ class FiberLocalApplicationTest < PumaTest
   end
 
   def test_empty_locals
-    skip_if :oldwindows
-
     response = hit(["#{@tcp}/test"] * 3)
     assert_equal ["0", "0", "0"], response
   end

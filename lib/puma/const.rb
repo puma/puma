@@ -1,4 +1,3 @@
-#encoding: utf-8
 # frozen_string_literal: true
 
 module Puma
@@ -100,7 +99,7 @@ module Puma
   # too taxing on performance.
   module Const
 
-    PUMA_VERSION = VERSION = "8.1.2"
+    PUMA_VERSION = VERSION = "8.1.3"
     CODE_NAME = "Puma Psychosis"
 
     PUMA_SERVER_STRING = ["puma", PUMA_VERSION, CODE_NAME].join(" ").freeze
@@ -125,7 +124,7 @@ module Puma
     ERROR_RESPONSE = {
       # Indicate that we couldn't parse the request
       400 => "HTTP/1.1 400 Bad Request\r\n\r\n",
-      # The standard empty 404 response for bad requests.  Use Error4040Handler for custom stuff.
+      # The standard empty 404 response for bad requests.
       404 => "HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n",
       # The standard empty 408 response for requests that timed out.
       408 => "HTTP/1.1 408 Request Timeout\r\nconnection: close\r\n\r\n",
@@ -199,7 +198,6 @@ module Puma
       VERSION-CONTROL
     ].freeze
 
-    # ETag is based on the apache standard of hex mtime-size-inode (inode is 0 on win32)
     LINE_END = "\r\n"
     REMOTE_ADDR = "REMOTE_ADDR"
     HTTP_X_FORWARDED_FOR = "HTTP_X_FORWARDED_FOR"

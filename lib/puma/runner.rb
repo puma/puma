@@ -70,12 +70,16 @@ module Puma
         token = nil if token.empty? || token == 'none'
       end
 
-      app = Puma::App::Status.new @launcher, token: token, data_only: @options[:control_data_only]
+      app = Puma::App::Status.new @launcher,
+        token: token,
+        data_only: @options[:control_data_only],
+        data_token: @options[:control_data_token]
 
       # A Reactor is not created and nio4r is not loaded when 'queue_requests: false'
       # Use `nil` for events, no hooks in control server
       control = Puma::Server.new app, nil,
-        { min_threads: 0, max_threads: 1, queue_requests: false, log_writer: @log_writer }
+        { min_threads: 0, max_threads: 1, queue_requests: false, log_writer: @log_writer,
+          environment: @options[:environment] }
 
       if (activated = @launcher.control_activated_socket)
         control.binder.activated_sockets.store(*activated)

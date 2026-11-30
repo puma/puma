@@ -29,36 +29,5 @@ module TestPuma
 
   LOCALHOST = ENV.fetch 'PUMA_CI_DFLT_HOST', 'localhost'
 
-  if ENV['PUMA_CI_DFLT_IP'] =='IPv6'
-    HOST     = HOST6
-    ALT_HOST = HOST4
-  else
-    HOST     = HOST4
-    ALT_HOST = HOST6
-  end
-
-  DARWIN = RUBY_PLATFORM.include? 'darwin'
-
-  TOKEN = "xxyyzz"
-
-  # Returns an available port by using `TCPServer.open(host, 0)`
-  def new_port(host = HOST)
-    TCPServer.open(host, 0) { |server| server.connect_address.ip_port }
-  end
-
-  def bind_uri_str
-    if @bind_port
-      "tcp://#{HOST}:#{@bind_port}"
-    elsif @bind_path
-      "unix://#{HOST}:#{@bind_path}"
-    end
-  end
-
-  def control_uri_str
-    if @control_port
-      "tcp://#{HOST}:#{@control_port}"
-    elsif @control_path
-      "unix://#{HOST}:#{@control_path}"
-    end
-  end
+  HOST = ENV['PUMA_CI_DFLT_IP'] == 'IPv6' ? HOST6 : HOST4
 end

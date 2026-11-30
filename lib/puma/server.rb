@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'stringio'
-
 require_relative 'thread_pool'
 require_relative 'const'
 require_relative 'log_writer'
@@ -138,8 +136,6 @@ module Puma
       @binder = Binder.new(log_writer, @options)
 
       ENV['RACK_ENV'] ||= "development"
-
-      @mode = :http
 
       @precheck_closing = true
 
@@ -492,7 +488,6 @@ module Puma
     # :nodoc:
     def new_client(io, sock)
       client = Client.new(io, @binder.env(sock))
-      client.listener = sock
       client.env_set_http_version = @env_set_http_version
       client.http_content_length_limit = @http_content_length_limit
       client.supported_http_methods = @supported_http_methods
@@ -644,8 +639,6 @@ module Puma
     rescue ThreadPool::ForceShutdown
       client.timeout!
     end
-
-    # :nocov:
 
     # Handle various error types thrown by Client I/O operations.
     def client_error(e, client, requests = 1)
@@ -802,9 +795,6 @@ module Puma
     end
 
     # below are 'delegations' to binder
-    # remove in Puma 7?
-
-
     def add_tcp_listener(host, port, optimize_for_latency = true, backlog = 1024)
       @binder.add_tcp_listener host, port, optimize_for_latency, backlog
     end
@@ -856,7 +846,7 @@ module Puma
       end
 
       @thread_pool&.with_mutex do
-        @thread_pool.min, @thread_pool.max = min, max
+        @thread_pool.update_min_max(min, max)
         @min_threads, @max_threads = min, max
       end
     end
