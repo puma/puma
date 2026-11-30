@@ -1,0 +1,91 @@
+name: Flay
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'lib/**/*.rb'
+      - '.flayignore'
+      - '.github/workflows/flay.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  flay:
+    name: Flay duplication ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PUMA_NO_RUBOCOP: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+          cache-version: flay
+
+      - name: Run flay ratchet
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FLAY_MASS: '20'
+        run: |
+          bundle exec ruby -ropen3 -rtmpdir -e '
+            mass = ENV.fetch("FLAY_MASS")
+            base_sha = ENV["BASE_SHA"].to_s.strip
+
+            run_flay = lambda do |dir|
+              out, status = Open3.capture2e("flay", "-m", mass, "lib/", chdir: dir)
+              unless status.success?
+                abort "flay failed in #{dir} (exit #{status.exitstatus}):\n#{out}"
+              end
+              match = out.match(/^Total score \(lower is better\) = (\d+)$/)
+              abort "Could not parse flay score:\n#{out}" unless match
+              [match[1].to_i, out]
+            end
+
+            head_score, head_out = run_flay.call(Dir.pwd)
+
+            if base_sha.empty?
+              puts head_out
+              exit 0
+            end
+
+            merge_base, status = Open3.capture2("git", "merge-base", base_sha, "HEAD")
+            abort "git merge-base failed" unless status.success?
+            merge_base = merge_base.strip
+
+            base_score = nil
+            Dir.mktmpdir("flay-base-") do |tmpdir|
+              wt_dir = File.join(tmpdir, "base")
+              _, wt_status = Open3.capture2e("git", "worktree", "add", "--detach", wt_dir, merge_base)
+              abort "git worktree add failed" unless wt_status.success?
+              begin
+                base_score, _ = run_flay.call(wt_dir)
+              ensure
+                Open3.capture2e("git", "worktree", "remove", "--force", wt_dir)
+              end
+            end
+
+            delta = head_score - base_score
+            puts "Flay (-m #{mass} lib/): base=#{base_score}, head=#{head_score} (#{delta >= 0 ? "+#{delta}" : delta})"
+
+            if head_score > base_score
+              warn "\nFlay score increased by +#{delta}. Deduplicate the repeated code below, or merge anyway if the duplication is intentional:\n\n#{head_out}"
+              exit 1
+            elsif head_score < base_score
+              puts "Flay score improved by #{base_score - head_score} (ratcheted down to #{head_score})."
+            else
+              puts "Flay score unchanged."
+            end
+          '
