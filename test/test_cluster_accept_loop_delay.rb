@@ -26,9 +26,11 @@ class TestClusterAcceptLoopDelay < PumaTest
       max_delay: 0
     )
     assert_equal false, cal_delay.on?
-    assert_equal 0, cal_delay.calculate(busy_threads_plus_todo: 0, max_threads: 16)
-    assert_equal 0, cal_delay.calculate(busy_threads_plus_todo: 42, max_threads: 16)
-    assert_equal 0, cal_delay.calculate(busy_threads_plus_todo: 42 * 42, max_threads: 16)
+    [0, 42, 42 * 42].each do |busy|
+      delay = cal_delay.calculate(busy_threads_plus_todo: busy, max_threads: 16)
+      assert_instance_of Float, delay
+      assert_equal 0.0, delay
+    end
   end
 
   def test_zero_busy_threads_plus_todo_always_returns_zero
@@ -37,7 +39,9 @@ class TestClusterAcceptLoopDelay < PumaTest
       max_delay: 0.005
     )
 
-    assert_equal 0, cal_delay.calculate(busy_threads_plus_todo: 0, max_threads: 10)
+    delay = cal_delay.calculate(busy_threads_plus_todo: 0, max_threads: 10)
+    assert_instance_of Float, delay
+    assert_equal 0.0, delay
   end
 
   def test_linear_increase_with_busy_threads_plus_todo
