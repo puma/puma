@@ -1,0 +1,122 @@
+name: Benchmark (A/B Macro)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to benchmark against base_ref (optional)"
+        required: false
+        type: string
+        default: ""
+      base_ref:
+        description: "Base git ref"
+        required: false
+        type: string
+        default: "main"
+      head_ref:
+        description: "Head git ref (used when pr_number is empty)"
+        required: false
+        type: string
+        default: ""
+      workloads:
+        description: "Comma-separated workloads (long_tail,realistic_response,idle_keepalive,chunked_post)"
+        required: false
+        type: string
+        default: "long_tail,realistic_response,idle_keepalive,chunked_post"
+      rounds:
+        description: "Number of interleaved A/B rounds"
+        required: false
+        type: string
+        default: "3"
+      workers:
+        description: "Cluster worker count (default 2 for 4-core GHA runners)"
+        required: false
+        type: string
+        default: "2"
+      post_comment:
+        description: "Post results as a comment on pr_number"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  ab-macro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+
+      - name: Install wrk and hey
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wrk
+          if ! command -v hey >/dev/null 2>&1; then
+            if sudo apt-get install -y hey 2>/dev/null; then
+              true
+            else
+              go install github.com/rakyll/hey@latest
+              echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+            fi
+          fi
+          wrk --version || true
+          which hey
+
+      - name: Fetch target PR ref
+        id: refs
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          BASE_REF: ${{ inputs.base_ref }}
+          HEAD_REF: ${{ inputs.head_ref }}
+        run: |
+          git fetch origin "$BASE_REF"
+          if [ -n "$PR_NUMBER" ]; then
+            git fetch origin "pull/${PR_NUMBER}/head:pr-${PR_NUMBER}"
+            echo "base=origin/${BASE_REF}" >> "$GITHUB_OUTPUT"
+            echo "head=pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
+          else
+            TARGET="${HEAD_REF:-HEAD}"
+            if [ "$TARGET" != "HEAD" ]; then
+              git fetch origin "$TARGET" || true
+            fi
+            echo "base=origin/${BASE_REF}" >> "$GITHUB_OUTPUT"
+            echo "head=${TARGET}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run interleaved A/B macrobenchmarks
+        env:
+          BASE: ${{ steps.refs.outputs.base }}
+          HEAD: ${{ steps.refs.outputs.head }}
+          WORKLOADS: ${{ inputs.workloads }}
+          ROUNDS: ${{ inputs.rounds }}
+          WORKERS: ${{ inputs.workers }}
+        run: |
+          ruby benchmarks/ab_macro.rb \
+            --base "$BASE" \
+            --head "$HEAD" \
+            --workloads "$WORKLOADS" \
+            --rounds "$ROUNDS" \
+            --workers "$WORKERS" \
+            --markdown "$RUNNER_TEMP/ab_macro.md"
+          cat "$RUNNER_TEMP/ab_macro.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post PR comment
+        if: ${{ inputs.post_comment && inputs.pr_number != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/ab_macro.md"
