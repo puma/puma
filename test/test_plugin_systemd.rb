@@ -116,6 +116,7 @@ class TestPluginSystemd < TestIntegration
     refute_message_within 0.5, /\AEXTEND_TIMEOUT_USEC=/
 
     open_boot_gate
+    assert_message "READY=1"
   end
 
   def test_systemd_cluster_notify
@@ -136,6 +137,7 @@ class TestPluginSystemd < TestIntegration
     @boot_gate = "#{tmp_path}.gate"
     cli_server "test/rackup/boot_gate.ru", config: config, no_wait: true,
       env: @env.merge("BOOT_GATE" => @boot_gate, **env)
+    wait_for_server_to_include 'Puma starting in single mode'
   end
 
   def open_boot_gate
