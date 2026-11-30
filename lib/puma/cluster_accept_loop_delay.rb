@@ -79,7 +79,7 @@ module Puma
     # We want the extreme values of this delay to be known (minimum and maximum) as well as
     # a predictable curve between the two. i.e. no step functions or hard cliffs.
     #
-    # Return value is always numeric. Returns 0 if there should be no delay.
+    # Return value is always a Float. Returns 0.0 if there should be no delay.
     def calculate(
       # Number of threads working right now, plus number of requests in the todo list
       busy_threads_plus_todo:,
@@ -87,7 +87,7 @@ module Puma
       # if the pool needs to be reaped. The busy thread plus todo count may go over this value by a large amount.
       max_threads:
     )
-      return 0 if @max_delay == 0 || busy_threads_plus_todo <= 0
+      return 0.0 if @max_delay == 0 || busy_threads_plus_todo <= 0
 
       u = busy_threads_plus_todo.to_f / max_threads.to_f
       if u <= 1.0
