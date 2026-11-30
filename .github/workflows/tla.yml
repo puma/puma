@@ -1,0 +1,70 @@
+name: TLA+
+
+on:
+  push:
+    branches:
+      - main
+    paths: &tla_paths
+      - 'lib/puma/thread_pool.rb'
+      - 'lib/puma/server.rb'
+      - 'test/tla/**'
+      - '.github/workflows/tla.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: *tla_paths
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TLA_RS_VERSION: v0.3.0
+  TLA_RS_SHA256: 1de391defd5609edd127440926e5a176cc071df430c0f7351a722462bc058449
+  TLA2TOOLS_VERSION: v1.7.4
+  TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+jobs:
+  tla:
+    name: ThreadPool model (${{ matrix.checker }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        checker: [tla-rs, tlc]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        with:
+          ruby-version: '4.0'
+
+      - name: Check modeled code fingerprints
+        run: ruby test/tla/check_drift.rb
+
+      - name: Install tla-rs
+        if: matrix.checker == 'tla-rs'
+        run: |
+          archive="tla-rs-${TLA_RS_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/bbcvc/tla-rs/releases/download/${TLA_RS_VERSION}/$archive"
+          echo "${TLA_RS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/tla-rs-${TLA_RS_VERSION}-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+
+      - name: Install TLC
+        if: matrix.checker == 'tlc'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tla2tools.jar" "https://github.com/tlaplus/tlaplus/releases/download/${TLA2TOOLS_VERSION}/tla2tools.jar"
+          echo "${TLA2TOOLS_SHA256}  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+          echo "TLA2TOOLS_JAR=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+
+      - name: Check models
+        env:
+          TLA_CHECKER: ${{ matrix.checker }}
+        run: ruby test/tla/check_models.rb
