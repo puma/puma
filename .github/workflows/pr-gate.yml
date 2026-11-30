@@ -2,7 +2,7 @@ name: PR Gate
 
 on:
   pull_request_target:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize]
 
 concurrency:
   group: pr-gate-${{ github.event.pull_request.number }}
@@ -83,6 +83,25 @@ jobs:
               }
             } catch (err) {
               console.log(`Collaborator lookup failed for ${author}: ${err.message}`);
+            }
+
+            // Exempt PRs that only modify files under docs/.
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: pr.number,
+              per_page: 100
+            });
+            const isDocsOnly =
+              files.length > 0 &&
+              files.every(
+                (file) =>
+                  file.filename.startsWith('docs/') &&
+                  (!file.previous_filename || file.previous_filename.startsWith('docs/'))
+              );
+            if (isDocsOnly) {
+              console.log(`Skipping docs-only PR #${pr.number}`);
+              return;
             }
 
             const approved = readUsernameList(

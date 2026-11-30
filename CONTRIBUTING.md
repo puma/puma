@@ -194,7 +194,7 @@ We find that values of 4000 or more work well. [Learn more about your file limit
 
 Puma could use your help in several areas!
 
-**First-time PR contributors:** Every pull request in Puma must reference an existing issue. If you haven't had a pull request merged into Puma before, please start by commenting on the issue (or opening a new one) to briefly explain the problem and your proposed approach. A maintainer will approve your account to open pull requests (via `/approve`), after which you can open your PR. Unapproved first-time PRs and PRs without a linked issue are automatically closed.
+**First-time PR contributors:** Every pull request in Puma (except docs-only changes under `docs/`) must reference an existing issue. If you haven't had a pull request merged into Puma before, please start by commenting on the issue (or opening a new one) to briefly explain the problem and your proposed approach. A maintainer will approve your account to open pull requests (via `/approve`), after which you can open your PR. Unapproved first-time PRs and PRs without a linked issue are automatically closed.
 
 **Don't worry about "claiming an issue". No issues are "claimed" in Puma.** Just leave a quick comment on the issue if you need PR approval or have questions, and start working on it. Once you're approved and have a few lines of code, feel free to post a draft PR — we are happy to help once a draft PR is up.
 
@@ -249,7 +249,7 @@ docker run -p 9292:9292 -it puma
 
 ## Pull requests
 
-All pull requests (except from maintainers) must reference an existing issue (e.g., `Fixes #123` or `Related to #123`) in the PR description. If you are a first-time PR contributor, comment on the relevant issue first so a maintainer can approve your account to open PRs (`.github/APPROVED_CONTRIBUTORS`). PRs from unapproved accounts or without a linked issue are automatically closed by CI.
+All pull requests (except from maintainers or docs-only changes under `docs/`) must reference an existing issue (e.g., `Fixes #123` or `Related to #123`) in the PR description. If you are a first-time PR contributor, comment on the relevant issue first so a maintainer can approve your account to open PRs (`.github/APPROVED_CONTRIBUTORS`). PRs from unapproved accounts or without a linked issue are automatically closed by CI.
 
 If you use AI tools to assist with a pull request, you are still fully responsible for the submission: disclose any AI assistance in the PR description, verify the changes and tests yourself, and be able to explain your code and respond to review feedback in your own words.
 

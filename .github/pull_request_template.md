@@ -1,5 +1,5 @@
 ### Related Issue
-<!-- Required: reference an existing issue (e.g. "Fixes #123" or "Related to #123"). PRs without a linked issue are automatically closed. -->
+<!-- Required (except for docs-only PRs under docs/): reference an existing issue (e.g. "Fixes #123" or "Related to #123"). PRs without a linked issue are automatically closed. -->
 Fixes #
 
 ### Description
