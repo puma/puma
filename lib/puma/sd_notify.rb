@@ -95,10 +95,20 @@ module Puma
     end
 
     def self.extend_timeout_usec
-      Integer(ENV["PUMA_EXTEND_TIMEOUT_USEC"])
-    rescue
+      env_seconds_to_usec("PUMA_EXTEND_TIMEOUT_SEC")
+    end
+
+    def self.extend_timeout_max_usec
+      env_seconds_to_usec("PUMA_EXTEND_TIMEOUT_MAX_SEC")
+    end
+
+    def self.env_seconds_to_usec(name)
+      usec = (Float(ENV[name]) * 1_000_000).to_i
+      usec.positive? ? usec : 0
+    rescue ArgumentError, TypeError, FloatDomainError
       0
     end
+    private_class_method :env_seconds_to_usec
 
     def self.extend_timeout?
       extend_timeout_usec.positive?

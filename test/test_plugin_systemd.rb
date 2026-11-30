@@ -79,7 +79,7 @@ class TestPluginSystemd < TestIntegration
   end
 
   def test_systemd_extend_timeout_notify
-    notify_env = @env.merge({"PUMA_EXTEND_TIMEOUT_USEC" => "300_000"})
+    notify_env = @env.merge({"PUMA_EXTEND_TIMEOUT_SEC" => "0.3"})
     cli_server "test/rackup/boot_delay.ru", env: notify_env
     assert_message "EXTEND_TIMEOUT_USEC=300000"
     assert_message "EXTEND_TIMEOUT_USEC=300000"
@@ -87,6 +87,22 @@ class TestPluginSystemd < TestIntegration
     assert_message "READY=1"
 
     assert_message "STATUS=Puma #{Puma::Const::VERSION}: worker: #{THREAD_LOG}"
+
+    stop_server
+    assert_message "STOPPING=1"
+  end
+
+  def test_systemd_extend_timeout_max
+    notify_env = @env.merge({
+      "PUMA_EXTEND_TIMEOUT_SEC" => "0.3",
+      "PUMA_EXTEND_TIMEOUT_MAX_SEC" => "0.2"
+    })
+    cli_server "test/rackup/boot_delay.ru", env: notify_env
+
+    extensions = extend_timeout_usecs_until_ready
+    refute_empty extensions
+    assert_operator extensions.size, :<=, 2
+    extensions.each { |usec| assert_operator usec, :<=, 200_000 }
 
     stop_server
     assert_message "STOPPING=1"
@@ -105,6 +121,21 @@ class TestPluginSystemd < TestIntegration
   end
 
   private
+
+  def extend_timeout_usecs_until_ready
+    usecs = []
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LOG_TIMEOUT
+
+    loop do
+      while (msg = @messages.shift)
+        return usecs if msg == "READY=1"
+        usecs << Integer(msg.delete_prefix("EXTEND_TIMEOUT_USEC=")) if msg.start_with?("EXTEND_TIMEOUT_USEC=")
+      end
+      wait = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      flunk "READY=1 not received" if wait <= 0 || !@socket.wait_readable(wait)
+      @messages.concat @socket.sysread(512).split("\n")
+    end
+  end
 
   def assert_restarts_with_systemd(signal, workers: 2)
     skip_unless(:fork) unless workers.zero?
@@ -157,28 +188,46 @@ class TestPluginSystemd < TestIntegration
 end
 
 class TestSdNotify < PumaTest
-  def test_extend_timeout_usec_defaults_to_zero
-    with_env("PUMA_EXTEND_TIMEOUT_USEC" => "100") do
-      assert_equal 100, Puma::SdNotify.extend_timeout_usec
+  def test_extend_timeout_usec_reads_seconds
+    with_env("PUMA_EXTEND_TIMEOUT_SEC" => "30") do
+      assert_equal 30_000_000, Puma::SdNotify.extend_timeout_usec
     end
 
-    with_env("PUMA_EXTEND_TIMEOUT_USEC" => nil) do
+    with_env("PUMA_EXTEND_TIMEOUT_SEC" => "0.5") do
+      assert_equal 500_000, Puma::SdNotify.extend_timeout_usec
+    end
+  end
+
+  def test_extend_timeout_usec_defaults_to_zero
+    with_env("PUMA_EXTEND_TIMEOUT_SEC" => nil) do
       assert_equal 0, Puma::SdNotify.extend_timeout_usec
     end
   end
 
   def test_extend_timeout_usec_invalid
-    with_env("PUMA_EXTEND_TIMEOUT_USEC" => "nope") do
-      assert_equal 0, Puma::SdNotify.extend_timeout_usec
+    %w[nope 30s -5 0 NaN].each do |value|
+      with_env("PUMA_EXTEND_TIMEOUT_SEC" => value) do
+        assert_equal 0, Puma::SdNotify.extend_timeout_usec, value
+      end
+    end
+  end
+
+  def test_extend_timeout_max_usec
+    with_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => "600") do
+      assert_equal 600_000_000, Puma::SdNotify.extend_timeout_max_usec
+    end
+
+    with_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => nil) do
+      assert_equal 0, Puma::SdNotify.extend_timeout_max_usec
     end
   end
 
   def test_extend_timeout_predicate
-    with_env("PUMA_EXTEND_TIMEOUT_USEC" => "90") do
+    with_env("PUMA_EXTEND_TIMEOUT_SEC" => "90") do
       assert Puma::SdNotify.extend_timeout?
     end
 
-    with_env("PUMA_EXTEND_TIMEOUT_USEC" => nil) do
+    with_env("PUMA_EXTEND_TIMEOUT_SEC" => nil) do
       refute Puma::SdNotify.extend_timeout?
     end
   end

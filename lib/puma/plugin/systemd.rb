@@ -17,14 +17,24 @@ Puma::Plugin.create do
 
     if Puma::SdNotify.extend_timeout?
       extend_timeout_usec = Puma::SdNotify.extend_timeout_usec
+      extend_timeout_max_usec = Puma::SdNotify.extend_timeout_max_usec
       extend_sleep_time = extend_timeout_usec / usec_per_sec / 2
+      extend_deadline = monotonic_time + extend_timeout_max_usec / usec_per_sec if extend_timeout_max_usec.positive?
 
       Thread.new do
         Puma.set_thread_name "systemd extend"
         launcher.log_writer.log "Extending systemd startup timeout every #{extend_sleep_time.round(1)} sec"
         loop do
+          usec = extend_timeout_usec
+          if extend_deadline
+            remaining_usec = ((extend_deadline - monotonic_time) * usec_per_sec).to_i
+            break if remaining_usec <= 0
+
+            usec = [usec, remaining_usec].min
+          end
+
           extended = @extend_timeout_mutex.synchronize do
-            Puma::SdNotify.extend_timeout(extend_timeout_usec) unless @booted
+            Puma::SdNotify.extend_timeout(usec) unless @booted
           end
           break unless extended
 
@@ -84,6 +94,10 @@ Puma::Plugin.create do
 
   def usec_per_sec
     1_000_000.0
+  end
+
+  def monotonic_time
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   def watchdog_sleep_time
