@@ -1,6 +1,6 @@
 # Cluster mode
 
-Puma also offers "cluster mode". Cluster mode `fork`s workers from a master process. Each child process still has its own thread pool. You can tune the number of workers with the `-w` (or `--workers`) flag:
+Puma also offers "cluster mode". Cluster mode `fork`s workers from a master process. Each worker still has its own thread pool. You can tune the number of workers with the `-w` (or `--workers`) flag:
 
 ```
 $ puma -t 8:32 -w 3
@@ -47,8 +47,8 @@ Preloading can’t be used with phased restart, since phased restart kills and r
 
 ## Cluster mode hooks
 
-When using clustered mode, Puma's configuration DSL provides `before_fork`, `before_worker_boot`, and `after_worker_shutdown`
-hooks to run code when the master process forks, the child workers are booted, and after each child worker exits respectively.
+When using cluster mode, Puma's configuration DSL provides `before_fork`, `before_worker_boot`, and `after_worker_shutdown`
+hooks to run code when the master process forks, the workers are booted, and after each worker exits respectively.
 
 It is recommended to use these hooks with `preload_app!`, otherwise constants loaded by your
 application (such as `Rails`) will not be available inside the hooks.
@@ -56,7 +56,7 @@ application (such as `Rails`) will not be available inside the hooks.
 ```ruby
 # config/puma.rb
 before_fork do
-  # Add code to run inside the Puma master process before it forks a worker child.
+  # Add code to run inside the Puma master process before it forks a worker.
 end
 
 before_worker_boot do
@@ -70,19 +70,19 @@ end
 ```
 
 In addition, there are `before_refork` and `after_refork` hooks which are used only in [`fork_worker` mode](#fork-worker-cluster-mode-experimental),
-when the worker 0 child process forks a grandchild worker:
+when worker 0 forks another worker:
 
 ```ruby
 before_refork do
-  # Used only when fork_worker mode is enabled. Add code to run inside the Puma worker 0
-  # child process before it forks a grandchild worker.
+  # Used only when fork_worker mode is enabled. Add code to run inside Puma worker 0
+  # before it forks another worker.
 end
 ```
 
 ```ruby
 after_refork do
-  # Used only when fork_worker mode is enabled. Add code to run inside the Puma worker 0
-  # child process after it forks a grandchild worker.
+  # Used only when fork_worker mode is enabled. Add code to run inside Puma worker 0
+  # after it forks another worker.
 end
 ```
 
@@ -100,10 +100,10 @@ Therefore, we recommend the following:
 
 1. If possible, do not establish any socket connections (HTTP, database connections, etc.)
    inside Puma's master process when booting.
-2. If (1) is not possible, use `before_fork` and `before_refork` to disconnect the parent's socket
-   connections when forking, so that they are not accidentally copied to the child process.
-3. Use `before_worker_boot` to restart any background threads on the forked child.
-4. Use `after_refork` to restart any background threads on the parent.
+2. If (1) is not possible, use `before_fork` and `before_refork` to disconnect the master's (or worker 0's) socket
+   connections when forking, so that they are not accidentally copied to the new worker.
+3. Use `before_worker_boot` to restart any background threads in the new worker.
+4. Use `after_refork` to restart any background threads in worker 0.
 
 ## Fork-Worker Cluster Mode [Experimental]
 
@@ -132,9 +132,9 @@ The `fork_worker` option allows your application to be initialized only once for
 ### Usage Considerations
 
 - `fork_worker` introduces new `before_refork` and `after_refork` configuration hooks. Note the following:
-    - When initially forking the parent process to the worker 0 child, `before_fork` will trigger on the parent process and `before_worker_boot` will trigger on the worker 0 child as normal.
-    - When forking the worker 0 child to grandchild workers, `before_refork` and `after_refork` will trigger on the worker 0 child, and `before_worker_boot` will trigger on each grandchild worker.
-    - For clarity, `before_fork` does not trigger on worker 0, and `after_refork` does not trigger on the grandchild.
+    - When the master forks worker 0, `before_fork` will trigger in the master and `before_worker_boot` will trigger in worker 0 as normal.
+    - When worker 0 forks the other workers, `before_refork` and `after_refork` will trigger in worker 0, and `before_worker_boot` will trigger in each new worker.
+    - For clarity, `before_fork` does not trigger in worker 0, and `after_refork` does not trigger in the workers forked from it.
 - As a general migration guide:
     - Copy any logic within your existing `before_fork` hook to the `before_refork` hook.
     - Consider copying logic from your `before_worker_boot` hook to the `after_refork` hook, if it is needed to reset the state of worker 0 after it forks.
@@ -177,13 +177,13 @@ mold_worker 1000, 2000, 4000
     - `before_mold_shutdown` runs in the mold before it exits.
     - `before_worker_boot` runs in each forked worker, as usual. Use it for what you would do in `after_refork`.
 
-## Using gRPC with Puma in Clustered Mode
+## Using gRPC with Puma in Cluster Mode
 
-This guide shows how to set up gRPC with Puma in a clustered environment using Puma's hooks to manage gRPC's lifecycle methods during forking.
+This guide shows how to set up gRPC with Puma in cluster mode using Puma's hooks to manage gRPC's lifecycle methods during forking.
 
 ### The Problem
 
-In a clustered Puma setup, you might encounter the following error when using gRPC:
+In cluster mode, you might encounter the following error when using gRPC:
 
 ```
 grpc cannot be used between calls to GRPC.prefork and GRPC.postfork_child or GRPC.postfork_parent
@@ -194,13 +194,13 @@ To work correctly, gRPC needs these methods called at specific points in the pro
 - `GRPC.postfork_child`: Called in the child process after forking.
 - `GRPC.postfork_parent`: Called in the parent process after forking.
 
-Puma provides hooks such as `before_worker_fork`, `after_worker_fork`, and `before_worker_boot` to execute code during these lifecycle events. Understanding the behavior of these hooks is key to ensuring gRPC operates correctly in a clustered setup.
+Puma provides hooks such as `before_worker_fork`, `after_worker_fork`, and `before_worker_boot` to execute code during these lifecycle events. Understanding the behavior of these hooks is key to ensuring gRPC operates correctly in cluster mode.
 
 ### The Solution
 
 #### Example Configuration
 
-This configuration integrates gRPC's lifecycle methods in a clustered Puma setup and works whether preloading is enabled or not.
+This configuration integrates gRPC's lifecycle methods in cluster mode and works whether preloading is enabled or not.
 
 ```ruby
 # config/puma.rb

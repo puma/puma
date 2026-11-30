@@ -23,6 +23,7 @@ module PumaGemManifest
     .rubocop.yml
     CODE_OF_CONDUCT.md
     CONTRIBUTING.md
+    GLOSSARY.md
     GOVERNANCE.md
     Gemfile
     MAINTAINERS
