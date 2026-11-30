@@ -1,0 +1,291 @@
+# frozen_string_literal: true
+
+require_relative "helper"
+require "puma/reactor"
+require "socket"
+
+class TestReactor < PumaTest
+  WAIT = 10
+
+  class FakeClient
+    attr_accessor :timeout_at, :write_pending, :io_ok, :on_wake
+    attr_reader :to_io, :peer, :timeout_calls
+
+    def initialize(to_io, peer, timeout_at)
+      @to_io = to_io
+      @peer = peer
+      @timeout_at = timeout_at
+      @write_pending = false
+      @io_ok = true
+      @timeout_calls = 0
+    end
+
+    def io_ok?
+      @io_ok
+    end
+
+    def write_pending?
+      @write_pending
+    end
+
+    def timeout
+      @timeout_calls += 1
+      [@timeout_at - TestReactor.now, 0].max
+    end
+  end
+
+  def self.now
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  def setup
+    @mutex = Mutex.new
+    @cond = ConditionVariable.new
+    @wakes = []
+    @ios = []
+    @listener = TCPServer.new("127.0.0.1", 0)
+    @reactor = Puma::Reactor.new(:auto) do |client|
+      result = client.on_wake ? client.on_wake.call(client) : true
+      @mutex.synchronize do
+        @wakes << [client, now]
+        @cond.broadcast
+      end
+      result
+    end
+    @reactor.run
+  end
+
+  def teardown
+    @reactor.shutdown
+    @ios.each { |io| io.close unless io.closed? }
+    @listener.close
+  end
+
+  def now
+    self.class.now
+  end
+
+  def client(deadline_in, &on_wake)
+    peer = TCPSocket.new("127.0.0.1", @listener.addr[1])
+    io = @listener.accept
+    @ios << io << peer
+    c = FakeClient.new(io, peer, now + deadline_in)
+    c.on_wake = on_wake
+    c
+  end
+
+  def add(*clients)
+    clients.each { |c| assert @reactor.add(c) }
+  end
+
+  def wakes_of(c)
+    @mutex.synchronize { @wakes.select { |w, _| w.equal?(c) }.map(&:last) }
+  end
+
+  def wait_until(message = "condition")
+    deadline = now + WAIT
+    @mutex.synchronize do
+      until yield
+        remaining = deadline - now
+        flunk "timed out after #{WAIT}s waiting for #{message}" if remaining <= 0
+        @cond.wait(@mutex, remaining)
+      end
+    end
+  end
+
+  def wait_for_wakes(c, count = 1)
+    wait_until("#{count} wake(s)") { @wakes.count { |w, _| w.equal?(c) } >= count }
+    wakes_of(c)
+  end
+
+  def poll_until(message)
+    deadline = now + WAIT
+    until yield
+      flunk "timed out after #{WAIT}s waiting for #{message}" if now > deadline
+      sleep 0.005
+    end
+  end
+
+  def shutdown
+    at = now
+    @reactor.shutdown
+    at
+  end
+
+  def test_readable_client_is_woken_before_its_deadline
+    c = client(60)
+    add c
+    c.peer.write "x"
+
+    woken_at = wait_for_wakes(c).first
+    assert_operator woken_at, :<, c.timeout_at
+  end
+
+  def test_client_with_pending_write_is_woken_when_writable
+    c = client(60)
+    c.write_pending = true
+    add c
+
+    woken_at = wait_for_wakes(c).first
+    assert_operator woken_at, :<, c.timeout_at
+  end
+
+  def test_idle_client_is_not_woken_before_shutdown
+    c = client(60)
+    add c
+    poll_until("registration") { @reactor.reactor_size == 1 }
+
+    shutdown_at = shutdown
+    assert_equal 1, wakes_of(c).size
+    assert_operator wakes_of(c).first, :>=, shutdown_at
+  end
+
+  def test_client_times_out_without_any_other_activity
+    c = client(0.2)
+    add c
+
+    woken_at = wait_for_wakes(c).first
+    assert_operator woken_at, :>=, c.timeout_at
+  end
+
+  def test_waiting_for_a_deadline_does_not_spin
+    c = client(0.3)
+    add c
+
+    wait_for_wakes(c)
+    assert_operator c.timeout_calls, :<, 100
+  end
+
+  def test_mixed_out_of_order_deadlines_each_wake_once_and_never_early
+    rng = Random.new(4288)
+    short = Array.new(30) { client(0.05 + rng.rand * 0.3) }
+    long = Array.new(10) { client(60 + rng.rand) }
+    add(*(short + long).shuffle(random: rng))
+
+    short.each do |c|
+      woken = wait_for_wakes(c)
+      assert_operator woken.first, :>=, c.timeout_at
+    end
+
+    shutdown_at = shutdown
+    (short + long).each { |c| assert_equal 1, wakes_of(c).size }
+    long.each { |c| assert_operator wakes_of(c).first, :>=, shutdown_at }
+  end
+
+  def test_deadlines_added_while_waiting_on_a_longer_one
+    long = client(60)
+    add long
+    poll_until("registration") { @reactor.reactor_size == 1 }
+
+    short = client(0.1)
+    add short
+
+    woken_at = wait_for_wakes(short).first
+    assert_operator woken_at, :>=, short.timeout_at
+    assert_empty wakes_of(long)
+  end
+
+  def test_client_that_returns_false_stays_in_the_reactor
+    c = client(60) { |cl| cl.to_io.read_nonblock(1, exception: false); false }
+    add c
+    c.peer.write "x"
+    wait_for_wakes(c)
+
+    shutdown_at = shutdown
+    woken = wakes_of(c)
+    assert_equal 2, woken.size
+    assert_operator woken.last, :>=, shutdown_at
+  end
+
+  def test_deadline_moved_earlier_on_wake_is_honored
+    ahead = client(30)
+    new_deadline = nil
+    c = client(60) do |cl|
+      next true if new_deadline
+      cl.to_io.read_nonblock(1, exception: false)
+      new_deadline = cl.timeout_at = now + 0.1
+      false
+    end
+    add ahead, c
+    poll_until("registration") { @reactor.reactor_size == 2 }
+    c.peer.write "x"
+
+    woken = wait_for_wakes(c, 2)
+    assert_operator woken.last, :>=, new_deadline
+    assert_empty wakes_of(ahead)
+  end
+
+  def test_deadline_moved_later_on_wake_does_not_hold_up_others
+    c = client(0.1) do |cl|
+      next true if cl.timeout_at > now + 10
+      cl.to_io.read_nonblock(1, exception: false)
+      cl.timeout_at = now + 60
+      false
+    end
+    behind = client(0.2)
+    add c, behind
+    c.peer.write "x"
+    wait_for_wakes(c)
+
+    woken_at = wait_for_wakes(behind).first
+    assert_operator woken_at, :>=, behind.timeout_at
+    assert_equal 1, wakes_of(c).size
+  end
+
+  def test_shutdown_wakes_every_waiting_client_exactly_once
+    rng = Random.new(1)
+    clients = Array.new(20) { client(30 + rng.rand * 30) }
+    add(*clients)
+    poll_until("registration") { @reactor.reactor_size == clients.size }
+
+    shutdown
+    clients.each { |c| assert_equal 1, wakes_of(c).size }
+  end
+
+  def test_client_with_bad_io_is_never_woken
+    bad = client(0.05)
+    bad.io_ok = false
+    good = client(0.05)
+    add bad, good
+    wait_for_wakes(good)
+
+    shutdown
+    assert_empty wakes_of(bad)
+  end
+
+  def test_add_after_shutdown_returns_false
+    shutdown
+    refute @reactor.add(client(1))
+  end
+
+  def test_reactor_size_and_max_track_waiting_clients
+    a = client(60)
+    b = client(60)
+    add a, b
+    poll_until("2 registered") { @reactor.reactor_size == 2 }
+
+    a.peer.write "x"
+    poll_until("1 left") { @reactor.reactor_size == 1 }
+    assert_equal 2, @reactor.reactor_max
+  end
+
+  def test_error_in_wake_block_is_logged_and_reactor_keeps_working
+    raised = false
+    bad = client(60) do |cl|
+      next true if raised
+      raised = true
+      raise "boom"
+    end
+    good = client(0.1)
+
+    _, err = capture_subprocess_io do
+      add bad
+      bad.peer.write "x"
+      wait_for_wakes(bad)
+      add good
+      wait_for_wakes(good)
+    end
+
+    assert_includes err, "boom"
+  end
+end
