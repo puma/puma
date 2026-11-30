@@ -68,6 +68,21 @@ See
 [systemd.exec](https://www.freedesktop.org/software/systemd/man/systemd.exec.html)
 for additional details.
 
+### Startup timeout extension
+
+If boot time varies too much for a fixed `TimeoutStartSec`, set
+`PUMA_EXTEND_TIMEOUT_SEC`. Until `READY=1`, Puma keeps asking systemd for that
+many more seconds. `PUMA_EXTEND_TIMEOUT_MAX_SEC` optionally caps the total,
+counted from when Puma loads its systemd plugin.
+
+~~~~ ini
+Environment=PUMA_EXTEND_TIMEOUT_SEC=30
+Environment=PUMA_EXTEND_TIMEOUT_MAX_SEC=600
+~~~~
+
+Extensions start after Puma reads its config, so `ExecStartPre=` and config
+loading must still fit in `TimeoutStartSec`.
+
 ## Socket Activation
 
 systemd and Puma also support socket activation, where systemd opens the
