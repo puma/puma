@@ -71,8 +71,9 @@ for additional details.
 ### Startup timeout extension
 
 If boot time varies too much for a fixed `TimeoutStartSec`, set
-`PUMA_EXTEND_TIMEOUT_SEC` and `PUMA_EXTEND_TIMEOUT_MAX_SEC`. Until `READY=1`,
-Puma asks systemd for that many more seconds, up to the max in total.
+`PUMA_EXTEND_TIMEOUT_SEC`. Until `READY=1`, Puma keeps asking systemd for that
+many more seconds. `PUMA_EXTEND_TIMEOUT_MAX_SEC` optionally caps the total,
+counted from when Puma loads its systemd plugin.
 
 ~~~~ ini
 Environment=PUMA_EXTEND_TIMEOUT_SEC=30

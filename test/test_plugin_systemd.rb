@@ -77,34 +77,45 @@ class TestPluginSystemd < TestIntegration
     assert_message "STOPPING=1"
   end
 
-  def test_systemd_extend_timeout_notify
-    notify_env = @env.merge({"PUMA_EXTEND_TIMEOUT_SEC" => "0.3"})
-    cli_server "test/rackup/boot_delay.ru", env: notify_env
-    assert_message "EXTEND_TIMEOUT_USEC=300000"
-    assert_message "EXTEND_TIMEOUT_USEC=300000"
+  def test_systemd_extend_timeout_until_ready
+    boot_gated_server({"PUMA_EXTEND_TIMEOUT_SEC" => "0.2"})
 
-    assert_message "READY=1"
+    3.times { assert_equal "EXTEND_TIMEOUT_USEC=200000", next_message }
+    open_boot_gate
 
-    assert_message "STATUS=Puma #{Puma::Const::VERSION}: worker: #{THREAD_LOG}"
+    assert_equal "READY=1", next_message_except_extend
+    refute_message_within 0.5, /\AEXTEND_TIMEOUT_USEC=/
 
     stop_server
     assert_message "STOPPING=1"
   end
 
   def test_systemd_extend_timeout_max
-    notify_env = @env.merge({
-      "PUMA_EXTEND_TIMEOUT_SEC" => "0.3",
-      "PUMA_EXTEND_TIMEOUT_MAX_SEC" => "0.2"
-    })
-    cli_server "test/rackup/boot_delay.ru", env: notify_env
+    boot_gated_server({"PUMA_EXTEND_TIMEOUT_SEC" => "0.2", "PUMA_EXTEND_TIMEOUT_MAX_SEC" => "0.5"})
 
-    extensions = extend_timeout_usecs_until_ready
-    refute_empty extensions
-    assert_operator extensions.size, :<=, 2
-    extensions.each { |usec| assert_operator usec, :<=, 200_000 }
+    extensions = []
+    while (msg = next_message(1))
+      extensions << Integer(msg.delete_prefix("EXTEND_TIMEOUT_USEC="))
+    end
 
-    stop_server
-    assert_message "STOPPING=1"
+    assert_equal 200_000, extensions.first
+    assert_operator extensions.last, :<, 200_000
+    assert_operator extensions.size, :<=, 6
+    extensions.each { |usec| assert_includes 1..200_000, usec }
+
+    open_boot_gate
+    assert_message "READY=1"
+  end
+
+  def test_systemd_extend_timeout_stops_when_stopped
+    boot_gated_server({"PUMA_EXTEND_TIMEOUT_SEC" => "0.2"}, config: "raise_exception_on_sigterm false")
+
+    assert_equal "EXTEND_TIMEOUT_USEC=200000", next_message
+    Process.kill :TERM, @pid
+    assert_equal "STOPPING=1", next_message_except_extend
+    refute_message_within 0.5, /\AEXTEND_TIMEOUT_USEC=/
+
+    open_boot_gate
   end
 
   def test_systemd_cluster_notify
@@ -121,18 +132,28 @@ class TestPluginSystemd < TestIntegration
 
   private
 
-  def extend_timeout_usecs_until_ready
-    usecs = []
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LOG_TIMEOUT
+  def boot_gated_server(env, config: nil)
+    @boot_gate = "#{tmp_path}.gate"
+    cli_server "test/rackup/boot_gate.ru", config: config, no_wait: true,
+      env: @env.merge("BOOT_GATE" => @boot_gate, **env)
+  end
 
+  def open_boot_gate
+    File.write @boot_gate, ""
+  end
+
+  def next_message_except_extend
     loop do
-      while (msg = @messages.shift)
-        return usecs if msg == "READY=1"
-        usecs << Integer(msg.delete_prefix("EXTEND_TIMEOUT_USEC=")) if msg.start_with?("EXTEND_TIMEOUT_USEC=")
-      end
-      wait = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      flunk "READY=1 not received" if wait <= 0 || !@socket.wait_readable(wait)
-      @messages.concat @socket.sysread(512).split("\n")
+      msg = next_message or flunk("no notification received")
+      return msg unless msg.start_with?("EXTEND_TIMEOUT_USEC=")
+    end
+  end
+
+  def refute_message_within(seconds, pattern)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
+    while (wait = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)) > 0
+      msg = next_message(wait)
+      refute_match pattern, msg if msg
     end
   end
 
@@ -164,17 +185,14 @@ class TestPluginSystemd < TestIntegration
   # Read whole datagrams, since a single datagram may carry several
   # newline-separated messages, eg "READY=1\nWATCHDOG=1". Reading fewer bytes
   # than the datagram holds discards the remainder.
-  def assert_message(msg)
-    drop_status = !msg.start_with?('STATUS=')
-    drop_extend = !msg.start_with?('EXTEND_TIMEOUT_USEC=')
-    # a hot restart execs the process, so allow it the same time to report as
-    # the wait_for_server_to_* helpers allow a boot
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LOG_TIMEOUT
+  # A hot restart execs the process, so the default timeout allows it the same
+  # time to report as the wait_for_server_to_* helpers allow a boot.
+  def next_message(timeout = LOG_TIMEOUT, drop_status: true)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
 
     loop do
       # the plugin's status loop interleaves STATUS= messages every second
       @messages.shift while drop_status && @messages.first&.start_with?('STATUS=')
-      @messages.shift while drop_extend && @messages.first&.start_with?('EXTEND_TIMEOUT_USEC=')
       break if @messages.any?
       wait = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
       break if wait <= 0
@@ -182,6 +200,10 @@ class TestPluginSystemd < TestIntegration
       @messages.concat @socket.sysread(512).split("\n")
     end
 
-    assert_equal msg, @messages.shift
+    @messages.shift
+  end
+
+  def assert_message(msg)
+    assert_equal msg, next_message(drop_status: !msg.start_with?('STATUS='))
   end
 end

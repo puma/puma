@@ -13,30 +13,26 @@ Puma::Plugin.create do
 
     launcher.log_writer.log "* Enabling systemd notification integration"
 
-    @extend_timeout_mutex = Mutex.new
-
-    if Puma::SdNotify.extend_timeout?
-      extend_timeout_usec = Puma::SdNotify.extend_timeout_usec
+    extend_timeout_usec = Puma::SdNotify.extend_timeout_usec
+    if extend_timeout_usec.positive?
       extend_timeout_max_usec = Puma::SdNotify.extend_timeout_max_usec
       extend_sleep_time = extend_timeout_usec / usec_per_sec / 2
       extend_deadline = monotonic_time + extend_timeout_max_usec / usec_per_sec if extend_timeout_max_usec.positive?
 
-      Thread.new do
+      @extend_thread = Thread.new do
         Puma.set_thread_name "systemd extend"
         launcher.log_writer.log "Extending systemd startup timeout every #{extend_sleep_time.round(1)} sec"
         loop do
           usec = extend_timeout_usec
           if extend_deadline
-            remaining_usec = ((extend_deadline - monotonic_time) * usec_per_sec).to_i
-            break if remaining_usec <= 0
+            remaining_usec = ((extend_deadline - monotonic_time) * usec_per_sec).ceil
+            break unless remaining_usec.positive?
 
             usec = [usec, remaining_usec].min
           end
 
-          extended = @extend_timeout_mutex.synchronize do
-            Puma::SdNotify.extend_timeout(usec) unless @booted
-          end
-          break unless extended
+          Puma::SdNotify.extend_timeout(usec)
+          break if usec < extend_timeout_usec
 
           sleep extend_sleep_time
         end
@@ -45,10 +41,13 @@ Puma::Plugin.create do
 
     # hook_events
     launcher.events.after_booted do
-      @extend_timeout_mutex.synchronize { @booted = true }
+      stop_extending
       Puma::SdNotify.ready
     end
-    launcher.events.after_stopped { Puma::SdNotify.stopping }
+    launcher.events.after_stopped do
+      stop_extending
+      Puma::SdNotify.stopping
+    end
     launcher.events.before_restart { Puma::SdNotify.reloading }
 
     # start watchdog
@@ -94,6 +93,11 @@ Puma::Plugin.create do
 
   def usec_per_sec
     1_000_000.0
+  end
+
+  def stop_extending
+    @extend_thread&.kill&.join
+    @extend_thread = nil
   end
 
   def monotonic_time

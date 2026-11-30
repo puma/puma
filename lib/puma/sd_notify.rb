@@ -89,7 +89,6 @@ module Puma
       notify(FDSTORE, unset_env)
     end
 
-    # @param usec [Integer]
     def self.extend_timeout(usec, unset_env=false)
       notify("#{EXTEND_TIMEOUT_USEC}#{usec}", unset_env)
     end
@@ -103,16 +102,12 @@ module Puma
     end
 
     def self.env_seconds_to_usec(name)
-      usec = (Float(ENV[name]) * 1_000_000).to_i
-      usec.positive? ? usec : 0
+      seconds = Float(ENV[name])
+      seconds.positive? ? (seconds * 1_000_000).ceil : 0
     rescue ArgumentError, TypeError, FloatDomainError
       0
     end
     private_class_method :env_seconds_to_usec
-
-    def self.extend_timeout?
-      extend_timeout_usec.positive?
-    end
 
     # @param [Boolean] true if the service manager expects watchdog keep-alive
     #   notification messages to be sent from this process.

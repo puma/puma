@@ -78,18 +78,12 @@ class TestSdNotify < PumaTest
       assert_equal 600_000_000, Puma::SdNotify.extend_timeout_max_usec
     end
 
+    with_temp_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => "0.0000001") do
+      assert_equal 1, Puma::SdNotify.extend_timeout_max_usec
+    end
+
     with_temp_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => nil) do
       assert_equal 0, Puma::SdNotify.extend_timeout_max_usec
-    end
-  end
-
-  def test_extend_timeout_predicate
-    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "90") do
-      assert Puma::SdNotify.extend_timeout?
-    end
-
-    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => nil) do
-      refute Puma::SdNotify.extend_timeout?
     end
   end
 
