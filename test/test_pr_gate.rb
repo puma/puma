@@ -9,7 +9,7 @@ require_relative "../.github/scripts/approve_contributor"
 
 class TestPrGate < PumaTest
   class FakeClient
-    attr_reader :comments, :closed_prs, :file_updates
+    attr_reader :comments, :closed_prs, :file_updates, :branches, :merged_prs
 
     def initialize(pull_requests: {}, permissions: {}, pull_files: {}, issues: {}, contents: {})
       @pull_requests = pull_requests
@@ -20,6 +20,8 @@ class TestPrGate < PumaTest
       @comments = []
       @closed_prs = []
       @file_updates = []
+      @branches = {}
+      @merged_prs = []
     end
 
     def pull_request(number)
@@ -59,6 +61,26 @@ class TestPrGate < PumaTest
 
     def update_file(path, branch:, sha:, message:, content:)
       @file_updates << { path: path, branch: branch, sha: sha, message: message, content: content }
+    end
+
+    def branch_sha(branch)
+      "#{branch}-sha"
+    end
+
+    def create_branch(branch, sha:)
+      @branches[branch] = sha
+    end
+
+    def delete_branch(branch)
+      @branches.delete(branch)
+    end
+
+    def create_pull_request(head:, base:, title:, body:)
+      { "number" => 99, "head" => head, "base" => base, "title" => title, "body" => body }
+    end
+
+    def merge_pull_request(number)
+      @merged_prs << number
     end
   end
 
@@ -279,6 +301,9 @@ class TestPrGate < PumaTest
     assert_equal "abc123", update[:sha]
     assert_equal "Approve contributor(s): alice", update[:message]
     assert_equal "# Header\n\nalice\nbob\n", update[:content]
+    assert_match %r{\Aapprove-contributor/5-\d+\z}, update[:branch]
+    assert_equal [99], client.merged_prs
+    assert_empty client.branches
     assert_equal "Approved @alice to open pull requests.", client.comments.first[:body]
   end
 
@@ -316,7 +341,7 @@ class TestPrGate < PumaTest
     assert_equal :approved, result
     assert_empty client.file_updates
     assert_empty client.comments
-    assert_includes out.string, "[dry-run] Would update .github/APPROVED_CONTRIBUTORS"
+    assert_includes out.string, "[dry-run] Would merge a PR updating .github/APPROVED_CONTRIBUTORS"
   end
 
   def test_approve_cli_and_missing_args

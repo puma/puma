@@ -22,7 +22,8 @@ module PumaGitHub
       get: Net::HTTP::Get,
       post: Net::HTTP::Post,
       patch: Net::HTTP::Patch,
-      put: Net::HTTP::Put
+      put: Net::HTTP::Put,
+      delete: Net::HTTP::Delete
     }.freeze
 
     def initialize(repo:, token:, api_url: ENV.fetch("GITHUB_API_URL", DEFAULT_API_URL))
@@ -77,6 +78,26 @@ module PumaGitHub
         message: message,
         content: [content].pack("m0")
       })
+    end
+
+    def branch_sha(branch)
+      request_json(:get, "/repos/#{@repo}/git/ref/heads/#{branch}").dig("object", "sha")
+    end
+
+    def create_branch(branch, sha:)
+      request_json(:post, "/repos/#{@repo}/git/refs", { ref: "refs/heads/#{branch}", sha: sha })
+    end
+
+    def delete_branch(branch)
+      request_json(:delete, "/repos/#{@repo}/git/refs/heads/#{branch}")
+    end
+
+    def create_pull_request(head:, base:, title:, body:)
+      request_json(:post, "/repos/#{@repo}/pulls", { head: head, base: base, title: title, body: body })
+    end
+
+    def merge_pull_request(number)
+      request_json(:put, "/repos/#{@repo}/pulls/#{number}/merge", { merge_method: "squash" })
     end
 
     private

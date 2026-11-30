@@ -12,6 +12,7 @@ on:
       - '!benchmarks/**'
       - '!test/**'
       - '!.github/workflows/*.yml'
+      - '!.github/APPROVED_CONTRIBUTORS'
       - '.github/workflows/rack_conform.yml'
   workflow_dispatch:
 
