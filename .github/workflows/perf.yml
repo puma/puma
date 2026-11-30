@@ -8,9 +8,15 @@ name: Perf
 # passed), and on a schedule, the last release (slow creep).
 on:
   pull_request:
+    paths: &duel_paths
+      - 'lib/**'
+      - 'ext/**'
+      - 'duel/**'
+      - '.duel.rb'
   merge_group: # (a merge queue's)
   push:
     branches: [main] # (and any other branch to guard, a stable one, say)
+    paths: *duel_paths
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
