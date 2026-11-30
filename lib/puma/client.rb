@@ -752,20 +752,21 @@ module Puma
 
     # @version 5.0.0
     def write_chunk(str)
-      remain = @chunked_content_length + str.bytesize
+      new_size = @chunked_content_length + str.bytesize
 
-      if @http_content_length_limit&.< remain
+      if @http_content_length_limit&.< new_size
         raise_above_http_content_limit
       end
 
       # The length of a chunked body is unknown up front, so it starts in memory
       # and moves to a Tempfile once it grows past MAX_BODY, similar to Content-Length.
-      if @tempfile.nil? && remain > MAX_BODY
+      if @tempfile.nil? && new_size > MAX_BODY
         @tempfile = Tempfile.create(Const::PUMA_TMP_BASE)
         File.unlink @tempfile.path unless IS_WINDOWS
         @tempfile.binmode
         @tempfile.write @body.string
         @body = @tempfile
+        # normalize_env already bound RACK_INPUT to the initial StringIO once headers finished
         @env[RACK_INPUT] = @body
       end
 
