@@ -83,6 +83,7 @@ module Puma
       @reactor = nil
 
       @env_set_http_version = nil
+      @empty_rack_input = nil
 
       @options = if options.is_a?(UserFileDefaultOptions)
         options
@@ -358,6 +359,7 @@ module Puma
     def handle_servers
       @env_set_http_version = Object.const_defined?(:Rack) && ::Rack.respond_to?(:release) &&
         Gem::Version.new(::Rack.release) < Gem::Version.new('3.1.0')
+      @empty_rack_input = @options[:nil_rack_input_on_empty_body] && !@env_set_http_version ? nil : Client::EmptyBody
 
       begin
         check = @check
@@ -492,6 +494,7 @@ module Puma
       client = Client.new(io, @binder.env(sock), http_parser: @http_parser)
       client.listener = sock
       client.env_set_http_version = @env_set_http_version
+      client.empty_rack_input = @empty_rack_input
       client.http_content_length_limit = @http_content_length_limit
       client.supported_http_methods = @supported_http_methods
       client.allow_underscore_headers = @allow_underscore_headers

@@ -108,7 +108,8 @@ module Puma
       @env[HIJACK_P] = true
       @env[HIJACK] = method(:full_hijack).to_proc
 
-      @env[RACK_INPUT] = @body || EmptyBody
+      input = @body.nil? || @body.equal?(Client::EmptyBody) ? @empty_rack_input : @body
+      @env[RACK_INPUT] = input if input
       @env[RACK_URL_SCHEME] ||= default_server_port == PORT_443 ? HTTPS : HTTP
     end
 

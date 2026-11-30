@@ -48,6 +48,23 @@ class TestPumaServer < PumaTest
     @pool = @server.instance_variable_get(:@thread_pool)
   end
 
+  def test_nil_rack_input_on_empty_body
+    skip "Rack 3.1 or later" if defined?(::Rack) && Gem::Version.new(::Rack.release) < Gem::Version.new("3.1.0")
+    inputs = []
+    server_run(nil_rack_input_on_empty_body: true) do |env|
+      inputs << env.key?("rack.input")
+      [200, {}, [env["rack.input"]&.read.to_s]]
+    end
+    assert_equal "", send_http_read_response(GET_11).body
+    assert_equal "hello", send_http_read_response("POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\n\r\nhello").body
+    assert_equal [false, true], inputs
+  end
+
+  def test_nil_rack_input_on_empty_body_is_default_in_v9
+    refute_operator Gem::Version.new(Puma::Const::PUMA_VERSION), :>=, Gem::Version.new("9"),
+      "Default nil_rack_input_on_empty_body to true under Rack 3.1+, and raise when it is set to false"
+  end
+
   def test_allow_underscore_headers_defaults_to_true_when_option_is_absent
     defaults = Puma::Configuration::DEFAULTS.dup
     defaults.delete(:allow_underscore_headers)

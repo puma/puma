@@ -94,7 +94,7 @@ module Puma
                 :allow_underscore_headers, :continue_callback
 
     attr_accessor :remote_addr_header, :listener, :env_set_http_version,
-                  :reactor_error
+                  :reactor_error, :empty_rack_input
 
     def initialize(io, env=nil, http_parser: nil)
       @io = io
@@ -111,6 +111,7 @@ module Puma
       @ready = false
 
       @body = nil
+      @empty_rack_input = EmptyBody
       @body_read_start = nil
       @buffer = nil
       @tempfile = nil
