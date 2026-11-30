@@ -37,12 +37,31 @@ class TestWithoutPumaHttp11 < PumaTest
         Puma::Server.new(->(_env) { [200, {}, []] }, nil, {})
       rescue LoadError => e
         puts e.message
+        puts e.cause.class
+        puts e.cause.message
       end
     RUBY
 
     assert status.success?, errors
     assert_includes output, "puma_http11 extension could not be loaded"
     assert_includes output, "http_parser"
+    assert_includes output, "puma_http11 is hidden by test/without_puma_http11"
+    assert_includes output, "LoadError"
+  end
+
+  def test_client_raises_load_error_without_extension
+    output, errors, status = run_without_extension <<~RUBY
+      require "puma"
+      require "puma/client"
+      begin
+        Puma::Client.new(STDIN)
+      rescue LoadError => e
+        puts e.message
+      end
+    RUBY
+
+    assert status.success?, errors
+    assert_includes output, "puma_http11 extension could not be loaded"
   end
 
   def test_server_accepts_an_http_parser

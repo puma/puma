@@ -856,6 +856,7 @@ class TestConfigFile < PumaTest
     conf = Puma::Configuration.new
     conf.clamp
 
+    assert_nil conf.options.default_options[:http_parser]
     assert_nil conf.final_options[:http_parser]
   end
 
@@ -867,6 +868,17 @@ class TestConfigFile < PumaTest
     conf.clamp
 
     assert_equal parser_class, conf.final_options[:http_parser]
+  end
+
+  def test_http_parser_block
+    parser = Object.new
+    conf = Puma::Configuration.new do |c|
+      c.http_parser { parser }
+    end
+    conf.clamp
+
+    assert_respond_to conf.final_options[:http_parser], :call
+    assert_same parser, conf.final_options[:http_parser].call
   end
 
   def test_options_raises_not_clamped_error_when_not_clamped

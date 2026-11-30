@@ -90,14 +90,15 @@ module Puma
     attr_accessor :remote_addr_header, :env_set_http_version,
                   :reactor_error
 
-    def initialize(io, env=nil, http_parser: HttpParser)
+    def initialize(io, env=nil, http_parser: nil)
       @io = io
       @to_io = io.to_io
       @io_buffer = IOBuffer.new
       @proto_env = env
       @env = env&.dup
 
-      @parser = http_parser.new
+      http_parser ||= Puma.default_http_parser
+      @parser = http_parser.respond_to?(:call) ? http_parser.call : http_parser.new
       @parsed_bytes = 0
       @read_header = true
       @read_proxy = false

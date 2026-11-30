@@ -58,41 +58,18 @@ class TestPumaServer < PumaTest
     server&.stop(true)
   end
 
-  # Wraps the default parser, and marks each env it fills,
+  # Subclasses the default parser and marks each env it fills,
   # so a test can tell which parser handled a request.
-  class MarkingHttpParser
-    def initialize
-      @parser = Puma::HttpParser.new
+  class MarkingHttpParser < Puma::HttpParser
+    def initialize(tag = "marking")
+      super()
+      @tag = tag
     end
 
     def execute(env, data, start)
-      nread = @parser.execute(env, data, start)
-      env["puma.test.http_parser"] = "marking"
+      nread = super
+      env["puma.test.http_parser"] = @tag
       nread
-    end
-
-    def body
-      @parser.body
-    end
-
-    def error?
-      @parser.error?
-    end
-
-    def finish
-      @parser.finish
-    end
-
-    def finished?
-      @parser.finished?
-    end
-
-    def nread
-      @parser.nread
-    end
-
-    def reset
-      @parser.reset
     end
   end
 
@@ -102,6 +79,14 @@ class TestPumaServer < PumaTest
     end
 
     assert_equal "marking", send_http_read_body(GET_11)
+  end
+
+  def test_http_parser_option_parses_with_a_callable_factory
+    server_run(http_parser: -> { MarkingHttpParser.new("factory") }) do |env|
+      [200, {}, [env["puma.test.http_parser"].to_s]]
+    end
+
+    assert_equal "factory", send_http_read_body(GET_11)
   end
 
   def test_http_parser_option_defaults_to_puma_http_parser
