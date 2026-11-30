@@ -13,32 +13,29 @@ Puma::Plugin.create do
 
     launcher.log_writer.log "* Enabling systemd notification integration"
 
-    # hook_events
-    if Puma::SdNotify.extend_timeout? &&
-        (@extend_timeout_deadline = extend_timeout_deadline(Puma::SdNotify.extend_timeout_max_usec))
+    @extend_timeout_mutex = Mutex.new
+
+    if Puma::SdNotify.extend_timeout?
       extend_timeout_usec = Puma::SdNotify.extend_timeout_usec
-      if extend_timeout_usec < extend_timeout_buffer_sec * usec_per_sec
-        launcher.log_writer.log "WARNING: EXTEND_TIMEOUT_USEC is less than #{extend_timeout_buffer_sec.to_i} seconds; extending at the configured interval"
-      end
-      launcher.log_writer.log "Extending the startup by up to #{Puma::SdNotify.extend_timeout_max_usec} usec"
+      sleep_time = extend_timeout_usec / usec_per_sec / 2
 
       Thread.new do
         Puma.set_thread_name "systemd extend"
-        sleep_time = extend_timeout_sleep_time(extend_timeout_usec)
         launcher.log_writer.log "Extending systemd startup timeout every #{sleep_time.round(1)} sec"
-        while @extend_timeout_deadline
-          remaining_usec = remaining_extend_timeout_usec(@extend_timeout_deadline)
-          break if remaining_usec <= 0
+        loop do
+          extended = @extend_timeout_mutex.synchronize do
+            Puma::SdNotify.extend_timeout(extend_timeout_usec) unless @booted
+          end
+          break unless extended
 
-          extension_usec = [extend_timeout_usec, remaining_usec].min
-          Puma::SdNotify.extend_timeout(extension_usec)
           sleep sleep_time
         end
       end
     end
 
+    # hook_events
     launcher.events.after_booted do
-      @extend_timeout_deadline = nil
+      @extend_timeout_mutex.synchronize { @booted = true }
       Puma::SdNotify.ready
     end
     launcher.events.after_stopped { Puma::SdNotify.stopping }
@@ -87,31 +84,6 @@ Puma::Plugin.create do
 
   def usec_per_sec
     1_000_000.0
-  end
-
-  def extend_timeout_buffer_sec
-    5.0
-  end
-
-  def extend_timeout_sleep_time(usec)
-    sec_f = usec / usec_per_sec
-    return sec_f if sec_f <= extend_timeout_buffer_sec
-
-    sec_f - extend_timeout_buffer_sec
-  end
-
-  def extend_timeout_deadline(usec)
-    return nil unless usec.positive?
-
-    monotonic_time + (usec / usec_per_sec)
-  end
-
-  def remaining_extend_timeout_usec(deadline)
-    ((deadline - monotonic_time) * usec_per_sec).to_i
-  end
-
-  def monotonic_time
-    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   def watchdog_sleep_time

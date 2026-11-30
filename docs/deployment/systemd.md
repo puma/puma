@@ -69,11 +69,9 @@ WantedBy=multi-user.target
 If your app can take longer than `TimeoutStartSec` to boot, Puma can ask systemd
 for more time.
 
-Set `EXTEND_TIMEOUT_USEC` to the extension interval in microseconds. Puma sends
-an extension until it reports `READY=1`.
-
-Set `EXTEND_TIMEOUT_MAX_USEC` to cap the total extra time. If you omit it, Puma
-uses the same value as `EXTEND_TIMEOUT_USEC`.
+Set `PUMA_EXTEND_TIMEOUT_USEC` to the extension interval in microseconds, for
+example `Environment=PUMA_EXTEND_TIMEOUT_USEC=30000000`. Until it reports
+`READY=1`, Puma sends `EXTEND_TIMEOUT_USEC` with that value every half interval.
 
 See
 [systemd.exec](https://www.freedesktop.org/software/systemd/man/systemd.exec.html)
