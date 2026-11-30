@@ -260,7 +260,7 @@ module Puma
 
     # :nodoc:
     #
-    # Must be called with @mutex held, on a worker thread, between work items.
+    # Must be called with @mutex held, on a pool thread, between work items.
     #
     def trim_thread_if_requested(processor)
       return if @shutdown || @spawned <= @min || @spawned <= 1
@@ -277,7 +277,7 @@ module Puma
 
     # :nodoc:
     #
-    # Must be called with @mutex held, on the worker thread being trimmed.
+    # Must be called with @mutex held, on the pool thread being trimmed.
     # Performs the trim bookkeeping and exits the current thread. Signals
     # not_full because the exit lowers busy_threads, which may unblock
     # threads waiting in wait_until_not_full.

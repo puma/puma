@@ -38,11 +38,11 @@ Puma cluster responds to these signals:
 - `TTIN`: Increment the worker count by 1.
 - `TTOU`: Decrement the worker count by 1.
 - `TERM`: Send `TERM` to worker. The worker will attempt to finish then exit.
-- `USR2`: Restart workers. This also reloads the Puma configuration file, if there is one.
-- `USR1`: Restart workers in phases, a rolling restart. This will not reload the configuration file.
+- `USR2`: Perform a [hot restart](restart.md#hot-restart). This also reloads the Puma configuration file, if there is one.
+- `USR1`: Restart workers one at a time, a [phased restart](restart.md#phased-restart). This will not reload the configuration file.
 - `HUP`:  Reopen log files defined in `stdout_redirect` configuration parameter. If there is no `stdout_redirect` option provided, it will behave like `INT`.
 - `INT`:  Equivalent of sending Ctrl-C to cluster. Puma will attempt to finish then exit.
-- `CHLD`: Reap zombie child processes and wake event loop in `fork_worker` and `mold_worker` modes.
+- `CHLD`: Reap zombie child processes and wake the master in `fork_worker` and `mold_worker` modes.
 - `URG`:  Refork workers in phases from worker 0 if `fork_worker` option is enabled, or from a newly promoted mold if `mold_worker` option is enabled.
 - `INFO` (or `PWR` for systems without `INFO`) print backtraces of all puma threads (if supported on your platform).
 

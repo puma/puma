@@ -1398,15 +1398,15 @@ module Puma
       @options[:worker_culling_strategy] = strategy
     end
 
-    # When `true`, a worker thread that receives a client with an
-    # incomplete request body hands the client to a Reactor thread
+    # When `true`, a thread that receives a client with an
+    # incomplete request body hands the client to the Reactor thread
     # and returns to the pool. The Reactor re-enqueues the client
-    # once the body has been received. This frees workers from
+    # once the body has been received. This frees threads from
     # blocking on slow client sends and enables HTTP keep-alive. A
-    # worker must still receive each client first, so this does
+    # thread must still receive each client first, so this does
     # not queue new connections when the pool is saturated.
     #
-    # When `false`, no Reactor runs. A worker thread reads each
+    # When `false`, no Reactor runs. A thread reads each
     # request synchronously and remains occupied for the duration
     # of the client's request send, and HTTP keep-alive is
     # disabled. Consider running Puma behind a reverse proxy such

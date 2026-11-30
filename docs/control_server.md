@@ -1,12 +1,12 @@
-# Control/Status Server
+# Control Server
 
-Puma has a built-in status and control app that can be used to query and control Puma.
+Puma has a built-in control server that can be used to query and control Puma.
 
 ```
 $ puma --control-url tcp://127.0.0.1:9293 --control-token foo
 ```
 
-Puma will start the control server on localhost port 9293. All requests to the control server will need to include a control token (in this case, `token=foo`) as a query parameter. This allows for simple authentication. Check out `Puma::App::Status` or [status.rb](https://github.com/puma/puma/blob/main/lib/puma/app/status.rb) to see what the status app has available.
+Puma will start the control server on localhost port 9293. All requests to the control server will need to include a control token (in this case, `token=foo`) as a query parameter. This allows for simple authentication. Check out `Puma::App::Status` or [status.rb](https://github.com/puma/puma/blob/main/lib/puma/app/status.rb) to see what the control server has available.
 
 You can also interact with the control server via `pumactl`. This command will restart Puma:
 
@@ -98,7 +98,7 @@ When Puma runs in single mode, these stats are available at the top level. When 
 * pid: the process id of the worker process
 * index: each worker gets a number. If Puma is configured to have 3 workers, then this will be 0, 1, or 2
 * booted: if it's done booting [?]
-* last_checkin: Last time the worker responded to the master process' heartbeat check.
+* last_checkin: Last time the worker checked in with the master process.
 * last_status: a hash of info about the worker's state handling requests. See the explanation for this in "single mode and individual workers in cluster mode" section above.
 
 
