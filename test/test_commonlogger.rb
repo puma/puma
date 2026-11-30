@@ -140,4 +140,17 @@ class TestCommonLogger < PumaTest
     assert_single_line log
     assert_includes log, ' - 42 ['
   end
+  def test_binary_path_with_utf8_remote_user_is_logged
+    log = request_log 'PATH_INFO' => "/caf\xC3\xA9".b, 'REMOTE_USER' => "José"
+    assert_single_line log
+    assert_includes log, "- José "
+    assert_includes log, "\"GET /café HTTP/1.1\" 200 5"
+  end
+
+  def test_binary_path_with_utf8_remote_user_is_logged_when_hijacked
+    log = hijack_log 'PATH_INFO' => "/caf\xC3\xA9".b, 'REMOTE_USER' => "José"
+    assert_single_line log
+    assert_includes log, "- José "
+    assert_includes log, "\"GET /café HTTP/1.1\" HIJACKED -1"
+  end
 end

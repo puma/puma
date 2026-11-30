@@ -62,7 +62,7 @@ module Puma
     def log_hijacking(env, began_at)
       now = Time.now
 
-      msg = HIJACK_FORMAT % [
+      msg = format_message(HIJACK_FORMAT, [
         env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-",
         env[REMOTE_USER] || "-",
         now.strftime(LOG_TIME_FORMAT),
@@ -70,7 +70,7 @@ module Puma
         env[PATH_INFO],
         env[QUERY_STRING].empty? ? "" : "?#{env[QUERY_STRING]}",
         env[SERVER_PROTOCOL],
-        now - began_at ]
+        now - began_at ])
 
       write(env, msg)
     end
@@ -79,7 +79,7 @@ module Puma
       now = Time.now
       length = extract_content_length(header)
 
-      msg = FORMAT % [
+      msg = format_message(FORMAT, [
         env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-",
         env[REMOTE_USER] || "-",
         now.strftime(LOG_TIME_FORMAT),
@@ -89,9 +89,22 @@ module Puma
         env[SERVER_PROTOCOL],
         status.to_s[0..3],
         length,
-        now - began_at ]
+        now - began_at ])
 
       write(env, msg)
+    end
+
+    # Values taken from +env+ mix encodings: the HTTP parser stores
+    # strings such as PATH_INFO as BINARY, while the app may set values
+    # such as REMOTE_USER as UTF-8. Interpolating both into the format
+    # string raises Encoding::CompatibilityError when each contains
+    # non-ASCII characters, which silently drops the log line, so
+    # normalize every string argument to UTF-8 first. Bytes that are
+    # not valid UTF-8 are escaped by #write.
+    def format_message(format, args)
+      format % args.map { |arg|
+        arg.is_a?(String) ? arg.dup.force_encoding(Encoding::UTF_8) : arg
+      }
     end
 
     def write(env, msg)
