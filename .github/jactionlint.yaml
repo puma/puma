@@ -5,3 +5,6 @@ ignores:
   - rule: dangerous-triggers
     file: .github/workflows/perf-comment.yml
     reason: Commenting on a fork's PR, and rerunning Duel when its accept label changes, take a write token. It checks nothing out, runs no contributor code, and reads the Perf run's report only as data.
+  - rule: dangerous-triggers
+    file: .github/workflows/benchmark-comment.yml
+    reason: Commenting on a fork's PR takes a write token. It checks nothing out, runs no contributor code, validates the PR number and perf label, and passes the benchmark report only as data via --body-file.
