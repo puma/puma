@@ -55,3 +55,5 @@ end
 if ENV['PUMA_MEMCHECK']
   gem "ruby_memcheck"
 end
+
+gem "flay", require: false
