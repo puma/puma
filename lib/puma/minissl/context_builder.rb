@@ -75,6 +75,9 @@ module Puma
                               log_writer.error "Please specify a valid verify_mode="
                               MiniSSL::VERIFY_NONE
                             end
+
+          # needed for Puma::MiniSSL::Socket#peercert, env['puma.peercert']
+          require 'openssl' if ctx.verify_mode != MiniSSL::VERIFY_NONE
         end
 
         if params['verification_flags']
