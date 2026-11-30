@@ -42,11 +42,20 @@ Done when every job has finished (the maintainer may waive slow ones) and every 
 
 ## Publish
 
-Each of these steps in Release.md needs a **go**: merging, pushing the tag, pushing the gems, publishing the GitHub release, and the PR to `main`.
+Each of these steps in Release.md needs a **go**: merging, pushing the tag, pushing the gems, and the PR to `main`. Run the `release` workflow yourself with `workflow_dispatch` on `main`, once after the tag push and once after the gem push; it runs from `main`, so it works for tags on stable branches. Then read the release back: two assets, the notes, and latest only on the highest version.
 
 To push the gems, ask the maintainer where their RubyGems API key is stored, then hand them one command that sets `GEM_HOST_API_KEY` from that source for this run only, e.g. `env GEM_HOST_API_KEY=(<read secret>) .agents/skills/releasing-puma/scripts/push-gems vX.Y.Z tmp/release/build-<sha>/pkg/*.gem`. If its key check fails with a 401, the key is revoked; the maintainer makes a new one scoped to push `puma`. If RubyGems already lists a gem, its SHA256 must match yours; leave it off the command.
 
 Done when the verify step passes for every series.
+
+## Security releases
+
+The maintainer can publish an advisory only after its fix is on `main`. Plan this with the release, not after it. Each PR below needs a **go**.
+
+1. After the gems are pushed, push each fix commit to `puma/puma` as branch `ghsa-<id>`. Open one PR per fix into `main`, starting "This PR puts the fix for [GHSA-…](link) on `main`" and naming the releases that have it.
+2. Squash-merge each with its fix commit's message, so `Reported-by:` trailers survive.
+3. Merge the **Patch releases** History PR from Release.md after the fixes.
+4. Tell the maintainer the advisories are ready to publish.
 
 ## Gotchas
 

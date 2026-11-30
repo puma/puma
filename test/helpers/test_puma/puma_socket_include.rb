@@ -173,19 +173,6 @@ module TestPuma
       req ||= PumaSocket::GET_11
       send_http(req).read_response(timeout: timeout, len: len)
     end
-
-    # Uses a single `sysread` statement to read the socket.  Reads `len` bytes
-    # from the socket.  A `wait_readable` call using `timeout:` precedes it.
-    # @param len [Integer] the number of bytes to read
-    # @param timeout: [Float, Integer] `wait_readable` timeout
-    # @return [String]
-    #
-    def wait_read(len, timeout: 5)
-      Thread.pass
-      self.wait_readable timeout
-      Thread.pass
-      sysread len
-    end
   end
 
   class PumaTCPSocket < ::TCPSocket

@@ -307,11 +307,7 @@ class TestRackServer < PumaTest
 
     stop
 
-    if Rack.release.start_with? "1."
-      assert_equal "chunked", headers["transfer-encoding"]
-    else
-      assert_equal str_ary_bytes, headers["content-length"].to_i
-    end
+    assert_equal str_ary_bytes, headers["content-length"].to_i
   end
 
   def test_common_logger

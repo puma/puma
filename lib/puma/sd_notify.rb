@@ -48,6 +48,7 @@ module Puma
     MAINPID   = "MAINPID="
     WATCHDOG  = "WATCHDOG=1"
     FDSTORE   = "FDSTORE=1"
+    EXTEND_TIMEOUT_USEC = "EXTEND_TIMEOUT_USEC="
 
     # @note When the service manager expects watchdog pings, this sends an
     #   immediate `WATCHDOG=1` in the same datagram, which closes the watchdog
@@ -87,6 +88,26 @@ module Puma
     def self.fdstore(unset_env=false)
       notify(FDSTORE, unset_env)
     end
+
+    def self.extend_timeout(usec, unset_env=false)
+      notify("#{EXTEND_TIMEOUT_USEC}#{usec}", unset_env)
+    end
+
+    def self.extend_timeout_usec
+      env_seconds_to_usec("PUMA_EXTEND_TIMEOUT_SEC")
+    end
+
+    def self.extend_timeout_max_usec
+      env_seconds_to_usec("PUMA_EXTEND_TIMEOUT_MAX_SEC")
+    end
+
+    def self.env_seconds_to_usec(name)
+      seconds = Float(ENV[name])
+      seconds.positive? ? (seconds * 1_000_000).ceil : 0
+    rescue ArgumentError, TypeError, FloatDomainError
+      0
+    end
+    private_class_method :env_seconds_to_usec
 
     # @param [Boolean] true if the service manager expects watchdog keep-alive
     #   notification messages to be sent from this process.

@@ -26,13 +26,10 @@ end
 
 if !Puma.jruby?
   # compile extensions using rake-compiler
-  # C (MRI, Rubinius)
   Rake::ExtensionTask.new("puma_http11", gemspec) do |ext|
     # place extension inside namespace
     ext.lib_dir = "lib/puma"
 
-    CLEAN.include "lib/puma/{1.8,1.9}"
-    CLEAN.include "lib/puma/puma_http11.rb"
     CLEAN.include "tmp"
   end
 else
@@ -68,16 +65,6 @@ else
     ext.java_compiling do |spec|
       spec.files = spec.files.reject { |f| f.start_with?("ext/") }
     end
-  end
-end
-
-# the following is a fat-binary stub that will be used when
-# require 'puma/puma_http11' and will use either 1.8 or 1.9 version depending
-# on RUBY_VERSION
-file "lib/puma/puma_http11.rb" do |t|
-  File.open(t.name, "w") do |f|
-    f.puts "RUBY_VERSION =~ /(\d+.\d+)/"
-    f.puts 'require "puma/#{$1}/puma_http11"'
   end
 end
 

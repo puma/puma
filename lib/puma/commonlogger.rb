@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Puma
-  # Rack::CommonLogger forwards every request to the given +app+, and
+  # Puma::CommonLogger forwards every request to the given +app+, and
   # logs a line in the
   # {Apache common log format}[https://httpd.apache.org/docs/2.4/logs.html#common]
   # to the +logger+.
@@ -20,7 +20,6 @@ module Puma
     #
     #   lilith.local - - [07/Aug/2006 23:58:02 -0400] "GET / HTTP/1.1" 500 -
     #
-    #   %{%s - %s [%s] "%s %s%s %s" %d %s\n} %
     FORMAT = %{%s - %s [%s] "%s %s%s %s" %d %s %0.4f\n}
 
     HIJACK_FORMAT = %{%s - %s [%s] "%s %s%s %s" HIJACKED -1 %0.4f\n}
@@ -49,7 +48,7 @@ module Puma
 
       # If we've been hijacked, then output a special line
       if env['rack.hijack_io']
-        log_hijacking(env, 'HIJACK', header, began_at)
+        log_hijacking(env, began_at)
       else
         ary = env['rack.after_reply']
         ary << lambda { log(env, status, header, began_at) }
@@ -60,7 +59,7 @@ module Puma
 
     private
 
-    def log_hijacking(env, status, header, began_at)
+    def log_hijacking(env, began_at)
       now = Time.now
 
       msg = HIJACK_FORMAT % [
@@ -97,6 +96,9 @@ module Puma
 
     def write(env, msg)
       logger = @logger || env['rack.errors']
+
+      hex = ->(str) { str.bytes.map { |byte| "\\x%02X" % byte }.join }
+      msg = msg.dup.force_encoding(Encoding::UTF_8).scrub(&hex).gsub(/[\p{Cc}\u2028\u2029](?!\z)/, &hex)
 
       # Standard library logger doesn't support write but it supports << which actually
       # calls to write on the log device without formatting

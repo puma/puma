@@ -244,12 +244,6 @@ module Puma
           new_worker.run
         end
 
-        if !pid
-          log "! Complete inability to spawn new workers detected"
-          log "! Seppuku is the only choice."
-          exit! 1
-        end
-
         @worker_pids << pid
         @config.run_hooks(:after_worker_fork, idx, @log_writer, @hook_data)
         pid

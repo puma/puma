@@ -1,6 +1,5 @@
 # call with "GET /sleep<d> HTTP/1.1\r\n\r\n", where <d> is the number of
 # seconds to sleep, can be a float or an int
-# same as TestApps::SLEEP
 
 regex_delay = /\A\/sleep(\d+(?:\.\d+)?)/
 run lambda { |env|

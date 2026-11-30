@@ -17,8 +17,6 @@ module Puma
         return if ENV['PUMA_BUNDLER_PRUNED']
         return unless defined?(Bundler)
 
-        require_rubygems_min_version!
-
         unless puma_wild_path
           log "! Unable to prune Bundler environment, continuing"
           return
@@ -30,7 +28,7 @@ module Puma
         home = ENV['GEM_HOME']
         original_bundle_env = Bundler.original_env.select { |k, v| k.start_with?('BUNDLE_') && v }
 
-        with_unbundled_env do
+        Bundler.with_unbundled_env do
           ENV['GEM_HOME'] = home
           ENV['PUMA_BUNDLER_PRUNED'] = '1'
           original_bundle_env.each { |k, v| ENV[k] = v }
@@ -43,27 +41,11 @@ module Puma
 
       private
 
-      def require_rubygems_min_version!
-        min_version = Gem::Version.new('2.2')
-
-        return if min_version <= Gem::Version.new(Gem::VERSION)
-
-        raise "prune_bundler is not supported on your version of RubyGems. " \
-              "You must have RubyGems #{min_version}+ to use this feature."
-      end
-
       def puma_wild_path
         puma_lib_dir = puma_require_paths.detect { |x| File.exist? File.join(x, '../bin/puma-wild') }
-        File.expand_path(File.join(puma_lib_dir, '../bin/puma-wild'))
-      end
+        return unless puma_lib_dir
 
-      def with_unbundled_env
-        bundler_ver = Gem::Version.new(Bundler::VERSION)
-        if bundler_ver < Gem::Version.new('2.1.0')
-          Bundler.with_clean_env { yield }
-        else
-          Bundler.with_unbundled_env { yield }
-        end
+        File.expand_path(File.join(puma_lib_dir, '../bin/puma-wild'))
       end
 
       def paths_to_require_after_prune

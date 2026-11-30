@@ -6,13 +6,11 @@ require 'tempfile'
 require 'uri'
 require 'stringio'
 
-require 'thread'
-
 require_relative 'puma/http_parser_error'
 
 # The puma_http11 extension provides `Puma::HttpParser` and `MiniSSL::Engine`.
 # Puma loads without it, and a server then needs a parser class from the
-# `http_parser` option, see docs/http_parser.md.
+# `http_parser` option.
 begin
   # use require, see https://github.com/puma/puma/pull/2381
   require 'puma/puma_http11'

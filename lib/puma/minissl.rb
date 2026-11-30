@@ -1,9 +1,6 @@
 # frozen_string_literal: true
 
-begin
-  require 'io/wait' unless Puma::HAS_NATIVE_IO_WAIT
-rescue LoadError
-end
+require 'io/wait' unless Puma::HAS_NATIVE_IO_WAIT
 
 require 'open3'
 # need for Puma::MiniSSL::OPENSSL constants used in `HAS_TLS1_3`
@@ -24,7 +21,6 @@ module Puma
         @socket = socket
         @engine = engine
         @peercert = nil
-        @reuse = nil
         @write_buffer = +''
         @write_owed = 0
         @write_owed_data = nil
@@ -85,8 +81,7 @@ module Puma
       end
 
       def read_nonblock(size, *_, exception: true)
-        # *_ is to deal with keyword args that were added
-        # at some point (and being used in the wild)
+        # *_ absorbs the optional positional outbuf argument passed by IO callers
         output = engine_read_all
         return output if output
 
@@ -230,8 +225,6 @@ module Puma
         @socket.peeraddr
       end
 
-      # OpenSSL is loaded in `MiniSSL::ContextBuilder` when
-      # `MiniSSL::Context#verify_mode` is not `VERIFY_NONE`.
       # When `VERIFY_NONE`, `MiniSSL::Engine#peercert` is nil, regardless of
       # whether the client sends a cert.
       # @return [OpenSSL::X509::Certificate, nil]
@@ -242,6 +235,7 @@ module Puma
         raw = @engine.peercert
         return nil unless raw
 
+        require 'openssl'
         @peercert = OpenSSL::X509::Certificate.new raw
       end
     end

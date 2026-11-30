@@ -113,4 +113,89 @@ class TestAppStatus < PumaTest
     assert_equal 404, status
     assert_equal ['Command "stop" unavailable'], app.enum_for.to_a
   end
+
+  def test_data_token
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: "readonly")
+
+    status, _, _ = lint('/stats')
+    assert_equal 403, status
+
+    status, _, _ = lint('/stats?token=wrong')
+    assert_equal 403, status
+
+    status, _, app = lint('/stats?token=readonly')
+    assert_equal 200, status
+    assert_equal ['{}'], app.enum_for.to_a
+
+    status, _, _ = lint('/gc-stats?token=readonly')
+    assert_equal 200, status
+
+    status, _, _ = lint('/stop?token=readonly')
+    assert_equal 403, status
+    assert_equal :running, @server.status
+
+    status, _, _ = lint('/halt?token=readonly')
+    assert_equal 403, status
+    assert_equal :running, @server.status
+
+    status, _, _ = lint('/unknown?token=readonly')
+    assert_equal 403, status
+
+    status, _, _ = lint('/stats?token=admin')
+    assert_equal 200, status
+
+    status, _, _ = lint('/stop?token=admin')
+    assert_equal 200, status
+    assert_equal :stop, @server.status
+  end
+
+  def test_data_token_none
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: :none)
+
+    status, _, app = lint('/stats')
+    assert_equal 200, status
+    assert_equal ['{}'], app.enum_for.to_a
+
+    status, _, _ = lint('/gc-stats')
+    assert_equal 200, status
+
+    status, _, _ = lint('/stop')
+    assert_equal 403, status
+    assert_equal :running, @server.status
+
+    status, _, _ = lint('/halt')
+    assert_equal 403, status
+    assert_equal :running, @server.status
+
+    status, _, _ = lint('/stop?token=admin')
+    assert_equal 200, status
+    assert_equal :stop, @server.status
+  end
+
+  def test_data_token_empty_string_fails_closed
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: "")
+
+    status, _, _ = lint('/stats')
+    assert_equal 403, status
+
+    status, _, _ = lint('/stats?token=')
+    assert_equal 403, status
+
+    status, _, _ = lint('/stats?token=admin')
+    assert_equal 200, status
+  end
+
+  def test_data_token_with_data_only
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: "readonly", data_only: true)
+
+    status, _, _ = lint('/stats?token=readonly')
+    assert_equal 200, status
+
+    status, _, _ = lint('/stop?token=readonly')
+    assert_equal 403, status
+
+    status, _, _ = lint('/stop?token=admin')
+    assert_equal 404, status
+    assert_equal :running, @server.status
+  end
 end
