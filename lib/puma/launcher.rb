@@ -473,6 +473,16 @@ module Puma
             raise(SignalException, "SIGTERM") if @options[:raise_exception_on_sigterm]
           end
         end
+
+        if @options[:raise_exception_on_sigterm] && Process.pid == 1
+          # PID 1 cannot die from its own SIGTERM (the kernel drops default-action
+          # signals sent to PID 1) and Ruby falls back to exit status 1.
+          # Convert an unhandled SIGTERM to exit 143 (128 + SIGTERM) after app
+          # at_exit hooks run so rescue blocks and app hooks still see SignalException.
+          at_exit do
+            exit 143 if Process.pid == 1 && $!.is_a?(SignalException) && $!.signm == "SIGTERM"
+          end
+        end
       rescue StandardError, NotImplementedError
         log "*** SIGTERM not implemented, signal based gracefully stopping unavailable!"
       end

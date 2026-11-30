@@ -116,6 +116,81 @@ class TestLauncher < PumaTest
     refute_match(/Configuration:/, create_launcher.log_writer.stdout.string)
   end
 
+  # The kernel ignores default-action signals sent to PID 1 (containers),
+  # so an unhandled SIGTERM is converted to exit 143 in an at_exit hook
+  # while still letting rescue blocks and app at_exit hooks see SignalException.
+  def test_pid_1_sigterm_at_exit_converts_to_143
+    skip_unless :unix
+
+    lib = File.expand_path("../lib", __dir__)
+    script = <<~RUBY
+      require "puma"
+      require "puma/configuration"
+      require "puma/launcher"
+      require "puma/log_writer"
+
+      at_exit { puts "after_puma:\#{$!.class}:\#{$!.respond_to?(:status) ? $!.status : $!.signm}" }
+
+      Process.define_singleton_method(:pid) { 1 }
+      launcher = Puma::Launcher.new(Puma::Configuration.new, log_writer: Puma::LogWriter.strings)
+      launcher.send(:setup_signals, false)
+
+      at_exit { puts "app_hook:\#{$!.class}:\#{$!.signm}" }
+      raise SignalException, "SIGTERM"
+    RUBY
+
+    output = IO.popen([RbConfig.ruby, "-I#{lib}", "-e", script], err: [:child, :out], &:read)
+    assert_includes output, "app_hook:SignalException:SIGTERM"
+    assert_includes output, "after_puma:SystemExit:143"
+  end
+
+  def test_pid_1_sigterm_at_exit_preserves_rescue_and_forked_workers
+    skip_unless :unix
+
+    lib = File.expand_path("../lib", __dir__)
+    rescued_script = <<~RUBY
+      require "puma"
+      require "puma/configuration"
+      require "puma/launcher"
+      require "puma/log_writer"
+
+      Process.define_singleton_method(:pid) { 1 }
+      launcher = Puma::Launcher.new(Puma::Configuration.new, log_writer: Puma::LogWriter.strings)
+      launcher.send(:setup_signals, false)
+
+      begin
+        raise SignalException, "SIGTERM"
+      rescue SignalException => e
+        puts "rescued:\#{e.signm}"
+      end
+    RUBY
+
+    output = IO.popen([RbConfig.ruby, "-I#{lib}", "-e", rescued_script], err: [:child, :out], &:read)
+    assert_equal 0, $?.exitstatus, "Expected exit 0, got #{$?.inspect}. Output: #{output}"
+    assert_includes output, "rescued:SIGTERM"
+
+    forked_script = <<~RUBY
+      require "puma"
+      require "puma/configuration"
+      require "puma/launcher"
+      require "puma/log_writer"
+
+      at_exit { puts "after_puma:\#{$!.class}" }
+
+      fake_pid = 1
+      Process.define_singleton_method(:pid) { fake_pid }
+      launcher = Puma::Launcher.new(Puma::Configuration.new, log_writer: Puma::LogWriter.strings)
+      launcher.send(:setup_signals, false)
+
+      fake_pid = 2
+      raise SignalException, "SIGTERM"
+    RUBY
+
+    output = IO.popen([RbConfig.ruby, "-I#{lib}", "-e", forked_script], err: [:child, :out], &:read)
+    assert_includes output, "after_puma:SignalException"
+    assert_equal Signal.list["TERM"], $?.termsig, "Expected signal death for non-PID-1 worker, got #{$?.inspect}" unless Puma.jruby?
+  end
+
   def test_fire_after_stopped
     conf = Puma::Configuration.new do |c|
       c.app -> {[200, {}, ['']]}
