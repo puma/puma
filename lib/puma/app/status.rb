@@ -12,13 +12,18 @@ module Puma
       # @param launcher [::Puma::Launcher]
       # @param token [String, nil] the token used for authentication
       # @param data_only [Boolean] if true, restrict to read-only data commands
-      # @param data_token [String, Symbol, nil] optional token (or :none) for read-only data commands
+      # @param data_token [String, Symbol, nil] optional token (or 'none' / :none) for read-only data commands
       #
       def initialize(launcher, token: nil, data_only: false, data_token: nil)
         @launcher = launcher
         @auth_token = token
         @enabled_commands = READ_ONLY_COMMANDS if data_only
-        @data_token = data_token unless data_token == ''
+        @data_token =
+          case data_token
+          when '' then nil
+          when 'none' then :none
+          else data_token
+          end
       end
 
       # most commands call methods in `::Puma::Launcher` based on command in
