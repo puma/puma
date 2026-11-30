@@ -526,8 +526,8 @@ module Puma
           next
         end
 
-        if vs.is_a?(::String) && !vs.empty? && !vs.include?(NEWLINE)
-          io_buffer.append key, colon, vs, line_ending unless illegal_header_value?(vs)
+        if vs.is_a?(::String) && (vs.empty? || !illegal_header_value?(vs))
+          io_buffer.append key, colon, vs, line_ending
           next
         end
 
