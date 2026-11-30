@@ -253,6 +253,19 @@ class TestReactor < PumaTest
     assert_empty wakes_of(bad)
   end
 
+  def test_client_rejected_by_selector_does_not_stop_the_reactor
+    first = client(60)
+    rejected = FakeClient.new(first.to_io, first.peer, now + 0.05)
+    add first, rejected
+    good = client(0.05)
+    add good
+    wait_for_wakes(good)
+
+    shutdown
+    assert_empty wakes_of(rejected)
+    assert_equal 1, wakes_of(first).size
+  end
+
   def test_add_after_shutdown_returns_false
     shutdown
     refute @reactor.add(client(1))
