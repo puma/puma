@@ -215,8 +215,9 @@ class TestPluginSystemdUnit < PumaTest
     require "puma/plugin"
     require "puma/events"
     require "puma/sd_notify"
+    @had_systemd_plugin = Puma::Plugins.instance_variable_get(:@plugins).key?("systemd")
     @plugin = Puma::Plugins.find("systemd").new
-    @plugin.define_singleton_method(:in_background) {}
+    @plugin.define_singleton_method(:in_background){}
     @events = Puma::Events.new
     @logs = []
     @log_threads = []
@@ -232,6 +233,10 @@ class TestPluginSystemdUnit < PumaTest
 
   def teardown
     @plugin.send(:stop_extending)
+    unless @had_systemd_plugin
+      Puma::Plugins.instance_variable_get(:@plugins).delete("systemd")
+      $LOADED_FEATURES.delete_if { |f| f.end_with?("/puma/plugin/systemd.rb") }
+    end
     super
   end
 
@@ -281,7 +286,7 @@ class TestPluginSystemdUnit < PumaTest
     caller_thread = Thread.current
 
     with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "60") do
-      Puma::SdNotify.stub(:extend_timeout, ->(_usec) {}) do
+      Puma::SdNotify.stub(:extend_timeout, ->(_usec){}) do
         @plugin.start(@launcher)
       end
     end
