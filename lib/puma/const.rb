@@ -283,7 +283,8 @@ module Puma
     HTTP_HEADER_DELIMITER = Regexp.escape("(),/:;<=>?@[]{}\\").freeze
     ILLEGAL_HEADER_KEY_REGEX = /[\x00-\x20#{DQUOTE}#{HTTP_HEADER_DELIMITER}]/.freeze
     # header values can contain HTAB?
-    ILLEGAL_HEADER_VALUE_REGEX = /[\x00-\x08\x0A-\x1F]/.freeze
+    ILLEGAL_HEADER_VALUE_CHARS = "\x00-\x08\x0A-\x1F"
+    ILLEGAL_HEADER_VALUE_REGEX = /[#{ILLEGAL_HEADER_VALUE_CHARS}]/.freeze
 
     # Framing aliases must never be normalized into standard header keys.
     # Client#setup_body rejects requests containing these keys before body reads.

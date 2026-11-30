@@ -401,7 +401,12 @@ module Puma
     # @return [Boolean]
     #
     def illegal_header_value?(header_value)
-      ILLEGAL_HEADER_VALUE_REGEX.match?(header_value.to_s)
+      value = header_value.to_s
+      if value.bytesize >= 256 && value.ascii_only?
+        value.count(ILLEGAL_HEADER_VALUE_CHARS) > 0
+      else
+        ILLEGAL_HEADER_VALUE_REGEX.match?(value)
+      end
     end
 
     # Used in the lambda for env[ `Puma::Const::EARLY_HINTS` ]
