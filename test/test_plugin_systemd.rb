@@ -2,7 +2,6 @@
 
 require_relative "helper"
 require_relative "helpers/integration"
-require "puma/sd_notify"
 
 class TestPluginSystemd < TestIntegration
   parallelize_me! if ::Puma::IS_MRI
@@ -184,77 +183,5 @@ class TestPluginSystemd < TestIntegration
     end
 
     assert_equal msg, @messages.shift
-  end
-end
-
-class TestSdNotify < PumaTest
-  def test_extend_timeout_usec_reads_seconds
-    with_env("PUMA_EXTEND_TIMEOUT_SEC" => "30") do
-      assert_equal 30_000_000, Puma::SdNotify.extend_timeout_usec
-    end
-
-    with_env("PUMA_EXTEND_TIMEOUT_SEC" => "0.5") do
-      assert_equal 500_000, Puma::SdNotify.extend_timeout_usec
-    end
-  end
-
-  def test_extend_timeout_usec_defaults_to_zero
-    with_env("PUMA_EXTEND_TIMEOUT_SEC" => nil) do
-      assert_equal 0, Puma::SdNotify.extend_timeout_usec
-    end
-  end
-
-  def test_extend_timeout_usec_invalid
-    %w[nope 30s -5 0 NaN].each do |value|
-      with_env("PUMA_EXTEND_TIMEOUT_SEC" => value) do
-        assert_equal 0, Puma::SdNotify.extend_timeout_usec, value
-      end
-    end
-  end
-
-  def test_extend_timeout_max_usec
-    with_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => "600") do
-      assert_equal 600_000_000, Puma::SdNotify.extend_timeout_max_usec
-    end
-
-    with_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => nil) do
-      assert_equal 0, Puma::SdNotify.extend_timeout_max_usec
-    end
-  end
-
-  def test_extend_timeout_predicate
-    with_env("PUMA_EXTEND_TIMEOUT_SEC" => "90") do
-      assert Puma::SdNotify.extend_timeout?
-    end
-
-    with_env("PUMA_EXTEND_TIMEOUT_SEC" => nil) do
-      refute Puma::SdNotify.extend_timeout?
-    end
-  end
-
-  private
-
-  def with_env(values)
-    original = {}
-
-    values.each do |key, value|
-      original[key] = ENV.key?(key) ? ENV[key] : :__undefined__
-
-      if value.nil?
-        ENV.delete(key)
-      else
-        ENV[key] = value
-      end
-    end
-
-    yield
-  ensure
-    original.each do |key, value|
-      if value == :__undefined__
-        ENV.delete(key)
-      else
-        ENV[key] = value
-      end
-    end
   end
 end

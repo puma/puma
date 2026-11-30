@@ -49,6 +49,50 @@ class TestSdNotify < PumaTest
     assert_equal "READY=1\nWATCHDOG=1", read_datagram
   end
 
+  def test_extend_timeout_usec_reads_seconds
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "30") do
+      assert_equal 30_000_000, Puma::SdNotify.extend_timeout_usec
+    end
+
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "0.5") do
+      assert_equal 500_000, Puma::SdNotify.extend_timeout_usec
+    end
+  end
+
+  def test_extend_timeout_usec_defaults_to_zero
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => nil) do
+      assert_equal 0, Puma::SdNotify.extend_timeout_usec
+    end
+  end
+
+  def test_extend_timeout_usec_invalid
+    %w[nope 30s -5 0 NaN].each do |value|
+      with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => value) do
+        assert_equal 0, Puma::SdNotify.extend_timeout_usec, value
+      end
+    end
+  end
+
+  def test_extend_timeout_max_usec
+    with_temp_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => "600") do
+      assert_equal 600_000_000, Puma::SdNotify.extend_timeout_max_usec
+    end
+
+    with_temp_env("PUMA_EXTEND_TIMEOUT_MAX_SEC" => nil) do
+      assert_equal 0, Puma::SdNotify.extend_timeout_max_usec
+    end
+  end
+
+  def test_extend_timeout_predicate
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => "90") do
+      assert Puma::SdNotify.extend_timeout?
+    end
+
+    with_temp_env("PUMA_EXTEND_TIMEOUT_SEC" => nil) do
+      refute Puma::SdNotify.extend_timeout?
+    end
+  end
+
   private
 
   # systemd accepts several newline-separated pairs in one datagram, so read
