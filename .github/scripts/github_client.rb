@@ -1,0 +1,120 @@
+# frozen_string_literal: true
+
+require "json"
+require "net/http"
+require "uri"
+
+module PumaGitHub
+  class Client
+    class Error < StandardError
+      attr_reader :status, :body
+
+      def initialize(message, status: nil, body: nil)
+        super(message)
+        @status = status
+        @body = body
+      end
+    end
+
+    DEFAULT_API_URL = "https://api.github.com"
+
+    HTTP_METHODS = {
+      get: Net::HTTP::Get,
+      post: Net::HTTP::Post,
+      patch: Net::HTTP::Patch,
+      put: Net::HTTP::Put
+    }.freeze
+
+    def initialize(repo:, token:, api_url: ENV.fetch("GITHUB_API_URL", DEFAULT_API_URL))
+      @repo = repo
+      @token = token
+      @api_url = api_url.chomp("/")
+    end
+
+    def pull_request(number)
+      request_json(:get, "/repos/#{@repo}/pulls/#{number}")
+    end
+
+    def collaborator_permission(username)
+      encoded = URI.encode_www_form_component(username)
+      request_json(:get, "/repos/#{@repo}/collaborators/#{encoded}/permission")["permission"]
+    end
+
+    def pull_files(number)
+      files = []
+      url = "#{@api_url}/repos/#{@repo}/pulls/#{number}/files?per_page=100"
+
+      while url
+        response = perform_request(:get, URI(url))
+        files.concat(parse_json(response))
+        url = response["link"]&.[](/<([^>]+)>;\s*rel="next"/, 1)
+      end
+
+      files
+    end
+
+    def issue(number)
+      request_json(:get, "/repos/#{@repo}/issues/#{number}")
+    end
+
+    def create_comment(number, body)
+      request_json(:post, "/repos/#{@repo}/issues/#{number}/comments", { body: body })
+    end
+
+    def close_pull_request(number)
+      request_json(:patch, "/repos/#{@repo}/pulls/#{number}", { state: "closed" })
+    end
+
+    def content(path, ref:)
+      query = URI.encode_www_form(ref: ref)
+      request_json(:get, "/repos/#{@repo}/contents/#{path}?#{query}")
+    end
+
+    def update_file(path, branch:, sha:, message:, content:)
+      request_json(:put, "/repos/#{@repo}/contents/#{path}", {
+        branch: branch,
+        sha: sha,
+        message: message,
+        content: [content].pack("m0")
+      })
+    end
+
+    private
+
+    def request_json(method, path, payload = nil)
+      parse_json(perform_request(method, URI("#{@api_url}#{path}"), payload))
+    end
+
+    def perform_request(method, uri, payload = nil)
+      request = HTTP_METHODS.fetch(method).new(uri)
+      request["Accept"] = "application/vnd.github+json"
+      request["X-GitHub-Api-Version"] = "2022-11-28"
+      request["User-Agent"] = "puma-github-scripts"
+      request["Authorization"] = "Bearer #{@token}" if @token && !@token.empty?
+
+      if payload
+        request["Content-Type"] = "application/json"
+        request.body = JSON.generate(payload)
+      end
+
+      response = Net::HTTP.start(
+        uri.host, uri.port,
+        use_ssl: uri.scheme == "https",
+        open_timeout: 10,
+        read_timeout: 30
+      ) { |http| http.request(request) }
+
+      return response if response.is_a?(Net::HTTPSuccess)
+
+      raise Error.new(
+        "GitHub API #{method.upcase} #{uri.path} failed with HTTP #{response.code}: #{response.body}",
+        status: response.code.to_i,
+        body: response.body
+      )
+    end
+
+    def parse_json(response)
+      JSON.parse(response.body) unless response.body.nil? || response.body.empty?
+    end
+  end
+end

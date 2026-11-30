@@ -8,3 +8,9 @@ ignores:
   - rule: dangerous-triggers
     file: .github/workflows/benchmark-comment.yml
     reason: Commenting on a fork's PR takes a write token. It checks nothing out, runs no contributor code, validates the PR number and perf label, and passes the benchmark report only as data via --body-file.
+  - rule: dangerous-triggers
+    file: .github/workflows/pr-gate.yml
+    reason: Closing and commenting on fork PRs requires pull_request_target; checkout uses the base branch and no contributor code runs.
+  - rule: dangerous-triggers
+    file: .github/workflows/approve-contributor.yml
+    reason: Slash-command contributor approval requires issue_comment; verifies commenter write permission via API and never runs contributor code.
