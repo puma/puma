@@ -7,7 +7,6 @@
 #include "ruby.h"
 #include "ruby/encoding.h"
 #include <assert.h>
-#include <stdint.h>
 #include <string.h>
 #include "http11_parser.h"
 
@@ -175,20 +174,13 @@ static void init_snake_upcase_table(void)
 static void validate_ascii(const char *at, size_t length)
 {
   const unsigned char *p = (const unsigned char *)at;
-  const unsigned char *end = p + length;
-  while (p + sizeof(uint64_t) <= end) {
-    uint64_t word;
-    memcpy(&word, p, sizeof(word));
-    if (word & UINT64_C(0x8080808080808080)) {
-      rb_raise(eHttpParserError, "Invalid HTTP format, non-ASCII byte in request URI");
-    }
-    p += sizeof(uint64_t);
+  unsigned char acc = 0;
+  size_t i;
+  for (i = 0; i < length; i++) {
+    acc |= p[i];
   }
-  while (p < end) {
-    if (*p & 0x80) {
-      rb_raise(eHttpParserError, "Invalid HTTP format, non-ASCII byte in request URI");
-    }
-    p++;
+  if (acc & 0x80) {
+    rb_raise(eHttpParserError, "Invalid HTTP format, non-ASCII byte in request URI");
   }
 }
 
