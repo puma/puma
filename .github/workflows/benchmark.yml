@@ -1,6 +1,8 @@
 name: Benchmark (A/B Macro)
 
 on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -39,15 +41,24 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:
   ab-macro:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && (
+        (github.event.action == 'labeled' && github.event.label.name == 'perf') ||
+        (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'perf'))
+      ))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,7 +66,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
           ruby-version: "4.0"
           bundler-cache: true
@@ -78,8 +89,8 @@ jobs:
       - name: Fetch target PR ref
         id: refs
         env:
-          PR_NUMBER: ${{ inputs.pr_number }}
-          BASE_REF: ${{ inputs.base_ref }}
+          PR_NUMBER: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.pr_number }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref || inputs.base_ref || 'main' }}
           HEAD_REF: ${{ inputs.head_ref }}
         run: |
           git fetch origin "$BASE_REF"
@@ -100,9 +111,9 @@ jobs:
         env:
           BASE: ${{ steps.refs.outputs.base }}
           HEAD: ${{ steps.refs.outputs.head }}
-          WORKLOADS: ${{ inputs.workloads }}
-          ROUNDS: ${{ inputs.rounds }}
-          WORKERS: ${{ inputs.workers }}
+          WORKLOADS: ${{ inputs.workloads || 'long_tail,realistic_response,idle_keepalive,chunked_post' }}
+          ROUNDS: ${{ inputs.rounds || '3' }}
+          WORKERS: ${{ inputs.workers || '2' }}
         run: |
           ruby benchmarks/ab_macro.rb \
             --base "$BASE" \
@@ -113,10 +124,19 @@ jobs:
             --markdown "$RUNNER_TEMP/ab_macro.md"
           cat "$RUNNER_TEMP/ab_macro.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Post PR comment
-        if: ${{ inputs.post_comment && inputs.pr_number != '' }}
+      - name: Prepare comment artifact
+        if: ${{ github.event_name == 'pull_request' || (inputs.post_comment && inputs.pr_number != '') }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_NUMBER: ${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.pr_number }}
         run: |
-          gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/ab_macro.md"
+          mkdir -p "$RUNNER_TEMP/ab-macro-comment"
+          printf '%s\n' "$PR_NUMBER" > "$RUNNER_TEMP/ab-macro-comment/pr_number.txt"
+          cp "$RUNNER_TEMP/ab_macro.md" "$RUNNER_TEMP/ab-macro-comment/report.md"
+
+      - name: Upload comment artifact
+        if: ${{ github.event_name == 'pull_request' || (inputs.post_comment && inputs.pr_number != '') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ab-macro-comment
+          path: ${{ runner.temp }}/ab-macro-comment
+          retention-days: 1

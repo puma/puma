@@ -110,6 +110,32 @@ task :test => test_prereq
 task :default => [:rubocop, :test]
 
 begin
+  require "ruby_memcheck"
+
+  RubyMemcheck.config(binary_name: "puma_http11")
+
+  namespace :test do
+    RubyMemcheck::TestTask.new(memcheck: test_prereq) do |t|
+      t.description = "Run C extension tests under Valgrind with ruby_memcheck"
+      # Focus on tests that exercise ext/puma_http11 (HTTP parser and MiniSSL).
+      # Excludes test_puma_server_ssl_key_update.rb because it invokes gcc and a
+      # standalone C peer binary, which slows Valgrind down via --trace-children=yes.
+      t.test_files = FileList[
+        "test/test_http10.rb",
+        "test/test_http11.rb",
+        "test/test_minissl.rb",
+        "test/test_minissl_socket.rb",
+        "test/test_puma_server_ssl.rb",
+        "test/test_request_single.rb",
+        "test/test_ssl_cert_expiration.rb"
+      ]
+    end
+  end
+rescue LoadError
+  # ruby_memcheck is only installed when PUMA_MEMCHECK is set
+end
+
+begin
   require "duel/rake_task"
   Duel::RakeTask.new
 rescue LoadError

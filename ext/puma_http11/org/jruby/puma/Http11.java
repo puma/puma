@@ -133,12 +133,84 @@ public class Http11 extends RubyObject {
 
         RubyHash req = hp.data;
         v = req.fastARef(f);
+        if (f == envStrings[EnvKey.HOST.ordinal()]) {
+            if (v != null && !v.isNil()) {
+                throw newHTTPParserError(runtime, "Invalid Host header");
+            }
+            if (vlen > 0) {
+                validateHost(runtime, buffer, mark, vlen);
+            }
+        }
         if (v == null || v.isNil()) {
             req.fastASet(f, RubyString.newStringShared(runtime, buffer, mark, vlen));
         } else {
             RubyString vs = v.convertToString();
             vs.cat(COMMA_SPACE_BYTELIST);
             vs.cat(buffer, mark, vlen);
+        }
+    }
+
+    private static boolean isHostChar(int c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '~' || c == '-';
+    }
+
+    private static boolean isHexDigit(int c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    private static void validateAscii(Ruby runtime, byte[] buffer, int start, int length) {
+        for (int i = 0; i < length; i++) {
+            if ((buffer[start + i] & 0x80) != 0) {
+                throw newHTTPParserError(runtime, "Invalid HTTP format, non-ASCII byte in request URI");
+            }
+        }
+    }
+
+    private static void validateHost(Ruby runtime, byte[] buffer, int start, int length) {
+        int i = 0;
+        if (buffer[start] == '[') {
+            i = 1;
+            while (i < length && buffer[start + i] != ']') {
+                int c = buffer[start + i] & 0xFF;
+                if (!isHexDigit(c) && c != ':' && c != '.') {
+                    throw newHTTPParserError(runtime, "Invalid Host header");
+                }
+                i++;
+            }
+            if (i == 1 || i >= length || buffer[start + i] != ']') {
+                throw newHTTPParserError(runtime, "Invalid Host header");
+            }
+            i++;
+        } else {
+            while (i < length && buffer[start + i] != ':') {
+                int c = buffer[start + i] & 0xFF;
+                if (isHostChar(c)) {
+                    i++;
+                } else if (c == '%' && i + 2 < length &&
+                           isHexDigit(buffer[start + i + 1] & 0xFF) &&
+                           isHexDigit(buffer[start + i + 2] & 0xFF)) {
+                    i += 3;
+                } else {
+                    throw newHTTPParserError(runtime, "Invalid Host header");
+                }
+            }
+            if (i == 0) {
+                throw newHTTPParserError(runtime, "Invalid Host header");
+            }
+        }
+        if (i < length) {
+            if (buffer[start + i] != ':') {
+                throw newHTTPParserError(runtime, "Invalid Host header");
+            }
+            i++;
+            while (i < length) {
+                int c = buffer[start + i] & 0xFF;
+                if (c < '0' || c > '9') {
+                    throw newHTTPParserError(runtime, "Invalid Host header");
+                }
+                i++;
+            }
         }
     }
 
@@ -175,11 +247,13 @@ public class Http11 extends RubyObject {
 
     public static void request_uri(Ruby runtime, RubyString[] envStrings, Http11Parser hp, int length) {
         validateRequestURILength(runtime, length);
+        validateAscii(runtime, hp.buffer, hp.mark, length);
         hp.data.fastASet(envStrings[EnvKey.REQUEST_URI.ordinal()], newValueString(runtime, hp, length));
     }
 
     public static void fragment(Ruby runtime, RubyString[] envStrings, Http11Parser hp, int length) {
         validateFragmentLength(runtime, length);
+        validateAscii(runtime, hp.buffer, hp.mark, length);
         hp.data.fastASet(envStrings[EnvKey.FRAGMENT.ordinal()], newValueString(runtime, hp, length));
     }
 

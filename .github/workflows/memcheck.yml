@@ -1,0 +1,58 @@
+name: memcheck
+
+on:
+  push:
+    branches:
+      - main
+    paths: &memcheck_paths
+      - 'ext/**'
+      - 'Gemfile'
+      - 'Rakefile'
+      - '.github/workflows/memcheck.yml'
+  pull_request:
+    paths: *memcheck_paths
+  schedule:
+    # Weekly run on Mondays at 06:00 UTC to catch upstream Ruby/OpenSSL changes
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  memcheck:
+    name: memcheck ubuntu-24.04 Ruby 4.0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    if: |
+      !(   contains(github.event.pull_request.title, '[ci skip]')
+        || contains(github.event.pull_request.title, '[skip ci]'))
+    env:
+      CI: true
+      PUMA_MEMCHECK: true
+      PUMA_NO_RUBOCOP: true
+      PUMA_TEST_DEBUG: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby and Valgrind
+        uses: ruby/setup-ruby-pkgs@2233d39c1315c667a2970436418b520a6300124e # v1.33.5
+        with:
+          ruby-version: '4.0'
+          apt-get: valgrind libc6-dbg
+          bundler-cache: true
+          cache-version: memcheck
+        timeout-minutes: 10
+
+      - name: Run ruby_memcheck
+        run: |
+          valgrind --version
+          bundle exec rake test:memcheck

@@ -27,6 +27,7 @@ static VALUE global_fragment;
 static VALUE global_query_string;
 static VALUE global_server_protocol;
 static VALUE global_request_path;
+static VALUE global_http_host;
 
 /** Defines common length and error messages for input length validation. */
 #define QUOTE(s) #s
@@ -132,8 +133,112 @@ static void init_common_fields(void)
     } else {
       memcpy(tmp + HTTP_PREFIX_LEN, cf->name, cf->len + 1);
       cf->value = rb_enc_interned_str(tmp, HTTP_PREFIX_LEN + cf->len, rb_utf8_encoding());
+      if (cf->len == 4 && !memcmp(cf->name, "HOST", 4)) {
+        global_http_host = cf->value;
+      }
     }
   }
+}
+
+static char snake_upcase_table[256];
+static unsigned char host_char_table[256];
+
+static void init_snake_upcase_table(void)
+{
+  unsigned i;
+  for (i = 0; i < 256; i++) {
+    if (i >= 'a' && i <= 'z')
+      snake_upcase_table[i] = (char)(i & ~0x20);
+    else if (i == '_')
+      snake_upcase_table[i] = ',';
+    else if (i == '-')
+      snake_upcase_table[i] = '_';
+    else
+      snake_upcase_table[i] = (char)i;
+
+    unsigned char flags = 0;
+    if ((i >= 'a' && i <= 'z') || (i >= 'A' && i <= 'Z') ||
+        (i >= '0' && i <= '9') || i == '.' || i == '_' || i == '~' || i == '-') {
+      flags |= 1;
+    }
+    if ((i >= '0' && i <= '9') || (i >= 'a' && i <= 'f') || (i >= 'A' && i <= 'F')) {
+      flags |= 2;
+    }
+    if (i >= '0' && i <= '9') {
+      flags |= 4;
+    }
+    host_char_table[i] = flags;
+  }
+}
+
+static void validate_ascii(const char *at, size_t length)
+{
+  const unsigned char *p = (const unsigned char *)at;
+  unsigned char acc = 0;
+  size_t i;
+  for (i = 0; i < length; i++) {
+    acc |= p[i];
+  }
+  if (acc & 0x80) {
+    rb_raise(eHttpParserError, "Invalid HTTP format, non-ASCII byte in request URI");
+  }
+}
+
+static void validate_host(const char *s, size_t len)
+{
+  size_t i = 0;
+  if (s[0] == '[') {
+    i = 1;
+    while (i < len && s[i] != ']') {
+      unsigned char c = (unsigned char)s[i];
+      if (!(host_char_table[c] & 2) && c != ':' && c != '.') {
+        rb_raise(eHttpParserError, "Invalid Host header");
+      }
+      i++;
+    }
+    if (i == 1 || i >= len || s[i] != ']') {
+      rb_raise(eHttpParserError, "Invalid Host header");
+    }
+    i++;
+  } else {
+    while (i < len && s[i] != ':') {
+      unsigned char c = (unsigned char)s[i];
+      if (host_char_table[c] & 1) {
+        i++;
+      } else if (c == '%' && i + 2 < len &&
+                 (host_char_table[(unsigned char)s[i + 1]] & 2) &&
+                 (host_char_table[(unsigned char)s[i + 2]] & 2)) {
+        i += 3;
+      } else {
+        rb_raise(eHttpParserError, "Invalid Host header");
+      }
+    }
+    if (i == 0) {
+      rb_raise(eHttpParserError, "Invalid Host header");
+    }
+  }
+  if (i < len) {
+    if (s[i] != ':') {
+      rb_raise(eHttpParserError, "Invalid Host header");
+    }
+    i++;
+    while (i < len) {
+      if (!(host_char_table[(unsigned char)s[i]] & 4)) {
+        rb_raise(eHttpParserError, "Invalid Host header");
+      }
+      i++;
+    }
+  }
+}
+
+static inline int field_name_eql(const char *expected, const char *raw, size_t len)
+{
+  size_t i;
+  for (i = 0; i < len; i++) {
+    if (expected[i] != snake_upcase_table[(unsigned char)raw[i]])
+      return 0;
+  }
+  return 1;
 }
 
 static VALUE find_common_field_value(const char *field, size_t flen)
@@ -141,7 +246,7 @@ static VALUE find_common_field_value(const char *field, size_t flen)
   unsigned i;
   struct common_field *cf = common_http_fields;
   for(i = 0; i < ARRAY_SIZE(common_http_fields); i++, cf++) {
-    if (cf->len == flen && !memcmp(cf->name, field, flen))
+    if (cf->len == flen && field_name_eql(cf->name, field, flen))
       return cf->value;
   }
   return Qnil;
@@ -151,50 +256,33 @@ static int is_ows(const char c) {
     return c == ' ' || c == '\t';
 }
 
-/*
- * capitalizes a lower-case ASCII character,
- * converts a dash to an underscore, and an underscore to a comma.
- */
-static inline char snake_upcase_char(char c)
-{
-    if (c >= 'a' && c <= 'z')
-      return c & ~0x20;
-    else if (c == '_')
-      return ',';
-    else if (c == '-')
-      return '_';
-    return c;
-}
-
 static void http_field(puma_parser* hp, const char *field, size_t flen,
                                  const char *value, size_t vlen)
 {
   VALUE f = Qnil;
   VALUE v;
-  size_t i;
-  size_t new_size = HTTP_PREFIX_LEN + flen;
-  char *name = hp->buf + HTTP_PREFIX_LEN;
 
   VALIDATE_MAX_LENGTH(flen, FIELD_NAME);
   VALIDATE_MAX_LENGTH(vlen, FIELD_VALUE);
 
-  /*
-   * Normalize the field name into the parser's scratch buffer, after the
-   * HTTP_ prefix, leaving the caller's String untouched.
-   */
-  assert(new_size < BUFFER_LEN);
-  memcpy(hp->buf, HTTP_PREFIX, HTTP_PREFIX_LEN);
-  for (i = 0; i < flen; i++) {
-    name[i] = snake_upcase_char(field[i]);
-  }
-
-  f = find_common_field_value(name, flen);
+  f = find_common_field_value(field, flen);
 
   if (f == Qnil) {
     /*
      * We got a strange header that we don't have a memoized value for.
-     * Fallback to creating a new string to use as a hash key.
+     * Normalize the field name into the parser's scratch buffer, after the
+     * HTTP_ prefix, leaving the caller's String untouched.
      */
+    size_t i;
+    size_t new_size = HTTP_PREFIX_LEN + flen;
+    char *name = hp->buf + HTTP_PREFIX_LEN;
+    assert(new_size < BUFFER_LEN);
+
+    memcpy(hp->buf, HTTP_PREFIX, HTTP_PREFIX_LEN);
+    for (i = 0; i < flen; i++) {
+      name[i] = snake_upcase_table[(unsigned char)field[i]];
+    }
+
     f = rb_enc_interned_str(hp->buf, new_size, rb_utf8_encoding());
   }
 
@@ -206,6 +294,15 @@ static void http_field(puma_parser* hp, const char *field, size_t flen,
 
   /* check for duplicate header */
   v = rb_hash_aref(hp->request, f);
+
+  if (f == global_http_host) {
+    if (v != Qnil) {
+      rb_raise(eHttpParserError, "Invalid Host header");
+    }
+    if (vlen > 0) {
+      validate_host(value, vlen);
+    }
+  }
 
   if (v == Qnil) {
       v = rb_str_new(value, vlen);
@@ -230,6 +327,7 @@ static void request_uri(puma_parser* hp, const char *at, size_t length)
   VALUE val = Qnil;
 
   VALIDATE_MAX_LENGTH(length, REQUEST_URI);
+  validate_ascii(at, length);
 
   val = rb_str_new(at, length);
   rb_hash_aset(hp->request, global_request_uri, val);
@@ -240,6 +338,7 @@ static void fragment(puma_parser* hp, const char *at, size_t length)
   VALUE val = Qnil;
 
   VALIDATE_MAX_LENGTH(length, FRAGMENT);
+  validate_ascii(at, length);
 
   val = rb_str_new(at, length);
   rb_hash_aset(hp->request, global_fragment, val);
@@ -534,6 +633,7 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   rb_define_method(cHttpParser, "finished?", HttpParser_is_finished, 0);
   rb_define_method(cHttpParser, "nread", HttpParser_nread, 0);
   rb_define_method(cHttpParser, "body", HttpParser_body, 0);
+  init_snake_upcase_table();
   init_common_fields();
 
 #ifdef HAVE_OPENSSL_BIO_H
