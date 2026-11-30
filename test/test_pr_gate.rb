@@ -11,13 +11,7 @@ class TestPrGate < PumaTest
   class FakeClient
     attr_reader :comments, :closed_prs, :file_updates
 
-    def initialize(
-      pull_requests: {},
-      permissions: {},
-      pull_files: {},
-      issues: {},
-      contents: {}
-    )
+    def initialize(pull_requests: {}, permissions: {}, pull_files: {}, issues: {}, contents: {})
       @pull_requests = pull_requests
       @permissions = permissions
       @pull_files = pull_files
@@ -28,51 +22,43 @@ class TestPrGate < PumaTest
       @file_updates = []
     end
 
-    def get_pull_request(_owner, _repo, pull_number)
-      @pull_requests.fetch(pull_number)
+    def pull_request(number)
+      @pull_requests.fetch(number)
     end
 
-    def get_collaborator_permission(_owner, _repo, username)
+    def collaborator_permission(username)
       val = @permissions[username]
       raise val if val.is_a?(Exception)
 
       val || "none"
     end
 
-    def list_pull_files(_owner, _repo, pull_number)
-      @pull_files.fetch(pull_number, [])
+    def pull_files(number)
+      @pull_files.fetch(number, [])
     end
 
-    def get_issue(_owner, _repo, issue_number)
-      val = @issues[issue_number]
+    def issue(number)
+      val = @issues[number]
       raise PumaGitHub::Client::Error.new("Not Found", status: 404) if val.nil?
       raise val if val.is_a?(Exception)
 
       val
     end
 
-    def create_comment(owner, repo, issue_number, body)
-      @comments << { owner: owner, repo: repo, issue_number: issue_number, body: body }
+    def create_comment(number, body)
+      @comments << { issue_number: number, body: body }
     end
 
-    def close_pull_request(owner, repo, pull_number)
-      @closed_prs << { owner: owner, repo: repo, pull_number: pull_number }
+    def close_pull_request(number)
+      @closed_prs << number
     end
 
-    def get_content(_owner, _repo, path, ref:)
+    def content(path, ref:)
       @contents.fetch([path, ref])
     end
 
-    def update_file_content(owner, repo, path, branch:, sha:, message:, content:)
-      @file_updates << {
-        owner: owner,
-        repo: repo,
-        path: path,
-        branch: branch,
-        sha: sha,
-        message: message,
-        content: content
-      }
+    def update_file(path, branch:, sha:, message:, content:)
+      @file_updates << { path: path, branch: branch, sha: sha, message: message, content: content }
     end
   end
 
@@ -91,24 +77,16 @@ class TestPrGate < PumaTest
   # --- PrGate unit helpers ---
 
   def test_read_username_list
-    list = PrGate.read_username_list(@maintainers_path)
-    assert_equal Set.new(%w[nateberkopec evanphx]), list
+    assert_equal Set.new(%w[nateberkopec evanphx]), PrGate.read_username_list(@maintainers_path)
     assert_empty PrGate.read_username_list(File.join(@tmpdir, "missing"))
   end
 
   def test_docs_only
     refute PrGate.docs_only?([])
     assert PrGate.docs_only?([{ "filename" => "docs/architecture.md" }])
-    assert PrGate.docs_only?([
-      { "filename" => "docs/new.md", "previous_filename" => "docs/old.md" }
-    ])
-    refute PrGate.docs_only?([
-      { "filename" => "docs/architecture.md" },
-      { "filename" => "lib/puma/server.rb" }
-    ])
-    refute PrGate.docs_only?([
-      { "filename" => "docs/moved.md", "previous_filename" => "README.md" }
-    ])
+    assert PrGate.docs_only?([{ "filename" => "docs/new.md", "previous_filename" => "docs/old.md" }])
+    refute PrGate.docs_only?([{ "filename" => "docs/architecture.md" }, { "filename" => "lib/puma/server.rb" }])
+    refute PrGate.docs_only?([{ "filename" => "docs/moved.md", "previous_filename" => "README.md" }])
   end
 
   def test_extract_issue_numbers
@@ -119,38 +97,33 @@ class TestPrGate < PumaTest
       Ignore self #500 and other/repo#888 and foo#777.
     MD
 
-    nums = PrGate.extract_issue_numbers(body, owner: "puma", repo: "puma", pr_number: 500)
-    assert_equal [123, 456, 789], nums
+    assert_equal [123, 456, 789], PrGate.extract_issue_numbers(body, repo: "puma/puma", pr_number: 500)
   end
 
   # --- PrGate::Checker ---
 
   def test_skips_non_open_pr
     client = FakeClient.new
-    result = build_checker(client).check(pr_number: 10, state: "closed", author: "stranger", body: "")
-    assert_equal :not_open, result
+    assert_equal :not_open, build_checker(client).check(pr_number: 10, state: "closed", author: "stranger", body: "")
     assert_empty client.comments
     assert_empty client.closed_prs
   end
 
   def test_skips_trusted_bot
     client = FakeClient.new
-    result = build_checker(client).check(pr_number: 10, state: "open", author: "Dependabot[bot]", body: "")
-    assert_equal :exempt_bot, result
+    assert_equal :exempt_bot, build_checker(client).check(pr_number: 10, state: "open", author: "Dependabot[bot]", body: "")
     assert_empty client.closed_prs
   end
 
   def test_skips_maintainer
     client = FakeClient.new
-    result = build_checker(client).check(pr_number: 10, state: "open", author: "nateberkopec", body: "")
-    assert_equal :exempt_maintainer, result
+    assert_equal :exempt_maintainer, build_checker(client).check(pr_number: 10, state: "open", author: "nateberkopec", body: "")
     assert_empty client.closed_prs
   end
 
   def test_skips_write_collaborator
     client = FakeClient.new(permissions: { "collab" => "write" })
-    result = build_checker(client).check(pr_number: 10, state: "open", author: "collab", body: "")
-    assert_equal :exempt_collaborator, result
+    assert_equal :exempt_collaborator, build_checker(client).check(pr_number: 10, state: "open", author: "collab", body: "")
     assert_empty client.closed_prs
   end
 
@@ -161,31 +134,24 @@ class TestPrGate < PumaTest
       issues: { 42 => { "number" => 42 } }
     )
     out = StringIO.new
-    result = build_checker(client, out: out).check(
-      pr_number: 10, state: "open", author: "alice", body: "Fixes #42"
-    )
+    result = build_checker(client, out: out).check(pr_number: 10, state: "open", author: "alice", body: "Fixes #42")
     assert_equal :approved_with_issue, result
     assert_includes out.string, "Collaborator lookup failed for alice"
   end
 
   def test_skips_docs_only_pr
-    client = FakeClient.new(
-      pull_files: { 10 => [{ "filename" => "docs/deployment.md" }] }
-    )
-    result = build_checker(client).check(pr_number: 10, state: "open", author: "stranger", body: "")
-    assert_equal :exempt_docs_only, result
+    client = FakeClient.new(pull_files: { 10 => [{ "filename" => "docs/deployment.md" }] })
+    assert_equal :exempt_docs_only, build_checker(client).check(pr_number: 10, state: "open", author: "stranger", body: "")
     assert_empty client.closed_prs
   end
 
   def test_closes_unapproved_contributor
-    client = FakeClient.new(
-      pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] }
-    )
+    client = FakeClient.new(pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] })
     result = build_checker(client).check(pr_number: 10, state: "open", author: "stranger", body: "Fixes #42")
     assert_equal :closed_unapproved, result
     assert_equal 1, client.comments.length
     assert_includes client.comments.first[:body], "Hi @stranger, thanks for your interest"
-    assert_equal [{ owner: "puma", repo: "puma", pull_number: 10 }], client.closed_prs
+    assert_equal [10], client.closed_prs
   end
 
   def test_allows_approved_contributor_with_valid_issue_skipping_pr_refs
@@ -196,9 +162,7 @@ class TestPrGate < PumaTest
         42 => { "number" => 42 }
       }
     )
-    result = build_checker(client).check(
-      pr_number: 10, state: "open", author: "Alice", body: "Follow-up to #20, #999, fixes #42"
-    )
+    result = build_checker(client).check(pr_number: 10, state: "open", author: "Alice", body: "Follow-up to #20, #999, fixes #42")
     assert_equal :approved_with_issue, result
     assert_empty client.comments
     assert_empty client.closed_prs
@@ -209,23 +173,17 @@ class TestPrGate < PumaTest
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
       issues: { 20 => { "number" => 20, "pull_request" => { "url" => "..." } } }
     )
-    result = build_checker(client).check(
-      pr_number: 10, state: "open", author: "alice", body: "Only references PR #20"
-    )
+    result = build_checker(client).check(pr_number: 10, state: "open", author: "alice", body: "Only references PR #20")
     assert_equal :closed_no_issue, result
     assert_equal 1, client.comments.length
     assert_includes client.comments.first[:body], "reference an existing issue"
-    assert_equal [{ owner: "puma", repo: "puma", pull_number: 10 }], client.closed_prs
+    assert_equal [10], client.closed_prs
   end
 
   def test_pr_gate_dry_run_makes_no_writes
-    client = FakeClient.new(
-      pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] }
-    )
+    client = FakeClient.new(pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] })
     out = StringIO.new
-    result = build_checker(client, dry_run: true, out: out).check(
-      pr_number: 10, state: "open", author: "stranger", body: ""
-    )
+    result = build_checker(client, dry_run: true, out: out).check(pr_number: 10, state: "open", author: "stranger", body: "")
     assert_equal :closed_unapproved, result
     assert_empty client.comments
     assert_empty client.closed_prs
@@ -234,14 +192,11 @@ class TestPrGate < PumaTest
 
   def test_pr_gate_fetches_pr_when_metadata_omitted
     client = FakeClient.new(
-      pull_requests: {
-        10 => { "state" => "open", "user" => { "login" => "alice" }, "body" => "Fixes #42" }
-      },
+      pull_requests: { 10 => { "state" => "open", "user" => { "login" => "alice" }, "body" => "Fixes #42" } },
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
       issues: { 42 => { "number" => 42 } }
     )
-    result = build_checker(client).check(pr_number: 10)
-    assert_equal :approved_with_issue, result
+    assert_equal :approved_with_issue, build_checker(client).check(pr_number: 10)
   end
 
   def test_pr_gate_cli_parses_dash_body_and_handles_missing_args
@@ -261,9 +216,7 @@ class TestPrGate < PumaTest
         "--maintainers", @maintainers_path,
         "--approved-contributors", @approved_path
       ],
-      client: client,
-      out: out,
-      err: err
+      client: client, out: out, err: err
     )
     assert_equal 0, code
     assert_empty err.string
@@ -296,17 +249,15 @@ class TestPrGate < PumaTest
     assert_equal Set.new(%w[charlie alice]), users
 
     users.add("bob")
-    formatted = ApproveContributor.format_approved_file(header, users)
-    assert_equal "# Header line 1\n# Header line 2\n\nalice\nbob\ncharlie\n", formatted
+    assert_equal "# Header line 1\n# Header line 2\n\nalice\nbob\ncharlie\n",
+      ApproveContributor.format_approved_file(header, users)
   end
 
   # --- ApproveContributor::Handler ---
 
   def test_approve_ignores_non_command
     client = FakeClient.new
-    result = build_handler(client).handle(
-      issue_number: 5, issue_author: "newbie", commenter: "nateberkopec", body: "Looks good!"
-    )
+    result = build_handler(client).handle(issue_number: 5, issue_author: "newbie", commenter: "nateberkopec", body: "Looks good!")
     assert_equal :no_command, result
     assert_empty client.file_updates
     assert_empty client.comments
@@ -314,31 +265,16 @@ class TestPrGate < PumaTest
 
   def test_approve_ignores_unauthorized_commenter
     client = FakeClient.new(permissions: { "stranger" => "read" })
-    result = build_handler(client).handle(
-      issue_number: 5, issue_author: "newbie", commenter: "stranger", body: "/approve"
-    )
+    result = build_handler(client).handle(issue_number: 5, issue_author: "newbie", commenter: "stranger", body: "/approve")
     assert_equal :unauthorized, result
     assert_empty client.file_updates
     assert_empty client.comments
   end
 
   def test_approve_defaults_to_issue_author_and_updates_sorted_list
-    raw = "# Header\n\nbob\n"
-    client = FakeClient.new(
-      permissions: { "nateberkopec" => "admin" },
-      contents: {
-        [".github/APPROVED_CONTRIBUTORS", "main"] => {
-          "sha" => "abc123",
-          "content" => [raw].pack("m")
-        }
-      }
-    )
-
-    result = build_handler(client).handle(
-      issue_number: 5, issue_author: "Alice", commenter: "nateberkopec", body: "/approve"
-    )
+    client = client_with_approved("# Header\n\nbob\n", permission: "admin")
+    result = build_handler(client).handle(issue_number: 5, issue_author: "Alice", commenter: "nateberkopec", body: "/approve")
     assert_equal :approved, result
-    assert_equal 1, client.file_updates.length
     update = client.file_updates.first
     assert_equal "abc123", update[:sha]
     assert_equal "Approve contributor(s): alice", update[:message]
@@ -347,40 +283,16 @@ class TestPrGate < PumaTest
   end
 
   def test_approve_already_approved_comments_without_updating_file
-    raw = "# Header\n\nalice\nbob\n"
-    client = FakeClient.new(
-      permissions: { "nateberkopec" => "write" },
-      contents: {
-        [".github/APPROVED_CONTRIBUTORS", "main"] => {
-          "sha" => "abc123",
-          "content" => [raw].pack("m")
-        }
-      }
-    )
-
-    result = build_handler(client).handle(
-      issue_number: 5, issue_author: "carol", commenter: "nateberkopec", body: "/approve @alice @bob"
-    )
+    client = client_with_approved("# Header\n\nalice\nbob\n", permission: "write")
+    result = build_handler(client).handle(issue_number: 5, issue_author: "carol", commenter: "nateberkopec", body: "/approve @alice @bob")
     assert_equal :no_change, result
     assert_empty client.file_updates
     assert_equal "@alice, @bob are already approved.", client.comments.first[:body]
   end
 
   def test_revoke_removes_user_and_replies
-    raw = "# Header\n\nalice\nbob\n"
-    client = FakeClient.new(
-      permissions: { "nateberkopec" => "maintain" },
-      contents: {
-        [".github/APPROVED_CONTRIBUTORS", "main"] => {
-          "sha" => "abc123",
-          "content" => [raw].pack("m")
-        }
-      }
-    )
-
-    result = build_handler(client).handle(
-      issue_number: 5, issue_author: "alice", commenter: "nateberkopec", body: "/revoke @alice"
-    )
+    client = client_with_approved("# Header\n\nalice\nbob\n", permission: "maintain")
+    result = build_handler(client).handle(issue_number: 5, issue_author: "alice", commenter: "nateberkopec", body: "/revoke @alice")
     assert_equal :revoked, result
     assert_equal "Revoke contributor(s): alice", client.file_updates.first[:message]
     assert_equal "# Header\n\nbob\n", client.file_updates.first[:content]
@@ -388,36 +300,15 @@ class TestPrGate < PumaTest
   end
 
   def test_revoke_not_on_list_comments_without_updating_file
-    raw = "# Header\n\nbob\n"
-    client = FakeClient.new(
-      permissions: { "nateberkopec" => "admin" },
-      contents: {
-        [".github/APPROVED_CONTRIBUTORS", "main"] => {
-          "sha" => "abc123",
-          "content" => [raw].pack("m")
-        }
-      }
-    )
-
-    result = build_handler(client).handle(
-      issue_number: 5, issue_author: "alice", commenter: "nateberkopec", body: "/revoke"
-    )
+    client = client_with_approved("# Header\n\nbob\n", permission: "admin")
+    result = build_handler(client).handle(issue_number: 5, issue_author: "alice", commenter: "nateberkopec", body: "/revoke")
     assert_equal :no_change, result
     assert_empty client.file_updates
     assert_equal "@alice is not on the approved list.", client.comments.first[:body]
   end
 
   def test_approve_dry_run_makes_no_writes
-    raw = "# Header\n\nbob\n"
-    client = FakeClient.new(
-      permissions: { "nateberkopec" => "admin" },
-      contents: {
-        [".github/APPROVED_CONTRIBUTORS", "main"] => {
-          "sha" => "abc123",
-          "content" => [raw].pack("m")
-        }
-      }
-    )
+    client = client_with_approved("# Header\n\nbob\n", permission: "admin")
     out = StringIO.new
     result = build_handler(client, dry_run: true, out: out).handle(
       issue_number: 5, issue_author: "alice", commenter: "nateberkopec", body: "/approve"
@@ -429,16 +320,7 @@ class TestPrGate < PumaTest
   end
 
   def test_approve_cli_and_missing_args
-    raw = "# Header\n\nbob\n"
-    client = FakeClient.new(
-      permissions: { "nateberkopec" => "admin" },
-      contents: {
-        [".github/APPROVED_CONTRIBUTORS", "main"] => {
-          "sha" => "abc123",
-          "content" => [raw].pack("m")
-        }
-      }
-    )
+    client = client_with_approved("# Header\n\nbob\n", permission: "admin")
     out = StringIO.new
     err = StringIO.new
     code = ApproveContributor.cli(
@@ -450,9 +332,7 @@ class TestPrGate < PumaTest
         "--commenter", "nateberkopec",
         "--body=- note\n/approve"
       ],
-      client: client,
-      out: out,
-      err: err
+      client: client, out: out, err: err
     )
     assert_equal 0, code
     assert_empty err.string
@@ -496,13 +376,13 @@ class TestPrGate < PumaTest
       end
     end
 
-    client = PumaGitHub::Client.new(token: "secret-token", api_url: "http://127.0.0.1:#{port}")
-    files = client.list_pull_files("puma", "puma", 1)
+    client = PumaGitHub::Client.new(repo: "puma/puma", token: "secret-token", api_url: "http://127.0.0.1:#{port}")
+    files = client.pull_files(1)
     assert_equal [{ "filename" => "docs/a.md" }, { "filename" => "docs/b.md" }], files
     assert_equal "Bearer secret-token", requests.first[:headers]["authorization"]
     assert_equal "2022-11-28", requests.first[:headers]["x-github-api-version"]
 
-    err = assert_raises(PumaGitHub::Client::Error) { client.get_issue("puma", "puma", 999) }
+    err = assert_raises(PumaGitHub::Client::Error) { client.issue(999) }
     assert_equal 404, err.status
   ensure
     thread&.join(5)
@@ -511,11 +391,22 @@ class TestPrGate < PumaTest
 
   private
 
+  def client_with_approved(raw, permission:)
+    FakeClient.new(
+      permissions: { "nateberkopec" => permission },
+      contents: {
+        [".github/APPROVED_CONTRIBUTORS", "main"] => {
+          "sha" => "abc123",
+          "content" => [raw].pack("m")
+        }
+      }
+    )
+  end
+
   def build_checker(client, dry_run: false, out: StringIO.new)
     PrGate::Checker.new(
       client: client,
-      owner: "puma",
-      repo: "puma",
+      repo: "puma/puma",
       maintainers_path: @maintainers_path,
       approved_path: @approved_path,
       dry_run: dry_run,
@@ -526,8 +417,6 @@ class TestPrGate < PumaTest
   def build_handler(client, dry_run: false, out: StringIO.new)
     ApproveContributor::Handler.new(
       client: client,
-      owner: "puma",
-      repo: "puma",
       branch: "main",
       approved_path: ".github/APPROVED_CONTRIBUTORS",
       dry_run: dry_run,
