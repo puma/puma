@@ -24,7 +24,7 @@ workers.
 
 A _worker_ is always a process. The threads created by Puma's
 [`ThreadPool`](../lib/puma/thread_pool.rb) are just _threads_. See
-[GLOSSARY.md](../GLOSSARY.md) for the terms used throughout these docs.
+[GLOSSARY.md](GLOSSARY.md) for the terms used throughout these docs.
 
 ## How Requests Work
 
