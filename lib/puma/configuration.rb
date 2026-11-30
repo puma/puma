@@ -223,7 +223,18 @@ module Puma
     end
 
     def initialize_copy(other)
-      @_options = @_options.dup
+      @conf        = nil
+      @cli_options = nil
+      @_options    = @_options.dup
+    end
+
+    def flatten
+      dup.flatten!
+    end
+
+    def flatten!
+      @_options = @_options.flatten
+      self
     end
 
     def puma_default_options(env = ENV)

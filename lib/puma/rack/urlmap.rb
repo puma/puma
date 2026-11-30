@@ -14,6 +14,7 @@ module Puma::Rack
   # first, since they are most specific.
 
   class URLMap
+    NEGATIVE_INFINITY = -Float::INFINITY
     INFINITY = Float::INFINITY
 
     def initialize(map = {})

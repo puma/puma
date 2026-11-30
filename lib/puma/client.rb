@@ -87,13 +87,13 @@ module Puma
     EmptyBody = NullIO.new
 
     attr_reader :env, :to_io, :body, :io, :timeout_at, :ready, :hijacked,
-                :io_buffer, :http_content_length_limit_exceeded,
+                :tempfile, :io_buffer, :http_content_length_limit_exceeded,
                 :requests_served, :error_status_code, :bytes_read
 
     attr_writer :peerip, :http_content_length_limit, :supported_http_methods,
                 :allow_underscore_headers, :continue_callback
 
-    attr_accessor :remote_addr_header, :env_set_http_version,
+    attr_accessor :remote_addr_header, :listener, :env_set_http_version,
                   :reactor_error
 
     def initialize(io, env=nil, http_parser: nil)
@@ -130,6 +130,7 @@ module Puma
 
       @peerip = nil
       @peer_family = nil
+      @listener = nil
       @remote_addr_header = nil
       @expect_proxy_proto = false
 
