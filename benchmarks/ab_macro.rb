@@ -300,10 +300,17 @@ module PumaABMacro
       chunk = "a" * 1024
       chunked_body = (["400\\r\\n#{chunk}\\r\\n"] * 16).join + "0\\r\\n\\r\\n"
       File.write(path, <<~LUA)
-        wrk.method = "POST"
-        wrk.headers["Content-Type"] = "application/octet-stream"
-        wrk.headers["Transfer-Encoding"] = "chunked"
-        wrk.body = "#{chunked_body}"
+        local req = "POST / HTTP/1.1\\r\\n" ..
+          "Host: 127.0.0.1\\r\\n" ..
+          "Content-Type: application/octet-stream\\r\\n" ..
+          "Transfer-Encoding: chunked\\r\\n" ..
+          "Connection: keep-alive\\r\\n" ..
+          "\\r\\n" ..
+          "#{chunked_body}"
+
+        function request()
+          return req
+        end
       LUA
       path
     end
