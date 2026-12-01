@@ -20,6 +20,11 @@ on:
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
+    inputs:
+      base:
+        description: The baseline to compare with (a ref, or last-release)
+        type: string
+        default: ""
 
 # A pull request's newer push cancels its run, if that's still going, as
 # only its newest commit's result counts. Every other run (a push's, say)
@@ -41,6 +46,7 @@ jobs:
     # tests need: packages, services.)
     with:
       ruby-version: "4.0" # the newest Ruby, which those who care most about speed run
+      setup: ${{ inputs.base != '' && format('echo "DUEL_BASE={0}" >> "$GITHUB_ENV"', inputs.base) || '' }}
 
   # For a push, the jobs that comment on the commit, mark it passed, or
   # keep the badge, as the Duel job says, which run none of the code.
