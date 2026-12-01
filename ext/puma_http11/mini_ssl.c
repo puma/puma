@@ -44,15 +44,20 @@ void raise_param_error(const char* caller, const char *param) {
 
 void engine_free(void *ptr) {
   ms_conn *conn = ptr;
-  ms_cert_buf* cert_buf = (ms_cert_buf*)SSL_get_app_data(conn->ssl);
-  if(cert_buf) {
-    OPENSSL_free(cert_buf->buf);
-    free(cert_buf);
+  if(conn->ssl) {
+    ms_cert_buf* cert_buf = (ms_cert_buf*)SSL_get_app_data(conn->ssl);
+    if(cert_buf) {
+      OPENSSL_free(cert_buf->buf);
+      free(cert_buf);
+    }
+    SSL_free(conn->ssl);
+  } else {
+    BIO_free(conn->read);
+    BIO_free(conn->write);
   }
-  SSL_free(conn->ssl);
   SSL_CTX_free(conn->ctx);
 
-  free(conn);
+  ruby_xfree(conn);
 }
 
 const rb_data_type_t engine_data_type = {
@@ -377,8 +382,10 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
     pkey = PEM_read_bio_PrivateKey(bio, NULL, password_cb, (void *) password);
 
     if (SSL_CTX_use_PrivateKey(ctx, pkey) != 1) {
+      /* don't echo the key material into the exception message/log */
+      EVP_PKEY_free(pkey);
       BIO_free(bio);
-      raise_file_error("SSL_CTX_use_PrivateKey", RSTRING_PTR(key_pem));
+      raise_param_error("SSL_CTX_use_PrivateKey", "key_pem");
     }
     EVP_PKEY_free(pkey);
     BIO_free(bio);

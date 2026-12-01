@@ -538,6 +538,11 @@ module Puma
 
       te = @env[TRANSFER_ENCODING2]
       if te
+        if @env.key?(CONTENT_LENGTH)
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "#{TE_ERR_MSG}, cannot be combined with Content-Length"
+        end
         te_lwr = te.downcase
         if te.include? ','
           te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
@@ -732,10 +737,21 @@ module Puma
       @chunked_content_length += @body.write(str)
     end
 
+    def check_chunk_ending(str, left)
+      (left - CHUNK_VALID_ENDING_SIZE...left).each do |i|
+        next if i < 0 || i >= str.bytesize
+
+        unless str.getbyte(i) == CHUNK_VALID_ENDING.getbyte(i - left + CHUNK_VALID_ENDING_SIZE)
+          raise HttpParserError, "Chunk size mismatch"
+        end
+      end
+    end
+
     def decode_chunk(chunk)
       return finish_last_chunk(@prev_chunk + chunk) if @in_last_chunk
 
       if @partial_part_left > 0
+        check_chunk_ending(chunk, @partial_part_left)
         if @partial_part_left <= chunk.size
           if @partial_part_left > 2
             write_chunk(chunk[0..(@partial_part_left-3)]) # skip the \r\n
@@ -800,7 +816,8 @@ module Puma
 
           len += 2
 
-          part = io.read(len)
+          # StringIO#read takes a C long, so don't ask for more than is buffered
+          part = io.read([len, io.size].min)
 
           unless part
             @partial_part_left = len
@@ -821,6 +838,7 @@ module Puma
             write_chunk(part)
             @partial_part_left = len - part.size
           when got == len - 1 # edge where we get just \r but not \n
+            check_chunk_ending(part, len)
             write_chunk(part[0..-2])
             @partial_part_left = len - part.size
           end

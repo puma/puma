@@ -1,3 +1,17 @@
+## 8.1.4 / 2026-12-01
+
+* Bugfixes
+  * Return `:wait_readable` instead of raising from `MiniSSL::Socket#read_nonblock` with `exception: false` when the read would block, which broke Action Cable over TLS since 8.0.3 ([#4177])
+  * Free MiniSSL engines with Ruby's allocator, fixing heap corruption on mswin ([#4178])
+  * Fix a crash when freeing a MiniSSL engine that never got an SSL connection ([#4179])
+  * Preserve the SIGTERM exit status when running on JRuby ([#4203])
+  * Fix swapped `min` and `max` defaults in `update_thread_pool_min_max` for server plugins ([#4067])
+  * Reject a request that has both `Content-Length` and `Transfer-Encoding` with a 400 and close the connection ([#4090], [#4273])
+  * Close HTTP/1.0 keep-alive connections when the response body length is unknown ([#4062])
+  * Keep the private key out of the `key_pem` error message ([#4061])
+  * Validate the CRLF after chunk data when a chunk spans multiple reads ([#4089])
+  * Fix `RangeError` for chunk sizes that don't fit in a C `long` ([#4058])
+
 ## 8.1.3 / 2026-11-25
 
 * Security
@@ -2455,6 +2469,17 @@ be added back in a future date when a java Puma::MiniSSL is added.
 * Bugfixes
   * Your bugfix goes here <Most recent on the top, like GitHub> (#Github Number)
 
+[#4177]:https://github.com/puma/puma/pull/4177     "PR by Nate Berkopec, merged 2026-11-19"
+[#4178]:https://github.com/puma/puma/pull/4178     "PR by Nate Berkopec, merged 2026-11-19"
+[#4179]:https://github.com/puma/puma/pull/4179     "PR by Nate Berkopec, merged 2026-11-19"
+[#4203]:https://github.com/puma/puma/pull/4203     "PR by Nate Berkopec, merged 2026-11-25"
+[#4067]:https://github.com/puma/puma/pull/4067     "PR by Yuki Nishijima, merged 2026-11-27"
+[#4090]:https://github.com/puma/puma/pull/4090     "PR by Nate Berkopec, merged 2026-11-30"
+[#4273]:https://github.com/puma/puma/pull/4273     "PR by Nate Berkopec, merged 2026-11-30"
+[#4062]:https://github.com/puma/puma/pull/4062     "PR by Samuel Giddins, merged 2026-11-30"
+[#4061]:https://github.com/puma/puma/pull/4061     "PR by Samuel Giddins, merged 2026-11-30"
+[#4089]:https://github.com/puma/puma/pull/4089     "PR by Nate Berkopec, merged 2026-11-30"
+[#4058]:https://github.com/puma/puma/pull/4058     "PR by Wleeaf, merged 2026-11-30"
 [#4135]:https://github.com/puma/puma/pull/4135     "PR by Nate Berkopec, merged 2026-11-15"
 [#4108]:https://github.com/puma/puma/pull/4108     "PR by Nate Berkopec, merged 2026-11-15"
 [#4124]:https://github.com/puma/puma/pull/4124     "PR by Nate Berkopec, merged 2026-11-15"

@@ -1259,7 +1259,7 @@ class TestPumaServer < PumaTest
       [200, {}, [""]]
     }
 
-    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nContent-Length: 200\r\nTransfer-Encoding: chunked\r\n\r\n"
+    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
 
     chunk_header_size = 6 # 4fb8\r\n
     # Current implementation reads one chunk of CHUNK_SIZE, then more chunks of size 4096.
@@ -1290,7 +1290,7 @@ class TestPumaServer < PumaTest
     max_chunk_header_size = Puma::Client::MAX_CHUNK_HEADER_SIZE
 
     # send valid request except for extension_header larger than limit
-    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nContent-Length: 200\r\nTransfer-Encoding: chunked\r\n\r\n"
+    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
     response = send_http_read_response "#{header}1;t=#{'x' * (max_chunk_header_size + 2)}\r\n1\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
 
     assert_equal "HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
@@ -1328,6 +1328,69 @@ class TestPumaServer < PumaTest
     rescue Errno::EPIPE, Errno::ECONNABORTED, Errno::ECONNRESET
     end
     assert_equal 4, completed_loops
+  end
+
+  def test_chunked_request_rejects_invalid_chunk_data_terminator_when_split_across_reads
+    server_run { |env|
+      env['rack.input'].read
+      [200, {}, [""]]
+    }
+
+    header = "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+    cases = [
+      ["delivered in one read", "5\r\nhelloXX0\r\n\r\n", nil],
+      ["split inside the chunk data", "5\r\nhel", "loXX0\r\n\r\n"],
+      ["split right after the chunk data", "5\r\nhello", "XX0\r\n\r\n"],
+      ["one-byte chunk split after its data", "1\r\na", "XX0\r\n\r\n"],
+    ]
+
+    cases.each do |label, part1, part2|
+      socket = send_http "#{header}#{part1}"
+      if part2
+        sleep 0.2
+        socket << part2
+      end
+      response = socket.read_response
+
+      assert_match %r{\AHTTP/1\.1 400 }, response,
+        "#{label}: chunk data must be followed by CRLF"
+    end
+
+    data = "A" * (Puma::Const::CHUNK_SIZE + 1)
+    socket = send_http "#{header}#{data.bytesize.to_s(16)}\r\n#{data}"
+    sleep 0.2
+    socket << "XX0\r\n\r\n"
+    response = socket.read_response
+
+    assert_match %r{\AHTTP/1\.1 400 }, response,
+      "large chunk split before its terminator: chunk data must be followed by CRLF"
+  end
+
+  def test_chunked_request_rejects_invalid_chunk_data_terminator_when_read_ends_inside_terminator
+    server_run { |env|
+      env['rack.input'].read
+      [200, {}, [""]]
+    }
+
+    header = "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+    cases = [
+      ["5\r\nhelloX", nil],
+      ["5\r\nhello\r", "Y0\r\n\r\n"],
+    ]
+
+    cases.each do |part1, part2|
+      socket = send_http "#{header}#{part1}"
+      if part2
+        sleep 0.2
+        socket << part2
+      end
+      response = socket.read_response
+
+      assert_match %r{\AHTTP/1\.1 400 }, response,
+        "#{part1.inspect} + #{part2.inspect}: chunk data must be followed by CRLF"
+    end
   end
 
   def test_chunked_request_pause_before_value
@@ -3049,8 +3112,8 @@ class TestPumaServer < PumaTest
     assert_equal "h", body
   end
 
-  # test to check if content-length is ignored when 'transfer-encoding: chunked'
-  # is used.  See also test_large_chunked_request
+  # test to check that combining Content-Length and Transfer-Encoding is rejected
+  # with 400 Bad Request per RFC 9112 §6.3 to prevent request smuggling.
   def test_cl_and_te_smuggle
     body = nil
     server_run { |env|
@@ -3078,9 +3141,23 @@ class TestPumaServer < PumaTest
 
     response = send_http_read_response req
 
-    assert_includes body, "GET /404 HTTP/1.1\r\n"
-    assert_includes body, "Content-Length: 144\r\n"
-    assert_equal 1, response.scan("HTTP/1.1 200 OK").size
+    assert_nil body
+    assert_equal 1, response.scan("HTTP/1.1 400 Bad Request").size
+  end
+
+  def test_cl_and_te_closes_connection
+    requests = Queue.new
+    server_run do |env|
+      requests << [env['PATH_INFO'], env['rack.input'].read]
+      [200, {}, ['OK']]
+    end
+
+    socket = send_http "POST /first HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n#{GET_11}"
+    response = socket.read_all
+
+    assert_equal ['400'], response.scan(/HTTP\/1\.1 (\d{3})/).flatten
+    assert_includes response.downcase, "connection: close\r\n"
+    assert_predicate requests, :empty?
   end
 
   queue_request_options = [true, false]
@@ -3177,6 +3254,20 @@ class TestPumaServer < PumaTest
     assert_equal 3, @pool&.spawned
   end
 
+  def test_plugin_control_update_thread_pool_min_max_preserves_defaults
+    server_run(min_threads: 1, max_threads: 5)
+    control = Puma::ServerPluginControl.new(@server)
+
+    control.update_thread_pool_min_max(min: 2, max: 8)
+    control.update_thread_pool_min_max
+
+    assert_empty @log_writer.stdout.string
+    assert_equal 2, @server.min_threads
+    assert_equal 2, @pool.min
+    assert_equal 8, @server.max_threads
+    assert_equal 8, @pool.max
+  end
+
   def test_update_thread_pool_min_max_warns_if_min_greater_than_max
     server_run(min_threads: 1, max_threads: 1, auto_trim_time: 1)
 
@@ -3213,5 +3304,24 @@ class TestPumaServer < PumaTest
     assert_equal 0, @pool.min
     assert_equal 5, @server.max_threads
     assert_equal 0, @server.min_threads
+  end
+
+  def test_http10_keep_alive_closes_when_body_length_is_unknown
+    body = Object.new
+    body.define_singleton_method(:each) { |&blk| blk.call "hello" }
+    server_run { |env| [200, {}, body] }
+    socket = send_http "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n"
+    response = socket.read_response
+    assert_equal "HTTP/1.0 200 OK\r\n\r\nhello", response
+    assert socket.wait_readable(3), "connection was kept alive after a body of unknown length"
+    assert_raises(EOFError) { socket.sysread 1 }
+  end
+
+  def test_http10_keep_alive_is_kept_when_body_length_is_known
+    server_run { |env| [200, {}, ["hello"]] }
+    socket = send_http "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n"
+    assert_equal "HTTP/1.0 200 OK\r\nconnection: keep-alive\r\ncontent-length: 5\r\n\r\nhello", socket.read_response
+    assert_equal "HTTP/1.0 200 OK\r\nconnection: keep-alive\r\ncontent-length: 5\r\n\r\nhello",
+      socket.req_write("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n").read_response
   end
 end
