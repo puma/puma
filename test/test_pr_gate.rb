@@ -153,7 +153,7 @@ class TestPrGate < PumaTest
     client = FakeClient.new(
       permissions: { "alice" => RuntimeError.new("API error") },
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
-      issues: { 42 => { "number" => 42 } }
+      issues: { 42 => ready_issue(42) }
     )
     out = StringIO.new
     result = build_checker(client, out: out).check(pr_number: 10, state: "open", author: "alice", body: "Fixes #42")
@@ -181,10 +181,11 @@ class TestPrGate < PumaTest
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
       issues: {
         20 => { "number" => 20, "pull_request" => { "url" => "..." } },
-        42 => { "number" => 42 }
+        41 => { "number" => 41, "labels" => [{ "name" => "needs-decision" }] },
+        42 => ready_issue(42)
       }
     )
-    result = build_checker(client).check(pr_number: 10, state: "open", author: "Alice", body: "Follow-up to #20, #999, fixes #42")
+    result = build_checker(client).check(pr_number: 10, state: "open", author: "Alice", body: "Follow-up to #20, #41, #999, fixes #42")
     assert_equal :approved_with_issue, result
     assert_empty client.comments
     assert_empty client.closed_prs
@@ -193,12 +194,15 @@ class TestPrGate < PumaTest
   def test_closes_approved_contributor_without_linked_issue
     client = FakeClient.new(
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
-      issues: { 20 => { "number" => 20, "pull_request" => { "url" => "..." } } }
+      issues: {
+        20 => { "number" => 20, "pull_request" => { "url" => "..." } },
+        41 => { "number" => 41, "labels" => [{ "name" => "needs-decision" }] }
+      }
     )
-    result = build_checker(client).check(pr_number: 10, state: "open", author: "alice", body: "Only references PR #20")
+    result = build_checker(client).check(pr_number: 10, state: "open", author: "alice", body: "References PR #20 and issue #41")
     assert_equal :closed_no_issue, result
     assert_equal 1, client.comments.length
-    assert_includes client.comments.first[:body], "reference an existing issue"
+    assert_includes client.comments.first[:body], "reference an issue labeled"
     assert_equal [10], client.closed_prs
   end
 
@@ -216,7 +220,7 @@ class TestPrGate < PumaTest
     client = FakeClient.new(
       pull_requests: { 10 => { "state" => "open", "user" => { "login" => "alice" }, "body" => "Fixes #42" } },
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
-      issues: { 42 => { "number" => 42 } }
+      issues: { 42 => ready_issue(42) }
     )
     assert_equal :approved_with_issue, build_checker(client).check(pr_number: 10)
   end
@@ -224,7 +228,7 @@ class TestPrGate < PumaTest
   def test_pr_gate_cli_parses_dash_body_and_handles_missing_args
     client = FakeClient.new(
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
-      issues: { 42 => { "number" => 42 } }
+      issues: { 42 => ready_issue(42) }
     )
     out = StringIO.new
     err = StringIO.new
@@ -242,7 +246,7 @@ class TestPrGate < PumaTest
     )
     assert_equal 0, code
     assert_empty err.string
-    assert_includes out.string, "PR #10 references valid issue #42"
+    assert_includes out.string, "PR #10 references ready issue #42"
 
     missing_err = StringIO.new
     assert_equal 2, PrGate.cli(["--repo", "puma/puma"], client: client, out: StringIO.new, err: missing_err)
@@ -415,6 +419,10 @@ class TestPrGate < PumaTest
   end
 
   private
+
+  def ready_issue(number)
+    { "number" => number, "labels" => [{ "name" => "ready" }] }
+  end
 
   def client_with_approved(raw, permission:)
     FakeClient.new(
