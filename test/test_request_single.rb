@@ -799,6 +799,13 @@ class TestRequestTransferEncodingInvalid < TestRequestBase
     assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{CHUNKED}",
       "Invalid Transfer-Encoding, single value must be chunked: 'gzip'"
   end
+
+  def test_te_with_content_length
+    headers = "Transfer-Encoding: chunked\r\nContent-Length: 5"
+
+    assert_invalid "#{GET_PREFIX}#{headers}\r\n\r\nhello",
+      "Invalid Transfer-Encoding, cannot be combined with Content-Length"
+  end
 end
 
 # Tests reset clears per-request error state

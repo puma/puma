@@ -538,7 +538,11 @@ module Puma
 
       te = @env[TRANSFER_ENCODING2]
       if te
-        @env[HTTP_CONNECTION] = CLOSE if @env.key?(CONTENT_LENGTH)
+        if @env.key?(CONTENT_LENGTH)
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "#{TE_ERR_MSG}, cannot be combined with Content-Length"
+        end
         te_lwr = te.downcase
         if te.include? ','
           te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
