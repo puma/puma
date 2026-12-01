@@ -4,8 +4,10 @@ set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: publish-release TAG PKG_DIR" >&2; exit 1; }
 tag=$1
 pkg=$2
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $tag" >&2; exit 1; }
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.pre[0-9]+)?$ ]] || { echo "not a release tag: $tag" >&2; exit 1; }
 version=${tag#v}
+prerelease=false
+[[ $version == *.pre* ]] && prerelease=true
 scripts=$(cd "$(dirname "$0")" && pwd)
 gems=("$pkg/puma-$version.gem" "$pkg/puma-$version-java.gem")
 
@@ -45,9 +47,9 @@ git show "$tag:History.md" > "$history"
 "$scripts/release-notes" "$version" "$history" > "$notes"
 
 if gh release view "$tag" > /dev/null 2>&1; then
-  gh release edit "$tag" --title "$tag" --notes-file "$notes"
+  gh release edit "$tag" --title "$tag" --notes-file "$notes" --prerelease="$prerelease"
 else
-  gh release create "$tag" --draft --verify-tag --title "$tag" --notes-file "$notes"
+  gh release create "$tag" --draft --verify-tag --prerelease="$prerelease" --title "$tag" --notes-file "$notes"
 fi
 gh release upload "$tag" "${gems[@]}" --clobber
 

@@ -2,8 +2,8 @@
 require "open3"
 
 version, base = ARGV
-abort "usage: release-check X.Y.Z BASE_REF" unless version && base
-abort "not a release version: #{version}" unless version.match?(/\A\d+\.\d+\.\d+\z/)
+abort "usage: release-check X.Y.Z[.preN] BASE_REF" unless version && base
+abort "not a release version: #{version}" unless version.match?(/\A\d+\.\d+\.\d+(\.pre\d+)?\z/)
 major, minor, patch = version.split(".")
 major_release = minor == "0" && patch == "0"
 errors = []
