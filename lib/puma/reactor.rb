@@ -15,24 +15,25 @@ module Puma
   #
   # The implementation uses a Queue to synchronize adding new objects from the internal select loop.
   class Reactor
-    # Maximum number of monotonic timeout lanes before falling back to
-    # `@early_timeouts`. Real Puma traffic has 2-3 distinct timeout durations
-    # (e.g. `first_data_timeout`, `persistent_timeout`), so 8 lanes keeps all
-    # normal workloads O(1) without sorting.
+    # Maximum number of monotonic timeout lanes, the primary one included,
+    # before falling back to `@early_timeouts`. Mixed timeout durations
+    # (e.g. `first_data_timeout`, `persistent_timeout`) each get their own lane,
+    # so normal workloads stay O(1) without sorting.
     MAX_LANES = 8
     private_constant :MAX_LANES
 
     class TimeoutLane # :nodoc:
       attr_accessor :map, :earliest, :last_timeout_at
 
-      def initialize
+      def initialize(client, t_at)
         @map = {}.compare_by_identity
-        @earliest = nil
-        @last_timeout_at = 0.0
+        @map[client] = t_at
+        @earliest = client
+        @last_timeout_at = t_at
       end
 
       def peek_earliest
-        @earliest ||= (@map.each_key { |k| break k } unless @map.empty?)
+        @earliest ||= @map.each_key { |k| break k }
       end
     end
     private_constant :TimeoutLane
@@ -54,9 +55,12 @@ module Puma
 
       @selector = ::NIO::Selector.new(NIO::Selector.backends.delete(backend))
       @input = Queue.new
-      @lanes = [TimeoutLane.new]
+      @timeouts = {}.compare_by_identity
+      @lanes = []
       @early_timeouts = {}.compare_by_identity
+      @earliest = nil
       @early_earliest = nil
+      @last_timeout_at = 0.0
       @early_last_timeout_at = 0.0
       @needs_early_sort = false
       @block = block
@@ -102,22 +106,32 @@ module Puma
     def select_loop
       begin
         until @input.closed? && @input.empty?
+          @earliest ||= @timeouts.each_key { |k| break k } unless @timeouts.empty?
           @early_earliest ||= @early_timeouts.each_key { |k| break k } unless @early_timeouts.empty?
 
-          if @needs_early_sort || any_moved_timeout?
-            lane0 = @lanes[0]
-            if !@needs_early_sort && @early_earliest.nil? && @lanes.size == 1 && lane0.map.size == 1
-              earliest = lane0.peek_earliest
-              lane0.map[earliest] = lane0.last_timeout_at = earliest.timeout_at
+          if @needs_early_sort ||
+             (@earliest && @timeouts[@earliest] < @earliest.timeout_at) ||
+             (@early_earliest && @early_timeouts[@early_earliest] < @early_earliest.timeout_at) ||
+             (!@lanes.empty? && any_lane_moved?)
+            if !@needs_early_sort && @early_earliest.nil? && @lanes.empty? && @timeouts.size == 1
+              @timeouts[@earliest] = @last_timeout_at = @earliest.timeout_at
             else
               requeue_moved_timeouts
+              @earliest ||= @timeouts.each_key { |k| break k } unless @timeouts.empty?
               @early_earliest ||= @early_timeouts.each_key { |k| break k } unless @early_timeouts.empty?
             end
           end
 
           # Wakeup any registered object that receives incoming data.
           # Block until the earliest timeout or Selector#wakeup is called.
-          timeout = next_timeout
+          timeout = if @early_earliest
+            t1 = @earliest&.timeout
+            t2 = @early_earliest.timeout
+            t1 && t1 < t2 ? t1 : t2
+          else
+            @earliest&.timeout
+          end
+          timeout = lanes_timeout(timeout) unless @lanes.empty?
 
           @selector.select(timeout) do |monitor|
             monitor.interests = interests(monitor.value) unless wakeup!(monitor.value)
@@ -126,20 +140,13 @@ module Puma
           # Wakeup all objects that timed out.
           unless @early_timeouts.empty?
             @early_earliest ||= @early_timeouts.each_key { |k| break k }
-            expire_early_timeouts if @early_earliest.timeout == 0
+            expire_timeouts(@early_timeouts) if @early_earliest.timeout == 0
           end
-
-          i = 0
-          while i < @lanes.size
-            lane = @lanes[i]
-            earliest = lane.peek_earliest
-            if earliest && earliest.timeout == 0
-              expire_lane_timeouts(lane)
-              i += 1 if @lanes[i].equal?(lane)
-            else
-              i += 1
-            end
+          unless @timeouts.empty?
+            @earliest ||= @timeouts.each_key { |k| break k }
+            expire_timeouts(@timeouts) if @earliest.timeout == 0
           end
+          expire_lane_timeouts unless @lanes.empty?
 
           unless @input.empty?
             until @input.empty?
@@ -158,61 +165,23 @@ module Puma
 
       # Wakeup all remaining objects on shutdown.
       @early_timeouts.each_key(&@block)
+      @timeouts.each_key(&@block)
       @lanes.each { |lane| lane.map.each_key(&@block) }
       @selector.close
     end
 
-    def any_moved_timeout?
-      return true if @early_earliest && @early_timeouts[@early_earliest] < @early_earliest.timeout_at
-
-      i = 0
-      len = @lanes.size
-      while i < len
-        lane = @lanes[i]
-        earliest = lane.peek_earliest
-        return true if earliest && lane.map[earliest] < earliest.timeout_at
-        i += 1
-      end
-      false
-    end
-
-    def next_timeout
-      if @lanes.size == 1 && @early_earliest.nil?
-        return @lanes[0].peek_earliest&.timeout
-      end
-
-      min = @early_earliest&.timeout
-      i = 0
-      len = @lanes.size
-      while i < len
-        earliest = @lanes[i].peek_earliest
-        if earliest
-          t = earliest.timeout
-          min = t if min.nil? || t < min
-        end
-        i += 1
-      end
-      min
-    end
-
-    def expire_lane_timeouts(lane)
+    def expire_timeouts(map)
       timed_out = []
-      lane.map.each_key do |client|
+      map.each_key do |client|
         break unless client.timeout == 0
         timed_out << client
       end
       timed_out.each { |client| wakeup!(client) }
-      lane.earliest = (lane.map.each_key { |k| break k } unless lane.map.empty?)
-    end
-
-    def expire_early_timeouts
-      timed_out = []
-      @early_timeouts.each_key do |client|
-        break unless client.timeout == 0
-        timed_out << client
+      if map.equal?(@timeouts)
+        @earliest = (@timeouts.each_key { |k| break k } unless @timeouts.empty?)
+      else
+        @early_earliest = (@early_timeouts.each_key { |k| break k } unless @early_timeouts.empty?)
       end
-      timed_out.each { |client| wakeup!(client) }
-      @early_earliest = (@early_timeouts.each_key { |k| break k } unless @early_timeouts.empty?)
     end
 
     # Start monitoring the object.
@@ -220,41 +189,25 @@ module Puma
       @selector.register(client.to_io, interests(client)).value = client
       @reactor_size += 1
       @reactor_max = @reactor_size if @reactor_max < @reactor_size
-      insert_timeout(client)
+      t_at = client.timeout_at
+      if @lanes.empty? && (@timeouts.empty? || t_at >= @last_timeout_at)
+        @earliest = client if @timeouts.empty?
+        @last_timeout_at = t_at
+        @timeouts[client] = t_at
+      else
+        insert_timeout(client)
+      end
     rescue ArgumentError
       # unreadable clients raise error when processed by NIO
     end
 
     def insert_timeout(client)
       t_at = client.timeout_at
-      best_lane = nil
-      best_last = -Float::INFINITY
-
-      i = 0
-      len = @lanes.size
-      while i < len
-        lane = @lanes[i]
-        if lane.map.empty?
-          best_lane = lane
-          break
-        elsif t_at >= lane.last_timeout_at && lane.last_timeout_at > best_last
-          best_lane = lane
-          best_last = lane.last_timeout_at
-        end
-        i += 1
-      end
-
-      if best_lane
-        best_lane.earliest = client if best_lane.map.empty?
-        best_lane.last_timeout_at = t_at
-        best_lane.map[client] = t_at
-      elsif len < MAX_LANES
-        lane = TimeoutLane.new
-        lane.earliest = client
-        lane.last_timeout_at = t_at
-        lane.map[client] = t_at
-        @lanes << lane
-      else
+      if @lanes.empty? && (@timeouts.empty? || t_at >= @last_timeout_at)
+        @earliest = client if @timeouts.empty?
+        @last_timeout_at = t_at
+        @timeouts[client] = t_at
+      elsif !insert_into_best_lane(client, t_at)
         if @early_timeouts.empty?
           @early_earliest = client
           @early_last_timeout_at = t_at
@@ -267,40 +220,92 @@ module Puma
       end
     end
 
-    def delete_timeout(client)
-      i = 0
-      len = @lanes.size
-      while i < len
-        lane = @lanes[i]
-        if lane.map.delete(client)
-          lane.earliest = nil if lane.earliest.equal?(client)
-          if lane.map.empty?
-            lane.last_timeout_at = 0.0
-            @lanes.delete_at(i) if len > 1
-          end
-          return true
-        end
-        i += 1
-      end
-
-      if @early_timeouts.delete(client)
-        @early_earliest = nil if @early_earliest.equal?(client)
-        @early_last_timeout_at = 0.0 if @early_timeouts.empty?
+    def insert_into_best_lane(client, t_at)
+      if @timeouts.empty?
+        @earliest = client
+        @last_timeout_at = t_at
+        @timeouts[client] = t_at
         return true
       end
 
+      best = nil
+      best_last = t_at >= @last_timeout_at ? @last_timeout_at : nil
+      @lanes.each do |lane|
+        last = lane.last_timeout_at
+        if t_at >= last && (best_last.nil? || last > best_last)
+          best = lane
+          best_last = last
+        end
+      end
+
+      if best
+        best.last_timeout_at = t_at
+        best.map[client] = t_at
+      elsif best_last
+        @last_timeout_at = t_at
+        @timeouts[client] = t_at
+      elsif @lanes.size < MAX_LANES - 1
+        @lanes << TimeoutLane.new(client, t_at)
+      else
+        return false
+      end
+      true
+    end
+
+    def delete_timeout(client)
+      if @timeouts.delete(client)
+        @earliest = nil if @earliest.equal?(client)
+        @last_timeout_at = 0.0 if @timeouts.empty?
+      elsif !@lanes.empty? && delete_lane_timeout(client)
+      elsif @early_timeouts.delete(client)
+        @early_earliest = nil if @early_earliest.equal?(client)
+        @early_last_timeout_at = 0.0 if @early_timeouts.empty?
+      end
+    end
+
+    def delete_lane_timeout(client)
+      @lanes.each_with_index do |lane, i|
+        next unless lane.map.delete(client)
+        lane.earliest = nil if lane.earliest.equal?(client)
+        @lanes.delete_at(i) if lane.map.empty?
+        return true
+      end
       false
     end
 
-    def find_queued_timeout(client)
-      i = 0
-      len = @lanes.size
-      while i < len
-        t_at = @lanes[i].map[client]
+    def lane_timeout_at(client)
+      @lanes.each do |lane|
+        t_at = lane.map[client]
         return t_at if t_at
-        i += 1
       end
-      @early_timeouts[client]
+      nil
+    end
+
+    def any_lane_moved?
+      @lanes.any? do |lane|
+        earliest = lane.peek_earliest
+        lane.map[earliest] < earliest.timeout_at
+      end
+    end
+
+    def lanes_timeout(timeout)
+      @lanes.each do |lane|
+        t = lane.peek_earliest.timeout
+        timeout = t if timeout.nil? || t < timeout
+      end
+      timeout
+    end
+
+    def expire_lane_timeouts
+      @lanes.dup.each do |lane|
+        next unless lane.peek_earliest.timeout == 0
+        timed_out = []
+        lane.map.each_key do |client|
+          break unless client.timeout == 0
+          timed_out << client
+        end
+        timed_out.each { |client| wakeup!(client) }
+      end
     end
 
     def sort_early_timeouts!
@@ -322,10 +327,15 @@ module Puma
       if @block.call client
         @selector.deregister client.to_io
         @reactor_size -= 1
-        delete_timeout(client)
+        if @timeouts.delete(client)
+          @earliest = nil if @earliest.equal?(client)
+          @last_timeout_at = 0.0 if @timeouts.empty?
+        else
+          delete_timeout(client)
+        end
         true
       else
-        queued_at = find_queued_timeout(client)
+        queued_at = @timeouts[client] || (lane_timeout_at(client) unless @lanes.empty?) || @early_timeouts[client]
         if queued_at && client.timeout_at < queued_at
           delete_timeout(client)
           insert_timeout(client)
@@ -340,6 +350,14 @@ module Puma
     # later are requeued here, once the client reaches the front of its lane.
     def requeue_moved_timeouts
       sort_early_timeouts! if @needs_early_sort
+
+      unless @timeouts.empty?
+        while (client = (@earliest ||= @timeouts.each_key { |k| break k })) && @timeouts[client] < client.timeout_at
+          delete_timeout(client)
+          insert_timeout(client)
+          break if @timeouts.empty?
+        end
+      end
 
       @lanes.dup.each do |lane|
         until lane.map.empty?

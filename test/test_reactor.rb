@@ -328,8 +328,8 @@ class TestReactor < PumaTest
     end
 
     assert_empty reactor.instance_variable_get(:@early_timeouts)
-    assert_operator reactor.instance_variable_get(:@lanes).size, :<=, 2
-    assert_in_delta 20.0, reactor.send(:next_timeout), 1.0
+    assert_operator reactor.instance_variable_get(:@lanes).size, :<=, 1
+    assert_same older, reactor.instance_variable_get(:@earliest)
   ensure
     reactor&.instance_variable_get(:@selector)&.close
   end
