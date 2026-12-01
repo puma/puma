@@ -49,8 +49,8 @@ module Puma
         @options[k] =
           case v
           when ''              then nil
-          when /\A\d+\z/       then v.to_i
-          when /\A\d+\.\d+\z/  then v.to_f
+          when /\A\d+\z/       then k == 'control_auth_token' ? v : v.to_i
+          when /\A\d+\.\d+\z/  then k == 'control_auth_token' ? v : v.to_f
           else                      v.gsub(/\A"|"\z/, '')
           end
       end
