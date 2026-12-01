@@ -95,7 +95,9 @@ jobs:
 
       - name: Set Rack version, see Gemfile
         shell: bash
-        run: echo 'PUMA_CI_RACK=${{ matrix.rack-v }}' >> "$GITHUB_ENV"
+        env:
+          RACK_V: ${{ matrix.rack-v }}
+        run: echo "PUMA_CI_RACK=$RACK_V" >> "$GITHUB_ENV"
 
       - name: load ruby
         uses: ruby/setup-ruby-pkgs@2233d39c1315c667a2970436418b520a6300124e # v1.33.5
@@ -109,7 +111,7 @@ jobs:
         timeout-minutes: 10
 
       - name: Repo & Commit Info
-        run: ruby .github/workflows/github_actions_info.rb
+        run: ruby .github/scripts/github_actions_info.rb
 
       - name: set WERRORFLAG
         if: |
@@ -139,18 +141,7 @@ jobs:
 
       - name: Build and load MiniSSL with OpenSSL 1.0.2u
         if: *legacy_openssl
-        working-directory: ${{ runner.temp }}
-        run: |
-          openssl_dir="$PWD/legacy-openssl"
-          mkdir puma-openssl-1.0.2 && cd puma-openssl-1.0.2
-          ruby "$GITHUB_WORKSPACE/ext/puma_http11/extconf.rb" --with-openssl-include="$openssl_dir/include" --with-openssl-lib="$openssl_dir"
-          make
-          ruby -r./puma_http11 -e '
-            ssl = Puma::MiniSSL
-            abort ssl::OPENSSL_VERSION unless ssl::OPENSSL_VERSION.start_with?("OpenSSL 1.0.2u ")
-            abort ssl::OPENSSL_LIBRARY_VERSION unless ssl::OPENSSL_LIBRARY_VERSION == ssl::OPENSSL_VERSION
-            ssl::Engine.client
-          '
+        run: .github/scripts/check-legacy-openssl.sh "$RUNNER_TEMP/legacy-openssl"
 
       - name: Use yjit
         if: matrix.yjit == ' yjit'

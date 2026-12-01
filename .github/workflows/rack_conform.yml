@@ -50,20 +50,24 @@ jobs:
           concurrent_skipping: 'never'
           skip_after_successful_duplicate: 'true'
 
+      - name: checkout puma
+        if: steps.skip.outputs.should_skip != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: checkout rack-conform
         if: steps.skip.outputs.should_skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: socketry/rack-conform
           ref: f7b96a7d7fa40566775dd530a19b7b49bcdef1ac
+          path: tmp/rack-conform
+          persist-credentials: false
 
       - name: Update gems/puma-head-rack-v3.rb
         if: steps.skip.outputs.should_skip != 'true'
-        run: |
-          # use Puma from current repo (may be a fork) & sha
-          SRC="gem ['\"]puma['\"].*"
-          DST="gem 'puma', git: 'https://github.com/$GITHUB_REPOSITORY.git', ref: '$GITHUB_SHA'"
-          sed -i "s#$SRC#$DST#" gems/puma-head-rack-v3.rb
+        run: ruby .github/scripts/patch_downstream.rb rack-conform tmp/rack-conform --puma-repo "$GITHUB_REPOSITORY" --puma-ref "$GITHUB_SHA"
 
       - name: load ruby
         if: steps.skip.outputs.should_skip != 'true'
@@ -73,18 +77,22 @@ jobs:
           rubygems: latest
           bundler-cache: true
           cache-version: rack-conform
+          working-directory: tmp/rack-conform
         timeout-minutes: 10
 
       - name: cat gems/puma-head-rack-v3.rb.lock
+        working-directory: tmp/rack-conform
         if: steps.skip.outputs.should_skip != 'true'
         run: cat gems/puma-head-rack-v3.rb.lock
 
       - name: rack-conform test
+        working-directory: tmp/rack-conform
         if: steps.skip.outputs.should_skip != 'true'
         id: test
         timeout-minutes: 10
         run: bundle exec bake test
 
       - name: server log
+        working-directory: tmp/rack-conform
         if: always() && steps.skip.outputs.should_skip != 'true'
         run: cat server.log

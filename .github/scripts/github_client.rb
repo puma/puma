@@ -42,16 +42,23 @@ module PumaGitHub
     end
 
     def pull_files(number)
-      files = []
-      url = "#{@api_url}/repos/#{@repo}/pulls/#{number}/files?per_page=100"
+      paginate("/repos/#{@repo}/pulls/#{number}/files")
+    end
 
-      while url
-        response = perform_request(:get, URI(url))
-        files.concat(parse_json(response))
-        url = response["link"]&.[](/<([^>]+)>;\s*rel="next"/, 1)
-      end
+    def open_pull_requests
+      paginate("/repos/#{@repo}/pulls", state: "open")
+    end
 
-      files
+    def pull_reviews(number)
+      paginate("/repos/#{@repo}/pulls/#{number}/reviews")
+    end
+
+    def add_labels(number, labels)
+      request_json(:post, "/repos/#{@repo}/issues/#{number}/labels", { labels: labels })
+    end
+
+    def remove_label(number, label)
+      request_json(:delete, "/repos/#{@repo}/issues/#{number}/labels/#{URI.encode_uri_component(label)}")
     end
 
     def issue(number)
@@ -101,6 +108,19 @@ module PumaGitHub
     end
 
     private
+
+    def paginate(path, **params)
+      items = []
+      url = "#{@api_url}#{path}?#{URI.encode_www_form(params.merge(per_page: 100))}"
+
+      while url
+        response = perform_request(:get, URI(url))
+        items.concat(parse_json(response))
+        url = response["link"]&.[](/<([^>]+)>;\s*rel="next"/, 1)
+      end
+
+      items
+    end
 
     def request_json(method, path, payload = nil)
       parse_json(perform_request(method, URI("#{@api_url}#{path}"), payload))

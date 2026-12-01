@@ -53,40 +53,21 @@ jobs:
       RAILS_VERSION: "${{ matrix.rails }}"
 
     steps:
+      - name: checkout puma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: checkout hotwired/turbo-rails
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: hotwired/turbo-rails
           ref: 37530c08780fa6f6dbb56a633de4b81169bdd174
+          path: tmp/turbo-rails
+          persist-credentials: false
 
       - name: turbo-rails updates
-        run: |
-          # use repo & commit being tested, $GITHUB_REPOSITORY allows forks to work
-          SRC="gem ['\"]puma['\"].*"
-          DST="gem 'puma', git: 'https://github.com/$GITHUB_REPOSITORY.git', ref: '$GITHUB_SHA'"
-          sed -i "s#$SRC#$DST#" Gemfile
-          # use rack main with ruby master
-          SRC="gem 'rack'"
-          DST="if RUBY_PATCHLEVEL == -1\n  gem 'rack', git: 'https://github.com/rack/rack', ref: 'main'\nelse\n  gem 'rack'\nend"
-          sed -i "s#$SRC#$DST#" Gemfile
-          #
-          SRC="gem ['\"]sqlite3['\"].*"
-          DST="gem 'sqlite3', '~> 2.7'"
-          sed -i "s#$SRC#$DST#" Gemfile
-          #
-          # Rails 8.1 passes positional options to JSON.parse; JSON 3 requires keywords.
-          echo 'gem "json", "~> 2.18"' >> Gemfile
-          #
-          # use `minitest-mock`
-          SRC="gem ['\"]rexml['\"]"
-          DST="gem 'rexml'\n  gem 'minitest-mock'"
-          sed -i "s#$SRC#$DST#" Gemfile
-          #
-          # use `stdio` for log_writer, always have one thread existing
-          SRC="Silent: true"
-          DST="Silent: false, Threads: '1:4'"
-          sed -i "s/$SRC/$DST/" test/application_system_test_case.rb
-          cat Gemfile
+        run: ruby .github/scripts/patch_downstream.rb turbo-rails tmp/turbo-rails --puma-repo "$GITHUB_REPOSITORY" --puma-ref "$GITHUB_SHA"
 
       - name: load ruby
         uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
@@ -95,10 +76,13 @@ jobs:
           rubygems: latest
           bundler-cache: true
           cache-version: "turbo-rails-${{ matrix.rails }}"
+          working-directory: tmp/turbo-rails
         timeout-minutes: 10
 
       - name: turbo-rails Gemfile.lock
+        working-directory: tmp/turbo-rails
         run: cat Gemfile.lock
 
       - name: turbo-rails test
+        working-directory: tmp/turbo-rails
         run: bin/test test/**/*_test.rb -v
