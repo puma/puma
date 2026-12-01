@@ -1,2 +1,2 @@
-FROM ruby:4.0@sha256:a69f361db050bb2c65ec66ef75411bfc4ce2e1d993ba1179fac4e4ba6ecfe91f AS ruby
-FROM jruby:10.1.3.0-jdk21@sha256:eb75229dcf2fc53ae31fa5c386e21d0ed70f847fad34b8dc7b2d6a8926353cbf AS jruby
+FROM --platform=linux/amd64 ruby:4.0@sha256:d1b33477de075536be34e1f50a15501c35151c380baba5e55a8c2b0b84ec9c7c AS ruby
+FROM --platform=linux/amd64 jruby:10.1.3.0-jdk21@sha256:203af4b78c545af7a11fea2edb6000cbbdde1546d3e85e1c764ef10c84c0ae39 AS jruby

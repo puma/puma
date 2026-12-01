@@ -3,7 +3,7 @@ set -euo pipefail
 
 [ $# -eq 1 ] || { echo "usage: build-gems REF" >&2; exit 1; }
 scripts=$(cd "$(dirname "$0")" && pwd)
-image() { sed -n "s/^FROM \(.*\) AS $1\$/\1/p" "$scripts/Dockerfile"; }
+image() { sed -n "s/^FROM --platform=linux\/amd64 \(.*\) AS $1\$/\1/p" "$scripts/Dockerfile"; }
 RUBY_IMAGE=$(image ruby)
 JRUBY_IMAGE=$(image jruby)
 root=$(git rev-parse --show-toplevel)
@@ -16,7 +16,7 @@ git -C "$src" checkout -q --detach "$sha"
 touch "$src/ext/puma_http11/http11_parser.c" "$src/ext/puma_http11/org/jruby/puma/Http11Parser.java"
 
 run() {
-  docker run --rm -v "$src:/puma" -v "$scripts:/scripts:ro" -w /puma \
+  docker run --rm --platform linux/amd64 -v "$src:/puma" -v "$scripts:/scripts:ro" -w /puma \
     -e SOURCE_DATE_EPOCH="$(git -C "$src" log -1 --format=%ct)" -e PUMA_NO_RUBOCOP=true \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
     "$@"
