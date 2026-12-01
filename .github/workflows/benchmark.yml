@@ -11,12 +11,12 @@ on:
         type: string
         default: ""
       base_ref:
-        description: "Base git ref"
+        description: "Base git ref (a branch, tag or commit)"
         required: false
         type: string
         default: "main"
       head_ref:
-        description: "Head git ref (used when pr_number is empty)"
+        description: "Head git ref: a branch, tag or commit (used when pr_number is empty)"
         required: false
         type: string
         default: ""
