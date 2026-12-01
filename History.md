@@ -45,6 +45,20 @@
 * Docs
   * Add `docs/GLOSSARY.md` and use its terms throughout the docs ([#4297])
 
+## 8.1.4 / 2026-12-01
+
+* Bugfixes
+  * Return `:wait_readable` instead of raising from `MiniSSL::Socket#read_nonblock` with `exception: false` when the read would block, which broke Action Cable over TLS since 8.0.3 ([#4177])
+  * Free MiniSSL engines with Ruby's allocator, fixing heap corruption on mswin ([#4178])
+  * Fix a crash when freeing a MiniSSL engine that never got an SSL connection ([#4179])
+  * Preserve the SIGTERM exit status when running on JRuby ([#4203])
+  * Fix swapped `min` and `max` defaults in `update_thread_pool_min_max` for server plugins ([#4067])
+  * Reject a request that has both `Content-Length` and `Transfer-Encoding` with a 400 and close the connection ([#4090], [#4273])
+  * Close HTTP/1.0 keep-alive connections when the response body length is unknown ([#4062])
+  * Keep the private key out of the `key_pem` error message ([#4061])
+  * Validate the CRLF after chunk data when a chunk spans multiple reads ([#4089])
+  * Fix `RangeError` for chunk sizes that don't fit in a C `long` ([#4058])
+
 ## 8.1.3 / 2026-11-25
 
 * Security
