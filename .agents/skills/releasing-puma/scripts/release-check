@@ -1,0 +1,39 @@
+#!/usr/bin/env ruby
+require "open3"
+
+version, base = ARGV
+abort "usage: release-check X.Y.Z BASE_REF" unless version && base
+abort "not a release version: #{version}" unless version.match?(/\A\d+\.\d+\.\d+\z/)
+major, minor, patch = version.split(".")
+major_release = minor == "0" && patch == "0"
+errors = []
+check = ->(file, ok, message) { errors << [file, message] unless ok }
+
+const = File.read("lib/puma/const.rb")
+actual = const[/PUMA_VERSION = VERSION = "([^"]+)"/, 1]
+check.("lib/puma/const.rb", actual == version, "VERSION is #{actual.inspect} but the release is #{version}")
+code_name = const[/CODE_NAME = "([^"]*)"/, 1].to_s
+placeholders = ["", "TODO", "TBD", "FIXME", "PLACEHOLDER", "CODENAME", "???", "To Be Named", "INSERT CODENAME HERE"]
+check.("lib/puma/const.rb", !placeholders.include?(code_name), "CODE_NAME is missing or a placeholder: #{code_name.inspect}")
+
+heading = File.read("History.md")[/^## #{Regexp.escape(version)} \/.*$/]
+check.("History.md", heading, "No changelog entry for #{version}")
+check.("History.md", heading.nil? || heading.match?(/\A## \S+ \/ \d{4}-\d{2}-\d{2}\z/), "Entry for #{version} has a missing or malformed date: #{heading.inspect}")
+if heading
+  out, status = Open3.capture2e(File.join(__dir__, "release-notes"), version, "History.md")
+  check.("History.md", status.success?, out.strip)
+end
+
+if major_release
+  guide = "docs/upgrading/#{major}.0-Upgrade.md"
+  check.(guide, File.size?(guide), "Major release needs a non-empty #{guide}")
+  changed, status = Open3.capture2("git", "diff", "--name-only", "#{base}...HEAD")
+  abort "git diff against #{base} failed" unless status.success?
+  check.("governance/SECURITY.md", changed.lines(chomp: true).include?("governance/SECURITY.md"), "Major release requires updating governance/SECURITY.md")
+end
+
+errors.each do |file, message|
+  puts ENV["GITHUB_ACTIONS"] ? "::error file=#{file}::#{message}" : "#{file}: #{message}"
+end
+exit 1 unless errors.empty?
+puts "release #{version} (#{code_name}) passes"

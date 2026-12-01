@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Rack application matching http-arena/Http11Probe's src/Servers/PumaServer/config.ru.
-# Used by CI (.github/workflows/http_probe.yml) to run RFC 9110/9112 compliance probes
+# Used by CI (test/http_probe/run) to run RFC 9110/9112 compliance probes
 # against Puma.
 
 run ->(env) {

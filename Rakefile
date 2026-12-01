@@ -24,6 +24,18 @@ task :ragel do
   sh "ragel ext/puma_http11/http11_parser.java.rl -J -G2 -I ext/puma_http11 -o ext/puma_http11/org/jruby/puma/Http11Parser.java"
 end
 
+namespace :ragel do
+  desc "Fail if the committed parsers differ from what Ragel generates"
+  task :check do
+    sh "ragel --version"
+    rm %w[ext/puma_http11/http11_parser.c ext/puma_http11/org/jruby/puma/Http11Parser.java]
+    Rake::Task[:ragel].invoke
+    sh "git diff --exit-code -- ext/puma_http11" do |ok, _|
+      abort "bundle exec rake ragel changes a file" unless ok
+    end
+  end
+end
+
 if !Puma.jruby?
   # compile extensions using rake-compiler
   Rake::ExtensionTask.new("puma_http11", gemspec) do |ext|
