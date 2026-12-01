@@ -10,6 +10,7 @@
 # Usage:
 #   ruby benchmarks/ab_macro.rb --base main --head HEAD
 #   ruby benchmarks/ab_macro.rb --base main --head my-branch --workloads realistic_response,chunked_post --rounds 3
+#   ruby benchmarks/ab_macro.rb --remote origin --base main --pr 1234
 
 require "fileutils"
 require "net/http"
@@ -24,6 +25,8 @@ module PumaABMacro
     def initialize(options)
       @base_ref = options.fetch(:base)
       @head_ref = options.fetch(:head)
+      @remote = options[:remote]
+      @pr = options[:pr]
       @workloads = options.fetch(:workloads)
       @rounds = options.fetch(:rounds)
       @workers = options.fetch(:workers)
@@ -37,6 +40,7 @@ module PumaABMacro
     def run
       check_tools!
 
+      fetch_refs if @remote
       @base_sha = resolve_sha(@base_ref)
       @head_sha = resolve_sha(@head_ref)
 
@@ -90,6 +94,22 @@ module PumaABMacro
 
     def tool_available?(name)
       system("which #{name} >/dev/null 2>&1")
+    end
+
+    def fetch_refs
+      @base_ref = fetch_ref(@base_ref)
+      if @pr
+        run_cmd!("git", "-C", @repo_root, "fetch", @remote, "+pull/#{@pr}/head:refs/remotes/#{@remote}/pr/#{@pr}")
+        @head_ref = "#{@remote}/pr/#{@pr}"
+      elsif @head_ref != "HEAD"
+        @head_ref = fetch_ref(@head_ref)
+      end
+    end
+
+    def fetch_ref(ref)
+      system("git", "-C", @repo_root, "fetch", @remote, ref, out: File::NULL, err: File::NULL)
+      tracking = "#{@remote}/#{ref}"
+      system("git", "-C", @repo_root, "rev-parse", "--verify", "--quiet", "refs/remotes/#{tracking}", out: File::NULL) ? tracking : ref
     end
 
     def resolve_sha(ref)
@@ -422,6 +442,8 @@ if $PROGRAM_NAME == __FILE__
     opts.banner = "Usage: ruby benchmarks/ab_macro.rb [options]"
     opts.on("--base REF", "Base git ref (default: main)") { |v| options[:base] = v }
     opts.on("--head REF", "Head git ref (default: HEAD)") { |v| options[:head] = v }
+    opts.on("--remote NAME", "Fetch --base/--head (or --pr) from this remote first") { |v| options[:remote] = v }
+    opts.on("--pr N", Integer, "Use pull request N's head as --head (requires --remote)") { |v| options[:pr] = v }
     opts.on("--workloads LIST", "Comma-separated workloads (#{PumaABMacro::ALL_WORKLOADS.join(',')})") do |v|
       options[:workloads] = v.split(",").map(&:strip).reject(&:empty?)
     end
@@ -431,6 +453,7 @@ if $PROGRAM_NAME == __FILE__
     opts.on("--duration N", Integer, "wrk duration in seconds (default: 5)") { |v| options[:duration] = v }
     opts.on("--markdown PATH", "Write Markdown report to file") { |v| options[:markdown] = v }
   end.parse!
+  abort "--pr requires --remote" if options[:pr] && !options[:remote]
 
   PumaABMacro::Runner.new(options).run
 end
