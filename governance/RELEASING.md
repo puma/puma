@@ -5,6 +5,7 @@ Scripts live in `.agents/skills/releasing-puma/scripts/` on `main`. Run them fro
 ## Prepare
 
 1. **Plan.** Choose the base: `main` for a major or minor release, `<major>-<minor>-stable` for a patch release on an existing stable line (for example, `7.2.3` from `7-2-stable`). Fetch it and check that CI on its tip passes. Decide on the next version number based on [SemVer 2.0](https://semver.org/). For details about what we consider a breaking change, see [Versioning](../docs/puma_support.md#versioning). List the fixes to ship as commits on `main`, oldest first. A fix that isn't on `main` yet goes to `main` first.
+   - A prerelease of a minor or major release is `X.Y.Z.preN` from `main`, and follows the same steps. Its GitHub release is marked as a prerelease and never latest.
 1. **Backport (patch releases).** On a branch named `release-vX.Y.Z` from the stable branch, `git cherry-pick -x` each commit. Resolve conflicts so behavior matches `main`, and port each commit's tests. Skip a commit only when the code it fixes doesn't exist on the branch.
 1. **Release commit.** On `release-vX.Y.Z`, one commit titled `Release vX.Y.Z` that changes `lib/puma/const.rb` and `History.md` (format below).
    - Minor and major releases also set the codename; see [the Namer](#the-namer).
