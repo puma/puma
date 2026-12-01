@@ -16,7 +16,7 @@ We can read your code, so consider leaving some comments here that are more abou
 ### Your checklist for this pull request
 <!--- Go over all the following points, and put an `x` in all the boxes that apply. You can delete or just add an X if you think its not applicable. -->
 <!--- If you're unsure about any of these, don't hesitate to ask. We're here to help! -->
-- [ ] I have reviewed the [guidelines for contributing](../blob/main/CONTRIBUTING.md) to this repository.
+- [ ] I have reviewed the [guidelines for contributing](../blob/main/governance/CONTRIBUTING.md) to this repository.
 - [ ] This pull request references an existing issue above.
 - [ ] I have personally reviewed and verified all changes in this PR (including any AI-assisted code) and can explain them.
 - [ ] I have added (or updated) appropriate tests if this PR fixes a bug or adds a feature.

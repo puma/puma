@@ -126,7 +126,7 @@ Puma stickers, shirts, hoodies, and mugs are available at [commitgoods.com](http
 
 ## Contributing
 
-Find details for contributing in the [contribution guide](CONTRIBUTING.md).
+Find details for contributing in the [contribution guide](governance/CONTRIBUTING.md).
 
 ## License
 

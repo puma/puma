@@ -42,5 +42,5 @@ jobs:
             --state "$PR_STATE" \
             --author "$PR_AUTHOR" \
             --body="$PR_BODY" \
-            --maintainers MAINTAINERS \
+            --maintainers governance/MAINTAINERS \
             --approved-contributors .github/APPROVED_CONTRIBUTORS

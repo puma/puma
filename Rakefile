@@ -98,7 +98,7 @@ else
 end
 
 # Integration = process-spawn / TestIntegration. Unit = in-process complement.
-# See test/categories.rb and CONTRIBUTING.md ("Running tests").
+# See test/categories.rb and governance/CONTRIBUTING.md ("Running tests").
 namespace :test do
   Rake::TestTask.new(:unit) do |t|
     t.description = "Run in-process (unit) tests"

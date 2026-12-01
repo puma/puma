@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-# Puma's suite opens a lot of sockets; CONTRIBUTING.md recommends
+# Puma's suite opens a lot of sockets; governance/CONTRIBUTING.md recommends
 # a file limit of 4000 or more.
 ulimit -n 4000 || true
 ulimit -n

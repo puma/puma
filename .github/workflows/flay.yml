@@ -5,7 +5,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'lib/**/*.rb'
-      - '.flayignore'
+      - '.github/scripts/flay_ratchet.rb'
       - '.github/workflows/flay.yml'
   workflow_dispatch:
 

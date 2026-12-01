@@ -13,7 +13,8 @@ module FlayRatchet
   end
 
   def score(dir, mass)
-    out, status = Open3.capture2e("flay", "-m", mass.to_s, "lib/", chdir: dir)
+    files = Dir.glob("lib/**/*.rb", base: dir) - ["lib/puma/dsl.rb"]
+    out, status = Open3.capture2e("flay", "-m", mass.to_s, *files, chdir: dir)
     raise "flay failed in #{dir} (exit #{status.exitstatus}):\n#{out}" unless status.success?
 
     [parse_score(out) || raise("Could not parse flay score:\n#{out}"), out]

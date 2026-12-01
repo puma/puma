@@ -29,7 +29,7 @@ if major_release
   check.(guide, File.size?(guide), "Major release needs a non-empty #{guide}")
   changed, status = Open3.capture2("git", "diff", "--name-only", "#{base}...HEAD")
   abort "git diff against #{base} failed" unless status.success?
-  check.("SECURITY.md", changed.lines(chomp: true).include?("SECURITY.md"), "Major release requires updating SECURITY.md")
+  check.("governance/SECURITY.md", changed.lines(chomp: true).include?("governance/SECURITY.md"), "Major release requires updating governance/SECURITY.md")
 end
 
 errors.each do |file, message|

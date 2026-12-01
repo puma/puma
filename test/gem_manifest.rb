@@ -16,26 +16,19 @@ module PumaGemManifest
 
   NOT_SHIPPED = %w[
     .agents/**/*
+    .config/**/*
     .duel.rb
-    .flayignore
     .gitattributes
     .github/**/*
     .gitignore
-    .rubocop.yml
-    CODE_OF_CONDUCT.md
-    CONTRIBUTING.md
-    GLOSSARY.md
-    GOVERNANCE.md
     Gemfile
-    MAINTAINERS
     Rakefile
-    Release.md
-    SECURITY.md
     benchmarks/**/*
     cops/**/*
     duel/**/*
     ext/puma_http11/*.rl
     ext/puma_http11/**/*.java
+    governance/**/*
     puma.gemspec
     test/**/*
     tools/**/*

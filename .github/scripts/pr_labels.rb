@@ -71,7 +71,7 @@ module PrLabels
   end
 
   def self.parse_options(argv)
-    options = { maintainers_path: "MAINTAINERS", dry_run: false }
+    options = { maintainers_path: "governance/MAINTAINERS", dry_run: false }
 
     OptionParser.new do |opts|
       opts.banner = "Usage: pr_labels.rb --repo OWNER/REPO [--pr NUMBER] [options]"
