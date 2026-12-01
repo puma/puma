@@ -19,7 +19,7 @@ module HttpProbeRatchet
   HEADER = <<~TEXT
     # Expected Http11Probe failures and errors for Puma (MRI).
     #
-    # This file is a one-way compliance ratchet enforced by .github/workflows/http_probe.yml.
+    # This file is a one-way compliance ratchet enforced by test/http_probe/run.
     # - If a PR introduces a new Fail/Error not listed here, CI fails.
     # - If a PR fixes a test listed here, CI fails until you remove its line from this file.
     # - Warn verdicts are not listed here (Http11Probe uses Warn for RFC-allowed leniency).
