@@ -8,6 +8,7 @@ require_relative "github_client"
 module PrGate
   TRUSTED_BOTS = Set.new(%w[dependabot[bot] renovate[bot] github-actions[bot]]).freeze
   WRITE_PERMISSIONS = %w[admin maintain write].freeze
+  READY_LABEL = "ready"
 
   module_function
 
@@ -73,11 +74,11 @@ module PrGate
         return :closed_unapproved
       end
 
-      if valid_issue_referenced?(pr_number, body)
+      if ready_issue_referenced?(pr_number, body)
         return :approved_with_issue
       end
 
-      @out.puts "Closing PR ##{pr_number}: no linked issue found"
+      @out.puts "Closing PR ##{pr_number}: no linked #{READY_LABEL} issue found"
       comment_and_close(pr_number, missing_issue_comment(author))
       :closed_no_issue
     end
@@ -109,12 +110,13 @@ module PrGate
       nil
     end
 
-    def valid_issue_referenced?(pr_number, body)
+    def ready_issue_referenced?(pr_number, body)
       PrGate.extract_issue_numbers(body, repo: @repo, pr_number: pr_number).any? do |num|
         issue = @client.issue(num)
         next false if issue["pull_request"]
+        next false unless issue.fetch("labels", []).any? { |label| label["name"] == READY_LABEL }
 
-        @out.puts "PR ##{pr_number} references valid issue ##{num}"
+        @out.puts "PR ##{pr_number} references #{READY_LABEL} issue ##{num}"
         true
       rescue StandardError
         false
@@ -140,7 +142,7 @@ module PrGate
 
         1. Find an existing issue for this change (or open a new one) and leave a short comment explaining the problem and your proposed approach.
         2. A maintainer will approve your account to open pull requests.
-        3. Once approved, you can reopen this PR (or open a new one) with a link to that issue.
+        3. Once approved, and once a maintainer has labeled the issue `#{READY_LABEL}`, you can reopen this PR (or open a new one) with a link to that issue.
 
         See [CONTRIBUTING.md](https://github.com/puma/puma/blob/main/governance/CONTRIBUTING.md#pull-requests) for more details.
       MSG
@@ -150,9 +152,9 @@ module PrGate
       <<~MSG.chomp
         Hi @#{author}, thanks for the pull request!
 
-        Puma requires pull requests to reference an existing issue (for example, `Fixes #123` or `Related to #123`) in the PR description so we can track context and discussion.
+        Puma requires pull requests to reference an issue labeled [`#{READY_LABEL}`](https://github.com/#{@repo}/issues?q=is%3Aopen+is%3Aissue+label%3A#{READY_LABEL}) (for example, `Fixes #123`) in the PR description. The `#{READY_LABEL}` label means a maintainer has decided what Puma should do and the issue is ready for a pull request.
 
-        Please open or find the relevant issue, add the issue reference to this PR description, and reopen the PR.
+        If the issue you're working on isn't labeled `#{READY_LABEL}` yet, please help us decide on the issue first. Once it's labeled, add the issue reference to this PR description and reopen the PR.
       MSG
     end
   end

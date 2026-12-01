@@ -15,7 +15,7 @@ A clear and concise description of what the bug is.
 Please copy-paste your Puma config AND your command line options here.
 
 **To Reproduce**
-Please add reproduction steps here.
+Please add reproduction steps here. Bug reports without reproduction steps will be closed. You're welcome to reopen once you have them.
 
 Your issue will be solved very quickly if you can reproduce it with a "hello world" rack application. To do this, copy this into a file called `hello.ru`:
 

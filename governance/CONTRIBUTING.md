@@ -6,19 +6,19 @@ By participating in this project, you agree to follow the [code of conduct].
 
 There are lots of ways to contribute to Puma. Some examples include:
 
-* creating a [bug report] or [feature request]
-* verifying [existing bug reports] and adding [reproduction steps]
+* weighing in on [issues that need a decision]
+* creating a [bug report] (with [reproduction steps]) or [feature request]
 * reviewing [pull requests] and testing the changes locally on your machine
 * writing or editing [documentation]
 * becoming an [approved contributor]
 
 [bug report]: https://github.com/puma/puma/issues/new?template=bug_report.md
 [feature request]: https://github.com/puma/puma/issues/new?template=feature_request.md
-[existing bug reports]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Aneeds-repro
+[issues that need a decision]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Aneeds-decision
+[ready]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Aready
 [pull requests]: https://github.com/puma/puma/pulls
 [documentation]: https://github.com/puma/puma/tree/main/docs
 [reproduction steps]: https://github.com/puma/puma/blob/main/governance/CONTRIBUTING.md#reproduction-steps
-[reproducing bug]: https://github.com/puma/puma/issues?utf8=%E2%9C%93&q=is%3Aopen+is%3Aissue+label%3Abug
 [approved contributor]: https://github.com/puma/puma/blob/ec0de7a6b189a3c417d02d486d410938d7b1f6b6/.github/APPROVED_CONTRIBUTORS
 
 Newbies welcome! We would be happy to help you make your first contribution to a F/OSS project.
@@ -157,11 +157,17 @@ Puma could use your help in several areas!
 
 **Your human braincells to help us decide what to do next:** In this day and age, we don't need you to open Claude, prompt "open PR for issue X" and submit that to us. We can do that ourselves, thank you! What we _do_ need is for you to help us decide what the correct behavior is, help us clarify the next action on open issues, and basically help us decide "what Puma should be". We _don't_ need your agent or your tokens.
 
-**Report bugs with minimal reproducible examples**: One of the most valuable things you can do is to report your actual experiences with Puma. Giving us a bug report about something you encountered really, really helps.
+**Report bugs with minimal reproducible examples**: One of the most valuable things you can do is to report your actual experiences with Puma. Giving us a bug report about something you encountered really, really helps. A bug report needs [reproduction steps](#reproduction-steps) to be actionable. Reports without one will be closed, and you're welcome to reopen once you have a repro.
 
-**Help us clarify what to do next on open issues**: All issues can basically be in one of two states: we've decided what the correct Puma behavior is and what to do next, or we haven't decided that yet and are still considering options. In the latter case, we really want your (human) input and opinions! There are no wrong answers.
+**Weigh in on open questions**: Every open issue is in one of three states:
 
-**First-time PR contributors:** Every pull request in Puma (except docs-only changes under `docs/`) must reference an existing issue. If you haven't had a pull request merged into Puma before, please start by commenting on the issue (or opening a new one) to briefly explain the problem and your proposed approach. A maintainer will approve your account to open pull requests (via `/approve`), after which you can open your PR. Unapproved first-time PRs and PRs without a linked issue are automatically closed.
+* [`needs-decision`][issues that need a decision]: we haven't decided what Puma should do yet. We really want your (human) input here! Read the thread and add your use case, what you'd expect Puma to do, or tradeoffs we missed. There are no wrong answers.
+* [`ready`][ready]: a maintainer has decided the next step is clear enough that the right pull request is obvious. These are ready to be implemented.
+* No label: a maintainer hasn't triaged it yet.
+
+Only maintainers apply `ready`.
+
+**First-time PR contributors:** Every pull request in Puma (except docs-only changes under `docs/`) must reference an issue labeled `ready`. If you haven't had a pull request merged into Puma before, please start by commenting on the issue (or opening a new one) to briefly explain the problem and your proposed approach. A maintainer will approve your account to open pull requests (via `/approve`), after which you can open your PR. Unapproved first-time PRs and PRs without a linked `ready` issue are automatically closed.
 
 **New to systems programming? That's ok!** Puma deals with concepts you may not have been familiar with before, like sockets, TCP, UDP, SSL, and Threads. That's ok! You can learn by contributing. Also, see the "Bibliography" section at the end of this document.
 
@@ -194,7 +200,7 @@ docker run -p 9292:9292 -it puma
 
 ## Pull requests
 
-All pull requests (except from maintainers or docs-only changes under `docs/`) must reference an existing issue (e.g., `Fixes #123` or `Related to #123`) in the PR description. If you are a first-time PR contributor, comment on the relevant issue first so a maintainer can approve your account to open PRs (`.github/APPROVED_CONTRIBUTORS`). PRs from unapproved accounts or without a linked issue are automatically closed by CI.
+All pull requests (except from maintainers or docs-only changes under `docs/`) must reference an issue labeled [`ready`][ready] (e.g., `Fixes #123`) in the PR description. If the issue is still `needs-decision`, help settle it on the issue first. If you are a first-time PR contributor, comment on the relevant issue first so a maintainer can approve your account to open PRs (`.github/APPROVED_CONTRIBUTORS`). PRs from unapproved accounts or without a linked `ready` issue are automatically closed by CI.
 
 If you use AI tools to assist with a pull request, you are still fully responsible for the submission: disclose any AI assistance in the PR description, verify the changes and tests yourself, and be able to explain your code and respond to review feedback in your own words.
 
