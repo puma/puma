@@ -11,12 +11,12 @@ on:
         type: string
         default: ""
       base_ref:
-        description: "Base git ref"
+        description: "Base git ref (a branch, tag or commit)"
         required: false
         type: string
         default: "main"
       head_ref:
-        description: "Head git ref (used when pr_number is empty)"
+        description: "Head git ref: a branch, tag or commit (used when pr_number is empty)"
         required: false
         type: string
         default: ""
@@ -93,17 +93,24 @@ jobs:
           BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref || inputs.base_ref || 'main' }}
           HEAD_REF: ${{ inputs.head_ref }}
         run: |
+          resolve() {
+            if git rev-parse --verify --quiet "refs/remotes/origin/$1" > /dev/null; then
+              echo "origin/$1"
+            else
+              echo "$1"
+            fi
+          }
           git fetch origin "$BASE_REF"
+          echo "base=$(resolve "$BASE_REF")" >> "$GITHUB_OUTPUT"
           if [ -n "$PR_NUMBER" ]; then
             git fetch origin "pull/${PR_NUMBER}/head:pr-${PR_NUMBER}"
-            echo "base=origin/${BASE_REF}" >> "$GITHUB_OUTPUT"
             echo "head=pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
           else
             TARGET="${HEAD_REF:-HEAD}"
             if [ "$TARGET" != "HEAD" ]; then
               git fetch origin "$TARGET" || true
+              TARGET=$(resolve "$TARGET")
             fi
-            echo "base=origin/${BASE_REF}" >> "$GITHUB_OUTPUT"
             echo "head=${TARGET}" >> "$GITHUB_OUTPUT"
           fi
 
