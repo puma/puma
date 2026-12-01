@@ -1,3 +1,50 @@
+## 8.2.0.pre1 / 2026-12-01
+
+* Features
+  * Add `nil_rack_input_on_empty_body` option to leave `rack.input` unset for requests with no body under Rack 3.1+ ([#4301])
+  * Add `data_token` option to the control server for read-only access to stats; set it to `"none"` to allow stats without a token ([#4260], [#4283])
+  * Add `http_parser` option to replace Puma's HTTP parser with another class ([#4026])
+  * Send a `Date` response header ([#4063], [#4287])
+  * Keep extending the systemd startup timeout until Puma is ready ([#3871], [#4282])
+  * Exit with status 143 on SIGTERM when Puma runs as PID 1, such as in a container without an init process ([#3941])
+
+* Security (Hardening)
+  * Reject more malformed requests that RFC 9110 and RFC 9112 forbid, such as duplicate `Host` headers, non-ASCII URLs, invalid HTTP versions, bare CR line endings and malformed chunk extensions ([#4273])
+  * Enforce `first_data_timeout` as a total deadline for request headers, so a client can't keep a connection open by sending one byte at a time ([#4094])
+  * Close the connection after a request with both `Content-Length` and `Transfer-Encoding` ([#4090])
+  * Check the CRLF after chunk data when a chunk spans more than one read ([#4089])
+  * Keep the private key out of the `key_pem` error message ([#4061])
+  * Validate single-line response header strings ([#4278])
+
+* Bugfixes
+  * Count IO threads in the admission gate when `queue_requests` is disabled ([#4174])
+  * Accept an empty `Host` header, which RFC 9112 requires clients to send when the target URI has no authority ([#4152])
+  * Close HTTP/1.0 keep-alive connections when the response body has no known length ([#4062])
+  * Fix `RangeError` for chunk sizes that don't fit in a C long ([#4058])
+  * Stop `HttpParser#execute` from changing the String passed to it ([#4060])
+  * Let busy thread pools shrink when trim is requested ([#3979])
+  * Fix swapped thread pool defaults in the server plugin control ([#4067])
+  * Keep the SIGTERM exit status when Puma runs on JRuby ([#4203])
+  * Honor `exception: false` in `MiniSSL::Socket#read_nonblock` ([#4177])
+  * Free MiniSSL engines that have no SSL connection, and free them with Ruby's allocator ([#4179], [#4178])
+  * Detect Linux from `RUBY_DESCRIPTION`, so FreeBSD and other platforms are no longer treated as Linux ([#3983])
+  * Keep type-limits warnings nonfatal in strict native builds ([#4218])
+
+* Performance
+  * Reduce allocations per response header in `Response#str_headers` by 80%; a response with a Rails app's headers uses 25% less CPU and 68% fewer allocations than 8.1.3 ([#4048])
+  * Avoid copying common HTTP header names, and normalize names with a lookup table ([#4272])
+  * Track reactor timeouts in O(1); a reactor wakeup among 600 idle connections uses 12–35x less CPU than 8.1.3, at the cost of more allocations when those connections have mixed timeouts ([#4268])
+  * Buffer small chunked request bodies in memory instead of a `Tempfile`; 16 KB chunked POSTs serve about 2x the requests per second of 8.1.3, with 69% lower P99 latency ([#4054])
+  * Improve the cluster accept loop delay under partial load and overload ([#4042], [#4286])
+  * Load `openssl` at boot instead of on each `peercert` call ([#4285])
+
+* Refactor
+  * Remove dead code and old compatibility shims ([#4250], [#4289], [#4281])
+  * Remove the `MiniSSL::OPENSSL_NO_SSL3`, `OPENSSL_NO_TLS1` and `OPENSSL_NO_TLS1_1` constants ([#4180])
+
+* Docs
+  * Add `docs/GLOSSARY.md` and use its terms throughout the docs ([#4297])
+
 ## 8.1.3 / 2026-11-25
 
 * Security
@@ -2488,6 +2535,46 @@ be added back in a future date when a java Puma::MiniSSL is added.
 * Bugfixes
   * Your bugfix goes here <Most recent on the top, like GitHub> (#Github Number)
 
+[#4301]:https://github.com/puma/puma/pull/4301     "PR by Nate Berkopec, merged 2026-12-01"
+[#4260]:https://github.com/puma/puma/pull/4260     "PR by Nate Berkopec, merged 2026-11-30"
+[#4283]:https://github.com/puma/puma/pull/4283     "PR by Nate Berkopec, merged 2026-12-01"
+[#4026]:https://github.com/puma/puma/pull/4026     "PR by Shane Becker, merged 2026-11-30"
+[#4063]:https://github.com/puma/puma/pull/4063     "PR by Ben Sheldon, merged 2026-11-30"
+[#4287]:https://github.com/puma/puma/pull/4287     "PR by Nate Berkopec, merged 2026-12-01"
+[#3871]:https://github.com/puma/puma/pull/3871     "PR by Nate Berkopec, merged 2026-11-30"
+[#4282]:https://github.com/puma/puma/pull/4282     "PR by Nate Berkopec, merged 2026-12-01"
+[#3941]:https://github.com/puma/puma/pull/3941     "PR by Nikolay Gagarinov, merged 2026-11-30"
+[#4273]:https://github.com/puma/puma/pull/4273     "PR by Nate Berkopec, merged 2026-11-30"
+[#4094]:https://github.com/puma/puma/pull/4094     "PR by Nate Berkopec, merged 2026-11-30"
+[#4090]:https://github.com/puma/puma/pull/4090     "PR by Nate Berkopec, merged 2026-11-30"
+[#4089]:https://github.com/puma/puma/pull/4089     "PR by Nate Berkopec, merged 2026-11-30"
+[#4061]:https://github.com/puma/puma/pull/4061     "PR by Samuel Giddins, merged 2026-11-30"
+[#4278]:https://github.com/puma/puma/pull/4278     "PR by Nate Berkopec, merged 2026-11-30"
+[#4174]:https://github.com/puma/puma/pull/4174     "PR by William T. Nelson, merged 2026-12-01"
+[#4152]:https://github.com/puma/puma/pull/4152     "PR by Wesley Beary, merged 2026-12-01"
+[#4062]:https://github.com/puma/puma/pull/4062     "PR by Samuel Giddins, merged 2026-11-30"
+[#4058]:https://github.com/puma/puma/pull/4058     "PR by Wleeaf, merged 2026-11-30"
+[#4060]:https://github.com/puma/puma/pull/4060     "PR by Samuel Giddins, merged 2026-11-30"
+[#3979]:https://github.com/puma/puma/pull/3979     "PR by Yuki Nishijima, merged 2026-11-27"
+[#4067]:https://github.com/puma/puma/pull/4067     "PR by Yuki Nishijima, merged 2026-11-27"
+[#4203]:https://github.com/puma/puma/pull/4203     "PR by Nate Berkopec, merged 2026-11-25"
+[#4177]:https://github.com/puma/puma/pull/4177     "PR by Nate Berkopec, merged 2026-11-19"
+[#4179]:https://github.com/puma/puma/pull/4179     "PR by Nate Berkopec, merged 2026-11-19"
+[#4178]:https://github.com/puma/puma/pull/4178     "PR by Nate Berkopec, merged 2026-11-19"
+[#3983]:https://github.com/puma/puma/pull/3983     "PR by neil, merged 2026-11-15"
+[#4218]:https://github.com/puma/puma/pull/4218     "PR by Nate Berkopec, merged 2026-11-25"
+[#4048]:https://github.com/puma/puma/pull/4048     "PR by scart88, merged 2026-11-30"
+[#4272]:https://github.com/puma/puma/pull/4272     "PR by Nate Berkopec, merged 2026-11-30"
+[#4268]:https://github.com/puma/puma/pull/4268     "PR by Nate Berkopec, merged 2026-11-30"
+[#4054]:https://github.com/puma/puma/pull/4054     "PR by Petrik de Heus, merged 2026-11-30"
+[#4042]:https://github.com/puma/puma/pull/4042     "PR by scart88, merged 2026-11-30"
+[#4286]:https://github.com/puma/puma/pull/4286     "PR by Nate Berkopec, merged 2026-12-01"
+[#4285]:https://github.com/puma/puma/pull/4285     "PR by Nate Berkopec, merged 2026-12-01"
+[#4250]:https://github.com/puma/puma/pull/4250     "PR by Nate Berkopec, merged 2026-11-30"
+[#4289]:https://github.com/puma/puma/pull/4289     "PR by Nate Berkopec, merged 2026-12-01"
+[#4281]:https://github.com/puma/puma/pull/4281     "PR by Nate Berkopec, merged 2026-12-01"
+[#4180]:https://github.com/puma/puma/pull/4180     "PR by Nate Berkopec, merged 2026-11-19"
+[#4297]:https://github.com/puma/puma/pull/4297     "PR by Nate Berkopec, merged 2026-12-01"
 [#4135]:https://github.com/puma/puma/pull/4135     "PR by Nate Berkopec, merged 2026-11-15"
 [#4108]:https://github.com/puma/puma/pull/4108     "PR by Nate Berkopec, merged 2026-11-15"
 [#4124]:https://github.com/puma/puma/pull/4124     "PR by Nate Berkopec, merged 2026-11-15"

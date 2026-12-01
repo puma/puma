@@ -99,8 +99,8 @@ module Puma
   # too taxing on performance.
   module Const
 
-    PUMA_VERSION = VERSION = "8.1.3"
-    CODE_NAME = "Puma Psychosis"
+    PUMA_VERSION = VERSION = "8.2.0.pre1"
+    CODE_NAME = "Windows 96"
 
     PUMA_SERVER_STRING = ["puma", PUMA_VERSION, CODE_NAME].join(" ").freeze
 
