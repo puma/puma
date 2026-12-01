@@ -1,0 +1,265 @@
+{
+  "modeled": [
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#mark_as_io_thread!",
+      "tla": [
+        "MarkAsIOThread"
+      ],
+      "sha256": "3ceced252ffea168"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#initialize",
+      "contains": "@mutex.synchronize do",
+      "tla": [
+        "Init"
+      ],
+      "sha256": "8cfd21fed4bbd93e"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#spawn_thread",
+      "tla": [
+        "ThreadLoopTop",
+        "ThreadWakes",
+        "WorkLoop",
+        "TakeWork",
+        "WaitForWork",
+        "RequestFinishes"
+      ],
+      "sha256": "82db6a690603b0bf"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#trim_thread_if_requested",
+      "tla": [
+        "TrimThreadIfRequested"
+      ],
+      "sha256": "b0aa2e6eab24ca3d"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#trim_thread",
+      "tla": [
+        "TrimThread"
+      ],
+      "sha256": "b119e86489214b47"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#wait_until_not_full",
+      "tla": [
+        "WaitUntilNotFull",
+        "GateOpen"
+      ],
+      "sha256": "1a7686e5e64af608"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#can_spawn_processor?",
+      "tla": [
+        "CanSpawnProcessor"
+      ],
+      "sha256": "ea8df0b3df07c1fd"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#over_max_processors?",
+      "tla": [
+        "OverMaxProcessors"
+      ],
+      "sha256": "d68070b971d1dc16"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#normal_processors_delta",
+      "tla": [
+        "NormalProcessorsDelta"
+      ],
+      "sha256": "fad847e8dcc83ef0"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#update_min_max",
+      "tla": [
+        "UpdateMinMax"
+      ],
+      "sha256": "f28500f246a1ec5c"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#<<",
+      "tla": [
+        "AcceptAndPush"
+      ],
+      "sha256": "31d51221b46fab5f"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#spawn_thread_if_needed",
+      "tla": [
+        "SpawnThreadIfNeeded"
+      ],
+      "sha256": "d72c0fea1590efd4"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#trim",
+      "tla": [
+        "Trim"
+      ],
+      "sha256": "4e7bcbfc0f45958e"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#handle_servers",
+      "contains": "unless shutting_down?",
+      "tla": [
+        "WaitUntilNotFull",
+        "AcceptAndPush"
+      ],
+      "sha256": "0f0a4a3670707f60"
+    }
+  ],
+  "complete_files": [
+    "lib/puma/thread_pool.rb"
+  ],
+  "unmodeled": [
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#initialize",
+      "reason": "sets the IO flag to false, as Init does"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#marked_as_io_thread?",
+      "reason": "reader for io[t]"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#alive?",
+      "reason": "thread delegation"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#join",
+      "reason": "thread delegation"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#kill",
+      "reason": "thread delegation"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#[]",
+      "reason": "thread delegation"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#raise",
+      "reason": "thread delegation"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#stats",
+      "reason": "read-only"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#reset_max",
+      "reason": "backlog_max statistic only"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#backlog",
+      "reason": "read-only"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#backlog_max",
+      "reason": "read-only"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#pool_capacity",
+      "reason": "read-only"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#busy_threads",
+      "reason": "read-only; BusyThreads"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#trigger_before_thread_start_hooks",
+      "reason": "user hooks"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#trigger_before_thread_exit_hooks",
+      "reason": "user hooks"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#trigger_out_of_band_hook",
+      "reason": "out-of-band hooks are not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#wait_while_out_of_band_running",
+      "reason": "out-of-band hooks are not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#with_mutex",
+      "reason": "every action is atomic under the mutex"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#reap",
+      "reason": "dead threads are not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "Automaton#initialize",
+      "reason": "timer for trim and reap; Trim can happen at any time"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "Automaton#start!",
+      "reason": "timer for trim and reap"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "Automaton#stop",
+      "reason": "timer for trim and reap"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#auto_trim!",
+      "reason": "starts the Trim timer"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#auto_reap!",
+      "reason": "dead threads are not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#with_force_shutdown",
+      "reason": "shutdown is not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#shutdown",
+      "reason": "shutdown is not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#shutdown_debug",
+      "reason": "shutdown is not modeled"
+    }
+  ]
+}
