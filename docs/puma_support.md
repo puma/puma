@@ -46,7 +46,7 @@ When a new major (and sometimes minor) version is released, Puma maintainers wil
 
 If a bug report cannot be reproduced with the latest Puma version, it may be closed.
 
-Security fixes follow a separate policy; see [SECURITY.md](../SECURITY.md#supported-versions).
+Security fixes follow a separate policy; see [SECURITY.md](../governance/SECURITY.md#supported-versions).
 
 ## Ruby version support policy
 

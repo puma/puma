@@ -39,7 +39,7 @@ module PrGate
   end
 
   class Checker
-    def initialize(client:, repo:, maintainers_path: "MAINTAINERS",
+    def initialize(client:, repo:, maintainers_path: "governance/MAINTAINERS",
                    approved_path: ".github/APPROVED_CONTRIBUTORS",
                    dry_run: false, out: $stdout)
       @client = client
@@ -142,7 +142,7 @@ module PrGate
         2. A maintainer will approve your account to open pull requests.
         3. Once approved, you can reopen this PR (or open a new one) with a link to that issue.
 
-        See [CONTRIBUTING.md](https://github.com/puma/puma/blob/main/CONTRIBUTING.md#pull-requests) for more details.
+        See [CONTRIBUTING.md](https://github.com/puma/puma/blob/main/governance/CONTRIBUTING.md#pull-requests) for more details.
       MSG
     end
 
@@ -159,7 +159,7 @@ module PrGate
 
   def self.parse_options(argv)
     options = {
-      maintainers_path: "MAINTAINERS",
+      maintainers_path: "governance/MAINTAINERS",
       approved_path: ".github/APPROVED_CONTRIBUTORS",
       dry_run: false
     }

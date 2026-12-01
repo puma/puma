@@ -1,4 +1,4 @@
-require: ./cops/tests_puma.rb
+require: ../../cops/tests_puma.rb
 
 plugins: rubocop-performance
 

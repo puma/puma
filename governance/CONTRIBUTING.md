@@ -2,7 +2,7 @@
 
 By participating in this project, you agree to follow the [code of conduct].
 
-[code of conduct]: https://github.com/puma/puma/blob/main/CODE_OF_CONDUCT.md
+[code of conduct]: https://github.com/puma/puma/blob/main/governance/CODE_OF_CONDUCT.md
 
 There are lots of ways to contribute to Puma. Some examples include:
 
@@ -17,7 +17,7 @@ There are lots of ways to contribute to Puma. Some examples include:
 [existing bug reports]: https://github.com/puma/puma/issues?q=is%3Aopen+is%3Aissue+label%3Aneeds-repro
 [pull requests]: https://github.com/puma/puma/pulls
 [documentation]: https://github.com/puma/puma/tree/main/docs
-[reproduction steps]: https://github.com/puma/puma/blob/main/CONTRIBUTING.md#reproduction-steps
+[reproduction steps]: https://github.com/puma/puma/blob/main/governance/CONTRIBUTING.md#reproduction-steps
 [reproducing bug]: https://github.com/puma/puma/issues?utf8=%E2%9C%93&q=is%3Aopen+is%3Aissue+label%3Abug
 [approved contributor]: https://github.com/puma/puma/blob/ec0de7a6b189a3c417d02d486d410938d7b1f6b6/.github/APPROVED_CONTRIBUTORS
 
@@ -198,7 +198,7 @@ All pull requests (except from maintainers or docs-only changes under `docs/`) m
 
 If you use AI tools to assist with a pull request, you are still fully responsible for the submission: disclose any AI assistance in the PR description, verify the changes and tests yourself, and be able to explain your code and respond to review feedback in your own words.
 
-There's no need to update the changelog ([`History.md`](History.md)); that is done [when a new release is made](Release.md).
+There's no need to update the changelog ([`History.md`](../History.md)); that is done [when a new release is made](RELEASING.md).
 
 If changes are suggested, and you agree with them, please use a separate commit
 for them.  We can always squash commits when merging.

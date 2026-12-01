@@ -5,7 +5,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'lib/**/*.rb'
-      - '.flayignore'
       - '.github/workflows/flay.yml'
   workflow_dispatch:
 
@@ -45,7 +44,8 @@ jobs:
             base_sha = ENV["BASE_SHA"].to_s.strip
 
             run_flay = lambda do |dir|
-              out, status = Open3.capture2e("flay", "-m", mass, "lib/", chdir: dir)
+              files = Dir.glob("lib/**/*.rb", base: dir) - ["lib/puma/dsl.rb"]
+              out, status = Open3.capture2e("flay", "-m", mass, *files, chdir: dir)
               unless status.success?
                 abort "flay failed in #{dir} (exit #{status.exitstatus}):\n#{out}"
               end

@@ -13,7 +13,7 @@ if Process.respond_to?(:getrlimit)
 
   if soft_limit < 1024
     warn "WARNING: File descriptor limit is #{soft_limit}, which may cause test failures."
-    warn "Run 'ulimit -n 4096' to increase the limit for the current terminal session. See CONTRIBUTING.md for details."
+    warn "Run 'ulimit -n 4096' to increase the limit for the current terminal session. See governance/CONTRIBUTING.md for details."
     warn ""
   end
 end

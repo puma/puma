@@ -141,8 +141,8 @@ jobs:
           if [ "$minor" = "0" ] && [ "$patch" = "0" ]; then
             base="origin/$BASE_REF"
             git fetch origin "$BASE_REF" --depth=1
-            if ! git diff --name-only "$base...HEAD" | grep -qx "SECURITY.md"; then
-              echo "::error file=SECURITY.md::Major release requires updating SECURITY.md"
+            if ! git diff --name-only "$base...HEAD" | grep -qx "governance/SECURITY.md"; then
+              echo "::error file=governance/SECURITY.md::Major release requires updating governance/SECURITY.md"
               exit 1
             fi
             echo "SECURITY.md changed for major release ✓"

@@ -36,7 +36,7 @@ jobs:
             const fs = require('fs');
             const path = require('path');
             const MAINTAINERS_LIST = fs
-              .readFileSync(path.join(process.cwd(), 'MAINTAINERS'), 'utf8')
+              .readFileSync(path.join(process.cwd(), 'governance', 'MAINTAINERS'), 'utf8')
               .split('\n')
               .map((name) => name.trim())
               .filter(Boolean);
