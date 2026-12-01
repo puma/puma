@@ -96,6 +96,14 @@ class TestResponseHeader < PumaTest
     assert_match(/HTTP\/1.0 200 OK\r\ncontent-length: 500\r\n\r\n/, data)
   end
 
+  # Rack allows header values to be an Array of Strings
+  def test_content_length_array_value
+    server_run app: ->(env) { [200, {'content-length' => ['2']}, ['hi']] }
+    data = send_http_and_read "GET / HTTP/1.0\r\n\r\n"
+
+    assert_equal "HTTP/1.0 200 OK\r\ncontent-length: 2\r\n\r\nhi", data
+  end
+
   def assert_ignore_header(name, value, opts={})
     header = { name => value }
 

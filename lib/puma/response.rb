@@ -509,6 +509,8 @@ module Puma
         key = k.downcase
         case key
         when CONTENT_LENGTH2
+          # Rack allows header values to be an Array of Strings
+          vs = vs.first if vs.is_a?(::Array) && vs.length == 1
           next if illegal_header_value?(vs)
           # nil.to_i is 0, nil&.to_i is nil
           resp_info[:content_length] = vs&.to_i
