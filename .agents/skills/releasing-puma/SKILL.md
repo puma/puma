@@ -36,7 +36,7 @@ Done when every finding is fixed or the maintainer has ruled on it.
 
 A Tier 1 regression fails the Perf run; read the numbers in the Duel job's log or summary.
 
-Apply two hard rules to the results:
+Apply two hard rules to the results. Skip rows marked † (diagnostic only):
 - **Regression gate (≥25% worse):** If any benchmark metric is worse by **25% or more** than the previous release, **stop the release** and report the regression to the maintainer as a blocker before proceeding.
 - **Release-notes callout (>25% better):** If any benchmark metric improves by **more than 25%** over the previous release, mention it in the release notes (`History.md` and the GitHub release notes) with the workload and measured delta.
 

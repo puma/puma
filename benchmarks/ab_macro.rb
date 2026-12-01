@@ -35,6 +35,7 @@ module PumaABMacro
       @markdown_path = options[:markdown]
       @repo_root = File.expand_path("..", __dir__)
       @results = Hash.new { |h, k| h[k] = { base: [], head: [] } }
+      @diagnostic = []
     end
 
     def run
@@ -245,8 +246,9 @@ module PumaABMacro
           conns = total_threads * mult
           reqs = conns * 25
           out = run_cmd!("hey", "-c", conns.to_s, "-n", reqs.to_s, url)
-          metrics = parse_hey(out)
-          @results["long_tail (#{mult}x: -w#{@workers} -t#{@threads}:#{@threads}, -c #{conns})"][side] << metrics
+          name = "long_tail (#{mult}x: -w#{@workers} -t#{@threads}:#{@threads}, -c #{conns})"
+          @diagnostic |= [name] if mult == 1
+          @results[name][side] << parse_hey(out)
         end
       end
     end
@@ -375,9 +377,11 @@ module PumaABMacro
       ((head - base) / base) * 100.0
     end
 
-    def format_delta(pct, higher_is_better:)
+    def format_delta(pct, higher_is_better:, gated: true)
       sign = pct >= 0 ? "+" : ""
       formatted = format("%s%.1f%%", sign, pct)
+      return formatted unless gated
+
       good = higher_is_better ? pct >= 5.0 : pct <= -10.0
       bad = higher_is_better ? pct <= -5.0 : pct >= 10.0
       if good
@@ -408,8 +412,10 @@ module PumaABMacro
         base_p99 = median(data[:base].map { |m| m[:p99_ms] })
         head_p99 = median(data[:head].map { |m| m[:p99_ms] })
 
-        rps_d = format_delta(pct_delta(base_rps, head_rps), higher_is_better: true)
-        p99_d = format_delta(pct_delta(base_p99, head_p99), higher_is_better: false)
+        diagnostic = @diagnostic.include?(name)
+        rps_d = format_delta(pct_delta(base_rps, head_rps), higher_is_better: true, gated: !diagnostic)
+        p99_d = format_delta(pct_delta(base_p99, head_p99), higher_is_better: false, gated: !diagnostic)
+        name = "#{name} †" if diagnostic
 
         lines << format(
           "| %s | %.0f | %.0f | %s | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %s |",
@@ -419,6 +425,10 @@ module PumaABMacro
 
       lines << ""
       lines << "_Medians across #{@rounds} interleaved rounds. Bold deltas exceed the merge/regression bar (≥5% RPS or ≥10% P99)._"
+      if @diagnostic.any?
+        lines << ""
+        lines << "_† Diagnostic only, not part of the merge/regression bar. With as many keep-alive connections as threads, results depend on how connections happen to split across workers._"
+      end
       lines.join("\n") + "\n"
     end
   end
