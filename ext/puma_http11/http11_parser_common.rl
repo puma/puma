@@ -15,7 +15,8 @@
   national = any -- (alpha | digit | reserved | extra | safe | unsafe);
   unreserved = (alpha | digit | safe | extra | national);
   escape = ("%" xdigit xdigit);
-  uchar = (unreserved | escape | "%");
+  fragment_start = "#" @reject_fragment;
+  uchar = (unreserved | escape | "%" | fragment_start);
   pchar = (uchar | ":" | "@" | "&" | "=" | "+" | ";");
   # RFC 3986 disallows these in paths; browsers never send them unescaped there.
   path_unwise = ("{" | "}" | "`" | "\\");
@@ -37,12 +38,11 @@
   absolute_path = ( "/"+ rel_path );
 
   Request_URI = ( "*" | absolute_uri | absolute_path ) >mark %request_uri;
-  Fragment = ( uchar | reserved )* >mark %fragment;
   Method = ( upper | digit | safe ){1,20} >mark %request_method;
 
   http_number = ( digit "." digit ) ;
   Server_Protocol = ( "HTTP/" http_number ) >mark %server_protocol ;
-  Request_Line = ( Method " " Request_URI ("#" Fragment){0,1} " " Server_Protocol CRLF ) ;
+  Request_Line = ( Method " " Request_URI " " Server_Protocol CRLF ) ;
 
   field_name = ( token -- ":" )+ >start_field $snake_upcase_field %write_field;
 

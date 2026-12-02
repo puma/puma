@@ -104,16 +104,30 @@ class Http11ParserTest < TestIntegration
     assert parser.error?, "Parser SHOULD have error"
   end
 
-  def test_fragment_in_uri
+  def test_rejects_fragment_in_request_target
+    parser = Puma::HttpParser.new
+
+    [
+      "GET /admin# HTTP/1.1\r\n\r\n",
+      "GET /forums/1/topics/2375?page=1#posts-17408 HTTP/1.1\r\n\r\n",
+      "GET http://h/p#x HTTP/1.1\r\n\r\n",
+    ].each do |get|
+      assert_raises(Puma::HttpParserError, "expected #{get.inspect} to be rejected") do
+        parser.execute({}, get, 0)
+      end
+      parser.reset
+    end
+  end
+
+  def test_accepts_percent_encoded_hash
     parser = Puma::HttpParser.new
     req = {}
-    get = "GET /forums/1/topics/2375?page=1#posts-17408 HTTP/1.1\r\n\r\n"
-
-    parser.execute(req, get, 0)
+    parser.execute(req, "GET /a%23b?c=%23d HTTP/1.1\r\n\r\n", 0)
 
     assert parser.finished?
-    assert_equal '/forums/1/topics/2375?page=1', req['REQUEST_URI']
-    assert_equal 'posts-17408', req['FRAGMENT']
+    assert_equal '/a%23b', req['REQUEST_PATH']
+    assert_equal 'c=%23d', req['QUERY_STRING']
+    assert_nil req['FRAGMENT']
   end
 
   def test_semicolon_in_path
