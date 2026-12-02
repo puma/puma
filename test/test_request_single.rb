@@ -187,6 +187,11 @@ class TestRequestLineInvalid < TestRequestBase
       "Invalid HTTP format, parsing fails. Bad path /\e"
   end
 
+  def test_path_fragment
+    assert_invalid "GET /admin#x HTTP/1.1\r\nHost: test.com\r\n\r\n",
+      "Invalid HTTP format, parsing fails. Bad path /admin#x"
+  end
+
   def test_query_non_printable
     assert_invalid "GET /?a=\e1 HTTP/1.1\r\nHost: test.com\r\n\r\n",
       "Invalid HTTP format, parsing fails. Bad query a=\e1"
@@ -224,17 +229,6 @@ class TestRequestOversizeItem < TestRequestBase
     msg = Puma::IS_JRUBY ?
       "HTTP element FIELD_VALUE is longer than the 81920 allowed length." :
       "HTTP element FIELD_VALUE is longer than the 80 * 1024 allowed length (was 81921)"
-
-    assert_invalid request, msg
-  end
-
-  # limit is 1024
-  def test_request_fragment
-    request = "GET /##{'a' * 1025} HTTP/1.1\r\nHost: test.com\r\n\r\n"
-
-    msg = Puma::IS_JRUBY ?
-      "HTTP element FRAGMENT is longer than the 1024 allowed length." :
-      "HTTP element FRAGMENT is longer than the 1024 allowed length (was 1025)"
 
     assert_invalid request, msg
   end

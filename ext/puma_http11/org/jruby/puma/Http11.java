@@ -251,12 +251,6 @@ public class Http11 extends RubyObject {
         hp.data.fastASet(envStrings[EnvKey.REQUEST_URI.ordinal()], newValueString(runtime, hp, length));
     }
 
-    public static void fragment(Ruby runtime, RubyString[] envStrings, Http11Parser hp, int length) {
-        validateFragmentLength(runtime, length);
-        validateAscii(runtime, hp.buffer, hp.mark, length);
-        hp.data.fastASet(envStrings[EnvKey.FRAGMENT.ordinal()], newValueString(runtime, hp, length));
-    }
-
     public static void request_path(Ruby runtime, RubyString[] envStrings, Http11Parser hp, int length) {
         validateRequestPathLength(runtime, length);
         hp.data.fastASet(envStrings[EnvKey.REQUEST_PATH.ordinal()], newValueString(runtime, hp, length));
@@ -346,8 +340,6 @@ public class Http11 extends RubyObject {
     public final static String MAX_FIELD_VALUE_LENGTH_ERR = "HTTP element FIELD_VALUE is longer than the 81920 allowed length.";
     public final static int MAX_REQUEST_URI_LENGTH = getConstLength("PUMA_REQUEST_URI_MAX_LENGTH", 1024 * 12);
     public final static String MAX_REQUEST_URI_LENGTH_ERR = "HTTP element REQUEST_URI is longer than the " + MAX_REQUEST_URI_LENGTH + " allowed length.";
-    public final static int MAX_FRAGMENT_LENGTH = 1024;
-    public final static String MAX_FRAGMENT_LENGTH_ERR = "HTTP element FRAGMENT is longer than the 1024 allowed length.";
     public final static int MAX_REQUEST_PATH_LENGTH = getConstLength("PUMA_REQUEST_PATH_MAX_LENGTH", 8192);
     public final static String MAX_REQUEST_PATH_LENGTH_ERR = "HTTP element REQUEST_PATH is longer than the " + MAX_REQUEST_PATH_LENGTH + " allowed length.";
     public final static int MAX_QUERY_STRING_LENGTH = getConstLength("PUMA_QUERY_STRING_MAX_LENGTH", 10 * 1024);
@@ -365,10 +357,6 @@ public class Http11 extends RubyObject {
 
     private static void validateRequestURILength(Ruby runtime, int length) {
         validateMaxLength(runtime, length, MAX_REQUEST_URI_LENGTH, MAX_REQUEST_URI_LENGTH_ERR);
-    }
-
-    private static void validateFragmentLength(Ruby runtime, int length) {
-        validateMaxLength(runtime, length, MAX_FRAGMENT_LENGTH, MAX_FRAGMENT_LENGTH_ERR);
     }
 
     private static void validateRequestPathLength(Ruby runtime, int length) {

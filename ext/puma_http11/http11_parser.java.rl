@@ -31,9 +31,6 @@ public class Http11Parser {
   action request_uri {
     Http11.request_uri(runtime, envStrings, this, fpc-this.mark);
   }
-  action fragment {
-    Http11.fragment(runtime, envStrings, this, fpc-this.mark);
-  }
   
   action start_query {this.query_start = fpc; }
   action query_string {

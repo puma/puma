@@ -39,9 +39,6 @@
   action request_uri {
     parser->request_uri(parser, PTR_TO(mark), LEN(mark, fpc));
   }
-  action fragment {
-    parser->fragment(parser, PTR_TO(mark), LEN(mark, fpc));
-  }
 
   action start_query { MARK(query_start, fpc); }
   action query_string {

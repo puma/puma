@@ -23,7 +23,6 @@ static VALUE eHttpParserError;
 
 static VALUE global_request_method;
 static VALUE global_request_uri;
-static VALUE global_fragment;
 static VALUE global_query_string;
 static VALUE global_server_protocol;
 static VALUE global_request_path;
@@ -60,7 +59,6 @@ static inline void DEF_GLOBAL(VALUE *var, const char *cstr)
 DEF_MAX_LENGTH(FIELD_NAME, 256);
 DEF_MAX_LENGTH(FIELD_VALUE, 80 * 1024);
 DEF_MAX_LENGTH(REQUEST_URI, PUMA_REQUEST_URI_MAX_LENGTH);
-DEF_MAX_LENGTH(FRAGMENT, 1024); /* Don't know if this length is specified somewhere or not */
 DEF_MAX_LENGTH(REQUEST_PATH, PUMA_REQUEST_PATH_MAX_LENGTH);
 DEF_MAX_LENGTH(QUERY_STRING, PUMA_QUERY_STRING_MAX_LENGTH);
 DEF_MAX_LENGTH(HEADER, (1024 * (80 + 32)));
@@ -333,17 +331,6 @@ static void request_uri(puma_parser* hp, const char *at, size_t length)
   rb_hash_aset(hp->request, global_request_uri, val);
 }
 
-static void fragment(puma_parser* hp, const char *at, size_t length)
-{
-  VALUE val = Qnil;
-
-  VALIDATE_MAX_LENGTH(length, FRAGMENT);
-  validate_ascii(at, length);
-
-  val = rb_str_new(at, length);
-  rb_hash_aset(hp->request, global_fragment, val);
-}
-
 static void request_path(puma_parser* hp, const char *at, size_t length)
 {
   VALUE val = Qnil;
@@ -412,7 +399,6 @@ static VALUE HttpParser_alloc(VALUE klass)
   hp->http_field = http_field;
   hp->request_method = request_method;
   hp->request_uri = request_uri;
-  hp->fragment = fragment;
   hp->request_path = request_path;
   hp->query_string = query_string;
   hp->server_protocol = server_protocol;
@@ -614,7 +600,6 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
 
   DEF_GLOBAL(&global_request_method, "REQUEST_METHOD");
   DEF_GLOBAL(&global_request_uri, "REQUEST_URI");
-  DEF_GLOBAL(&global_fragment, "FRAGMENT");
   DEF_GLOBAL(&global_query_string, "QUERY_STRING");
   DEF_GLOBAL(&global_server_protocol, "SERVER_PROTOCOL");
   DEF_GLOBAL(&global_request_path, "REQUEST_PATH");
