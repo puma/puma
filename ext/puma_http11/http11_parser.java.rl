@@ -32,6 +32,8 @@ public class Http11Parser {
     Http11.request_uri(runtime, envStrings, this, fpc-this.mark);
   }
   
+  action reject_fragment { fgoto *puma_parser_error; }
+
   action start_query {this.query_start = fpc; }
   action query_string {
     Http11.query_string(runtime, envStrings, this, fpc-this.query_start);

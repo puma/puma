@@ -12,7 +12,7 @@ public class Http11Parser {
 /** Machine **/
 
 
-// line 56 "ext/puma_http11/http11_parser.java.rl"
+// line 58 "ext/puma_http11/http11_parser.java.rl"
 
 
 /** Data **/
@@ -22,9 +22,9 @@ private static byte[] init__puma_parser_actions_0()
 {
 	return new byte [] {
 	    0,    1,    0,    1,    2,    1,    3,    1,    4,    1,    5,    1,
-	    6,    1,    7,    1,    8,    1,   10,    1,   11,    1,   12,    2,
-	    1,    2,    2,    4,    5,    2,    9,    7,    2,   11,    7,    3,
-	    8,    9,    7
+	    6,    1,    7,    1,    8,    1,    9,    1,   11,    1,   12,    1,
+	   13,    2,    1,    2,    2,    4,    5,    2,    9,    8,    2,   10,
+	    7,    2,   12,    7,    3,    9,   10,    7
 	};
 }
 
@@ -55,10 +55,10 @@ private static char[] init__puma_parser_trans_keys_0()
 	  126,   35,   39,   42,   43,   45,   46,   48,   57,   65,   90,   94,
 	  122,   13,   32,  127,    0,    8,   10,   31,   13,  127,    0,    8,
 	   10,   31,   43,   58,   45,   46,   48,   57,   65,   90,   97,  122,
-	   32,   60,   62,  127,    0,   31,   34,   35,   32,   60,   62,   63,
-	   92,   96,  123,  125,  127,    0,   31,   34,   35,   32,   60,   62,
-	  127,    0,   31,   34,   35,   32,   60,   62,  127,    0,   31,   34,
-	   35,   32,   36,   95,   45,   46,   48,   57,   65,   90,   32,   36,
+	   32,   34,   35,   60,   62,  127,    0,   31,   32,   34,   35,   60,
+	   62,   63,   92,   96,  123,  125,  127,    0,   31,   32,   34,   35,
+	   60,   62,  127,    0,   31,   32,   34,   35,   60,   62,  127,    0,
+	   31,   32,   36,   95,   45,   46,   48,   57,   65,   90,   32,   36,
 	   95,   45,   46,   48,   57,   65,   90,   32,   36,   95,   45,   46,
 	   48,   57,   65,   90,   32,   36,   95,   45,   46,   48,   57,   65,
 	   90,   32,   36,   95,   45,   46,   48,   57,   65,   90,   32,   36,
@@ -82,8 +82,8 @@ private static byte[] init__puma_parser_single_lengths_0()
 {
 	return new byte [] {
 	    0,    2,    3,    4,    1,    1,    1,    1,    1,    1,    0,    1,
-	    0,    1,    1,    4,    1,    4,    3,    2,    2,    4,    9,    4,
-	    4,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,
+	    0,    1,    1,    4,    1,    4,    3,    2,    2,    6,   11,    6,
+	    6,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,
 	    3,    3,    3,    3,    3,    3,    3,    1,    0
 	};
 }
@@ -95,8 +95,8 @@ private static byte[] init__puma_parser_range_lengths_0()
 {
 	return new byte [] {
 	    0,    3,    3,    3,    0,    0,    0,    0,    0,    0,    1,    0,
-	    1,    0,    0,    6,    0,    6,    2,    2,    4,    2,    2,    2,
-	    2,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,
+	    1,    0,    0,    6,    0,    6,    2,    2,    4,    1,    1,    1,
+	    1,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,    3,
 	    3,    3,    3,    3,    3,    3,    3,    0,    0
 	};
 }
@@ -108,9 +108,9 @@ private static short[] init__puma_parser_index_offsets_0()
 {
 	return new short [] {
 	    0,    0,    6,   13,   21,   23,   25,   27,   29,   31,   33,   35,
-	   37,   39,   41,   43,   54,   56,   67,   73,   78,   85,   92,  104,
-	  111,  118,  125,  132,  139,  146,  153,  160,  167,  174,  181,  188,
-	  195,  202,  209,  216,  223,  230,  237,  244,  246
+	   37,   39,   41,   43,   54,   56,   67,   73,   78,   85,   93,  106,
+	  114,  122,  129,  136,  143,  150,  157,  164,  171,  178,  185,  192,
+	  199,  206,  213,  220,  227,  234,  241,  248,  250
 	};
 }
 
@@ -127,12 +127,10 @@ private static byte[] init__puma_parser_indicies_0()
 	   20,   20,   20,   20,   20,    1,   21,    1,   22,   23,   22,   22,
 	   22,   22,   22,   22,   22,   22,    1,   25,   26,    1,    1,    1,
 	   24,   28,    1,    1,    1,   27,   29,   30,   29,   29,   29,   29,
-	    1,    8,    1,    1,    1,    1,    1,   30,   31,    1,    1,   33,
-	    1,    1,    1,    1,    1,    1,    1,   32,   34,    1,    1,    1,
-	    1,    1,   35,   36,    1,    1,    1,    1,    1,   37,    2,   38,
-	   38,   38,   38,   38,    1,    2,   39,   39,   39,   39,   39,    1,
-	    2,   40,   40,   40,   40,   40,    1,    2,   41,   41,   41,   41,
-	   41,    1,    2,   42,   42,   42,   42,   42,    1,    2,   43,   43,
+	    1,    8,    1,   31,    1,    1,    1,    1,   30,   32,    1,   34,
+	    1,    1,   35,    1,    1,    1,    1,    1,    1,   33,   36,    1,
+	   38,    1,    1,    1,    1,   37,   39,    1,   41,    1,    1,    1,
+	    1,   40,    2,   42,   42,   42,   42,   42,    1,    2,   43,   43,
 	   43,   43,   43,    1,    2,   44,   44,   44,   44,   44,    1,    2,
 	   45,   45,   45,   45,   45,    1,    2,   46,   46,   46,   46,   46,
 	    1,    2,   47,   47,   47,   47,   47,    1,    2,   48,   48,   48,
@@ -140,7 +138,9 @@ private static byte[] init__puma_parser_indicies_0()
 	   50,   50,   50,   50,    1,    2,   51,   51,   51,   51,   51,    1,
 	    2,   52,   52,   52,   52,   52,    1,    2,   53,   53,   53,   53,
 	   53,    1,    2,   54,   54,   54,   54,   54,    1,    2,   55,   55,
-	   55,   55,   55,    1,    2,    1,    1,    0
+	   55,   55,   55,    1,    2,   56,   56,   56,   56,   56,    1,    2,
+	   57,   57,   57,   57,   57,    1,    2,   58,   58,   58,   58,   58,
+	    1,    2,   59,   59,   59,   59,   59,    1,    2,    1,    1,    0
 	};
 }
 
@@ -152,9 +152,9 @@ private static byte[] init__puma_parser_trans_targs_0()
 	return new byte [] {
 	    2,    0,    3,   25,    4,   20,   22,   21,    5,    6,    7,    8,
 	    9,   10,   11,   12,   13,   14,   15,   16,   17,   44,   17,   18,
-	   19,   14,   18,   19,   14,   20,   21,    5,   22,   23,    5,   24,
-	    5,   24,   26,   27,   28,   29,   30,   31,   32,   33,   34,   35,
-	   36,   37,   38,   39,   40,   41,   42,   43
+	   19,   14,   18,   19,   14,   20,   21,   21,    5,   22,   22,   23,
+	    5,   24,   24,    5,   24,   24,   26,   27,   28,   29,   30,   31,
+	   32,   33,   34,   35,   36,   37,   38,   39,   40,   41,   42,   43
 	};
 }
 
@@ -165,10 +165,10 @@ private static byte[] init__puma_parser_trans_actions_0()
 {
 	return new byte [] {
 	    1,    0,   11,    0,    1,    1,    1,    1,   13,    1,    0,    0,
-	    0,    0,    0,    0,    0,   17,    0,    0,   23,   21,    3,    5,
-	    7,   26,    7,    0,    9,    0,    0,   32,    0,   19,   35,   15,
-	   29,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,
-	    0,    0,    0,    0,    0,    0,    0,    0
+	    0,    0,    0,    0,    0,   19,    0,    0,   25,   23,    3,    5,
+	    7,   28,    7,    0,    9,    0,    0,   15,   37,    0,   15,   21,
+	   40,   17,   31,   34,    0,   15,    0,    0,    0,    0,    0,    0,
+	    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0
 	};
 }
 
@@ -180,7 +180,7 @@ static final int puma_parser_first_final = 44;
 static final int puma_parser_error = 0;
 
 
-// line 60 "ext/puma_http11/http11_parser.java.rl"
+// line 62 "ext/puma_http11/http11_parser.java.rl"
 
    int cs;
    int body_start;
@@ -201,7 +201,7 @@ static final int puma_parser_error = 0;
 	cs = puma_parser_start;
 	}
 
-// line 75 "ext/puma_http11/http11_parser.java.rl"
+// line 77 "ext/puma_http11/http11_parser.java.rl"
 
        body_start = 0;
        mark = 0;
@@ -346,35 +346,39 @@ case 1:
 	break;
 	case 8:
 // line 35 "ext/puma_http11/http11_parser.java.rl"
-	{this.query_start = p; }
+	{ {cs = (puma_parser_error); _goto_targ = 2; if (true) continue _goto;} }
 	break;
 	case 9:
-// line 36 "ext/puma_http11/http11_parser.java.rl"
+// line 37 "ext/puma_http11/http11_parser.java.rl"
+	{this.query_start = p; }
+	break;
+	case 10:
+// line 38 "ext/puma_http11/http11_parser.java.rl"
 	{
     Http11.query_string(runtime, envStrings, this, p-this.query_start);
   }
 	break;
-	case 10:
-// line 40 "ext/puma_http11/http11_parser.java.rl"
+	case 11:
+// line 42 "ext/puma_http11/http11_parser.java.rl"
 	{
     Http11.server_protocol(runtime, envStrings, this, p-this.mark);
   }
 	break;
-	case 11:
-// line 44 "ext/puma_http11/http11_parser.java.rl"
+	case 12:
+// line 46 "ext/puma_http11/http11_parser.java.rl"
 	{
     Http11.request_path(runtime, envStrings, this, p-this.mark);
   }
 	break;
-	case 12:
-// line 48 "ext/puma_http11/http11_parser.java.rl"
+	case 13:
+// line 50 "ext/puma_http11/http11_parser.java.rl"
 	{ 
     this.body_start = p + 1;
     http.header_done(runtime, this, p + 1, pe - p - 1);
     { p += 1; _goto_targ = 5; if (true)  continue _goto;}
   }
 	break;
-// line 378 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
+// line 382 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
 			}
 		}
 	}
@@ -394,7 +398,7 @@ case 5:
 	break; }
 	}
 
-// line 97 "ext/puma_http11/http11_parser.java.rl"
+// line 99 "ext/puma_http11/http11_parser.java.rl"
 
      this.cs = cs;
      this.nread += (p - off);

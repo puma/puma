@@ -15,7 +15,8 @@
   national = any -- (alpha | digit | reserved | extra | safe | unsafe);
   unreserved = (alpha | digit | safe | extra | national);
   escape = ("%" xdigit xdigit);
-  uchar = (unreserved | escape | "%");
+  fragment_start = "#" @reject_fragment;
+  uchar = (unreserved | escape | "%" | fragment_start);
   pchar = (uchar | ":" | "@" | "&" | "=" | "+" | ";");
   # RFC 3986 disallows these in paths; browsers never send them unescaped there.
   path_unwise = ("{" | "}" | "`" | "\\");

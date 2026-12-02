@@ -40,6 +40,8 @@
     parser->request_uri(parser, PTR_TO(mark), LEN(mark, fpc));
   }
 
+  action reject_fragment { fgoto *puma_parser_error; }
+
   action start_query { MARK(query_start, fpc); }
   action query_string {
     parser->query_string(parser, PTR_TO(query_start), LEN(query_start, fpc));
