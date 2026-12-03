@@ -7,6 +7,16 @@ updates:
     cooldown:
       default-days: 7
 
+  - package-ecosystem: "bundler"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    allow:
+      - dependency-name: "duel"
+    versioning-strategy: "increase"
+
   - package-ecosystem: "docker"
     directory: "/.agents/skills/releasing-puma/scripts"
     schedule:
