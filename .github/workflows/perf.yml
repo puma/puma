@@ -38,7 +38,7 @@ permissions: {}
 jobs:
   # Duel's job, which runs the branch's code, so it only reads.
   duel:
-    uses: sferik/duel-ruby/.github/workflows/duel.yml@3c0c99d95dc2d5620f59e4bb298179422086adf7 # v0.3.1
+    uses: sferik/duel-ruby/.github/workflows/duel.yml@8f022d4d29ecd8e164edb9ab737a885b7ece2d4c # v0.3.2
     permissions:
       contents: read
       pull-requests: read # for the pull request's labels (see c.accept_label)
@@ -57,7 +57,7 @@ jobs:
   push:
     needs: duel
     if: ${{ !cancelled() && github.event_name == 'push' }}
-    uses: sferik/duel-ruby/.github/workflows/duel-push.yml@3c0c99d95dc2d5620f59e4bb298179422086adf7 # v0.3.1
+    uses: sferik/duel-ruby/.github/workflows/duel-push.yml@8f022d4d29ecd8e164edb9ab737a885b7ece2d4c # v0.3.2
     permissions:
       contents: write # to comment on the commit, move the passed branch, and the badge's
     with:
