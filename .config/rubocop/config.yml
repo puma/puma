@@ -16,7 +16,7 @@ AllCops:
   SuggestExtensions: false
   NewCops: enable
   Include:
-    - '.duel.rb'
+    - '.config/duel.rb'
 
 inherit_mode:
   merge:
