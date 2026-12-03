@@ -53,7 +53,7 @@
         "WaitUntilNotFull",
         "GateOpen"
       ],
-      "sha256": "1a7686e5e64af608"
+      "sha256": "515c858339dcd53e"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -101,7 +101,7 @@
       "tla": [
         "SpawnThreadIfNeeded"
       ],
-      "sha256": "d72c0fea1590efd4"
+      "sha256": "cfe7e4e9466ef7b4"
     },
     {
       "file": "lib/puma/thread_pool.rb",
