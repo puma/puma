@@ -5,14 +5,17 @@ on:
     branches:
       - main
     paths: &http_probe_paths
-      - '**/*'
-      - '!**/*.md'
-      - '!docs/**'
-      - '!.agents/**'
-      - '!benchmarks/**'
-      - '!.github/workflows/*.yml'
-      - '!.github/APPROVED_CONTRIBUTORS'
       - '.github/workflows/http_probe.yml'
+      - 'bin/**'
+      - 'ext/**'
+      - 'lib/**'
+      - 'test/categories.rb'
+      - 'test/gem_manifest.rb'
+      - 'test/http_probe/**'
+      - 'Gemfile'
+      - 'Rakefile'
+      - 'puma.gemspec'
+      - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: *http_probe_paths

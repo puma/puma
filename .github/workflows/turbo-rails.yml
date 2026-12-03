@@ -9,15 +9,14 @@ on:
       - main
       - '*-stable'
     paths: &turbo_paths
-      - '**/*'
-      - '!**/*.md'
-      - '!docs/**'
-      - '!.agents/**'
-      - '!benchmarks/**'
-      - '!test/**'
-      - '!.github/workflows/*.yml'
-      - '!.github/APPROVED_CONTRIBUTORS'
+      - '.github/scripts/patch_downstream.rb'
       - '.github/workflows/turbo-rails.yml'
+      - 'bin/**'
+      - 'ext/**'
+      - 'lib/**'
+      - 'test/gem_manifest.rb'
+      - 'puma.gemspec'
+      - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: *turbo_paths
