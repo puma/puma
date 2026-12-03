@@ -27,7 +27,8 @@ CanSpawnProcessor == NormalProcessorsDelta(io, spawned, max) < 0
 OverMaxProcessors(iov) == NormalProcessorsDelta(iov, spawned, max) > 0
 
 BusyThreads == spawned - waiting + todo
-GateOpen == BusyThreads < max
+IOAllowance == IF IOCount(io) < MaxIOThreads THEN IOCount(io) ELSE MaxIOThreads
+GateOpen == BusyThreads < max + IOAllowance
 
 SignalNotFull ==
   acceptLoop' = IF acceptLoop = "sleeping" THEN "checking" ELSE acceptLoop
@@ -131,8 +132,8 @@ SpawnThreadIfNeeded(t) ==
                /\ spawned' = spawned + 1
        ELSE /\ pc' = [pc EXCEPT ![t] = "app"]
             /\ UNCHANGED <<io, spawned>>
-  /\ UNCHANGED <<todo, waiting, trimRequested, max, acceptLoop, probe,
-                 probePos>>
+  /\ SignalNotFull
+  /\ UNCHANGED <<todo, waiting, trimRequested, max, probe, probePos>>
 
 WaitUntilNotFull ==
   /\ acceptLoop = "checking"
@@ -226,7 +227,6 @@ RequestsWithinLimit == RequestsInFlight <= MaxMax + MaxIOThreads
 AcceptLoopWakesWithRoom ==
   [](acceptLoop = "sleeping" /\ BusyThreads < max
        => <>(acceptLoop # "sleeping" \/ BusyThreads >= max))
-IOAllowance == IF IOCount(io) < MaxIOThreads THEN IOCount(io) ELSE MaxIOThreads
 AcceptLoopAdmitsIOThreads ==
   [](acceptLoop = "sleeping" /\ BusyThreads < max + IOAllowance
        => <>(acceptLoop # "sleeping" \/ BusyThreads >= max + IOAllowance))
