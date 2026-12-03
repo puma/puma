@@ -1,10 +1,10 @@
 name: Perf
 
 # Duel's performance regression guards, run by Duel's reusable workflow
-# (see Duel's docs/ci.md), which this one calls with what .duel.rb sets
+# (see Duel's docs/ci.md), which this one calls with what .config/duel.rb sets
 # that it needs: it compares a pull request with the branch it targets,
 # a merge queue's group with the queue's base, a push with what was there
-# before (or as c.push_base in .duel.rb says, the last commit Duel
+# before (or as c.push_base in .config/duel.rb says, the last commit Duel
 # passed), and on a schedule, the last release (slow creep).
 on:
   pull_request:
@@ -12,7 +12,7 @@ on:
       - 'lib/**'
       - 'ext/**'
       - 'duel/**'
-      - '.duel.rb'
+      - '.config/duel.rb'
   merge_group: # (a merge queue's)
   push:
     branches: [main] # (and any other branch to guard, a stable one, say)

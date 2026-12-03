@@ -17,7 +17,6 @@ module PumaGemManifest
   NOT_SHIPPED = %w[
     .agents/**/*
     .config/**/*
-    .duel.rb
     .gitattributes
     .github/**/*
     .gitignore

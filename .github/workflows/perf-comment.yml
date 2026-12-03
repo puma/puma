@@ -7,7 +7,7 @@ name: Perf comment
 # out and runs none of the pull request's code, only `duel comment`.
 #
 # And when the label that accepts a regression (c.accept_label in
-# .duel.rb) is added to a pull request, or taken off, it runs the Duel
+# .config/duel.rb) is added to a pull request, or taken off, it runs the Duel
 # job again.
 #
 # (The workflow must be on the default branch before it runs at all.)
