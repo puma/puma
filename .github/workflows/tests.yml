@@ -6,14 +6,24 @@ on:
       - main
       - '*-stable'
     paths: &test_paths
-      - '**/*'
-      - '!**/*.md'
-      - '!docs/**'
-      - '!.agents/**'
-      - '!benchmarks/**'
-      - '!.github/workflows/*.yml'
-      - '!.github/APPROVED_CONTRIBUTORS'
+      - '.config/**'
+      - '.github/scripts/approve_contributor.rb'
+      - '.github/scripts/build-legacy-openssl.sh'
+      - '.github/scripts/check-legacy-openssl.sh'
+      - '.github/scripts/github_actions_info.rb'
+      - '.github/scripts/github_client.rb'
+      - '.github/scripts/pr_gate.rb'
       - '.github/workflows/tests.yml'
+      - 'bin/**'
+      - 'cops/**'
+      - 'duel/**'
+      - 'ext/**'
+      - 'lib/**'
+      - 'test/**'
+      - 'Gemfile'
+      - 'Rakefile'
+      - 'puma.gemspec'
+      - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: *test_paths

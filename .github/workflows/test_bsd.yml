@@ -5,14 +5,15 @@ on:
     branches:
       - main
     paths: &test_paths
-      - "**/*"
-      - "!**/*.md"
-      - "!docs/**"
-      - "!.agents/**"
-      - "!benchmarks/**"
-      - "!.github/workflows/*.yml"
-      - "!.github/APPROVED_CONTRIBUTORS"
       - ".github/workflows/test_bsd.yml"
+      - "bin/**"
+      - "ext/**"
+      - "lib/**"
+      - "test/**"
+      - "Gemfile"
+      - "Rakefile"
+      - "puma.gemspec"
+      - "!**/*.md"
   pull_request:
     paths: *test_paths
   workflow_dispatch:
