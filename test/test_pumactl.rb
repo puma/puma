@@ -19,9 +19,33 @@ class TestPumaControlCli < PumaTest
     begin
       sleep 0.01 until @wait.wait_readable(0.01)
       line = @wait.gets
+      flunk "Server exited before booting:\n#{@server_log}" unless line
       STDOUT.syswrite "#{line}\n" if log
       @server_log << line
-    end until line&.include?('Use Ctrl-C to stop')
+    end until line.include?('Use Ctrl-C to stop')
+  end
+
+  # Runs `pumactl start` in a thread. If startup fails, ControlCLI#run prints
+  # the error and calls `exit 1`. A SystemExit in any thread ends the whole
+  # test process without a report, so catch it here and close the pipe so
+  # wait_booted fails with the server log instead.
+  def start_control_server(opts)
+    control_cli = Puma::ControlCLI.new (opts + ["start"]), @ready, @ready
+    Thread.new do
+      control_cli.run
+    rescue SystemExit
+      nil
+    ensure
+      @ready.close
+    end
+  end
+
+  # Lets the control server bind port 0, then reads the port it got from the
+  # log. Picking a free port ahead of time races with other parallel tests.
+  def control_url_with_bound_port(url)
+    port = @server_log[%r{Starting control server on \w+://(?:\[[^\]]+\]|[^:/?]+):(\d+)}, 1]
+    assert port, "Control server port not found in log:\n#{@server_log}"
+    url.sub(':0', ":#{port}")
   end
 
   def teardown
@@ -171,10 +195,7 @@ class TestPumaControlCli < PumaTest
       "--config-file", "test/config/app.rb"
     ]
 
-    control_cli = Puma::ControlCLI.new (opts + ["start"]), @ready, @ready
-    t = Thread.new do
-      control_cli.run
-    end
+    t = start_control_server opts
 
     wait_booted # read server log
 
@@ -248,7 +269,6 @@ class TestPumaControlCli < PumaTest
   def control_ssl(host)
     skip_unless :ssl
     ip = host&.start_with?('[') ? host[1..-2] : host
-    port = UniquePort.call(ip)
 
     Dir.mktmpdir do |dir|
       key, cert = control_ssl_certificate(ip)
@@ -264,7 +284,7 @@ class TestPumaControlCli < PumaTest
         "key=#{key_path}&cert=#{cert_path}"
       end
 
-      url = "ssl://#{host}:#{port}?#{query}"
+      url = "ssl://#{host}:0?#{query}"
       opts = [
         "--control-url", url,
         "--control-token", "ctrl",
@@ -272,10 +292,10 @@ class TestPumaControlCli < PumaTest
         "--config-file", "test/config/app.rb"
       ]
 
-      control_cli = Puma::ControlCLI.new (opts + ["start"]), @ready, @ready
-      t = Thread.new { control_cli.run }
+      t = start_control_server opts
 
       wait_booted
+      opts[1] = control_url_with_bound_port url
 
       assert_command_cli_output opts + ["status"], "Puma is started"
       assert_command_cli_output opts + ["stop"], "Command stop sent success"
@@ -350,10 +370,7 @@ class TestPumaControlCli < PumaTest
       "--config-file", "test/config/app.rb"
     ]
 
-    control_cli = Puma::ControlCLI.new (opts + ["start"]), @ready, @ready
-    t = Thread.new do
-      control_cli.run
-    end
+    t = start_control_server opts
 
     wait_booted
 
@@ -364,8 +381,7 @@ class TestPumaControlCli < PumaTest
   end
 
   def test_control_ipv6
-    port = UniquePort.call '::1'
-    url = "tcp://[::1]:#{port}"
+    url = "tcp://[::1]:0"
 
     opts = [
       "--control-url", url,
@@ -373,12 +389,10 @@ class TestPumaControlCli < PumaTest
       "--config-file", "test/config/app.rb"
     ]
 
-    control_cli = Puma::ControlCLI.new (opts + ["start"]), @ready, @ready
-    t = Thread.new do
-      control_cli.run
-    end
+    t = start_control_server opts
 
     wait_booted
+    opts[1] = control_url_with_bound_port url
 
     assert_command_cli_output opts + ["status"], "Puma is started"
     assert_command_cli_output opts + ["stop"], "Command stop sent success"
