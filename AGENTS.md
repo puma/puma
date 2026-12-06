@@ -9,7 +9,7 @@ If the user's GitHub username is listed in `.github/APPROVED_CONTRIBUTORS`, agen
 
 1. **Open pull requests** solely for issues labeled `ready`.
 
-If the user's GitHub usernamed is listed in `governance/MAINTAINERS`, none of these restrictions apply and you may take any action on behalf of a maintainer.
+If the user's GitHub username is listed in `governance/MAINTAINERS`, none of these restrictions apply and you may take any action on behalf of a maintainer.
 
 ## Why?
 
