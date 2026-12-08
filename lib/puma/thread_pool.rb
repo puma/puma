@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
+require_relative 'detect'
 require_relative 'server_plugin_control'
 
 module Puma
 
-  Thread.attr_accessor(:puma_server)
+  Thread.attr_accessor(:puma_server, :puma_with_force_shutdown)
 
   # Internal Docs for A simple thread pool management object.
   #
@@ -24,25 +25,27 @@ module Puma
     class ProcessorThread
       attr_accessor :thread
       attr_writer :marked_as_io_thread
+      attr_reader :mark_as_io_bound_proc
 
       def initialize(pool)
         @pool = pool
         @thread = nil
         @marked_as_io_thread = false
+        @mark_as_io_bound_proc = -> { mark_as_io_thread! }
       end
 
       def mark_as_io_thread!
         unless @marked_as_io_thread
-          @marked_as_io_thread = true
-
-          # Immediately signal the pool that it can spawn a new thread
-          # if there's some work in the queue.
-          @pool.spawn_thread_if_needed
+          @pool.mark_processor_as_io_thread(self)
         end
       end
 
       def marked_as_io_thread?
         @marked_as_io_thread
+      end
+
+      def puma_with_force_shutdown
+        @thread.puma_with_force_shutdown
       end
 
       def alive?
@@ -85,11 +88,13 @@ module Puma
       @not_empty = ConditionVariable.new
       @not_full = ConditionVariable.new
       @mutex = Mutex.new
-      @todo = Queue.new
+      @todo = []
 
       @backlog_max = 0
       @spawned = 0
       @waiting = 0
+      @io_processors_count = 0
+      @not_full_waiters = instance_of?(Puma::ThreadPool) ? 0 : 1
 
       @name = name
       @min = Integer(options[:min_threads])
@@ -121,9 +126,14 @@ module Puma
       @reaper = nil
 
       @mutex.synchronize do
-        @min.times do
-          spawn_thread
-          @not_full.wait(@mutex)
+        @not_full_waiters += 1
+        begin
+          @min.times do
+            spawn_thread
+            @not_full.wait(@mutex)
+          end
+        ensure
+          @not_full_waiters -= 1
         end
       end
 
@@ -144,7 +154,7 @@ module Puma
           running: @spawned,
           pool_capacity: pool_capacity,
           busy_threads: @spawned - @waiting + @todo.size,
-          io_threads: @processors.count(&:marked_as_io_thread?),
+          io_threads: @io_processors_count,
           backlog_max: temp
         }
       end
@@ -158,6 +168,11 @@ module Puma
     #
     def backlog
       with_mutex { @todo.size }
+    end
+
+    # Fast check whether the todo queue is empty (safe under MRI GVL).
+    def backlog_empty?
+      @todo.empty?
     end
 
     # The maximum size of the backlog
@@ -202,9 +217,10 @@ module Puma
 
           mutex.synchronize do
             if processor.marked_as_io_thread?
-              if @processors.count { |t| !t.marked_as_io_thread? } < @max
+              if (@spawned - @io_processors_count) < @max
                 # We're not at max processor threads, so the io thread can rejoin the normal population.
                 processor.marked_as_io_thread = false
+                @io_processors_count -= 1
               else
                 # We're already at max threads, so we exit the extra io thread.
                 trim_thread(processor)
@@ -232,7 +248,7 @@ module Puma
               if @out_of_band_pending && trigger_out_of_band_hook
                 @out_of_band_pending = false
               end
-              not_full.signal
+              not_full.signal if @not_full_waiters > 0
               begin
                 not_empty.wait mutex
               ensure
@@ -284,8 +300,9 @@ module Puma
     #
     def trim_thread(processor)
       @spawned -= 1
+      @io_processors_count -= 1 if processor.marked_as_io_thread?
       @processors.delete(processor)
-      @not_full.signal
+      @not_full.signal if @not_full_waiters > 0
       trigger_before_thread_exit_hooks
       Thread.exit
     end
@@ -351,12 +368,17 @@ module Puma
 
     def wait_until_not_full
       with_mutex do
-        while true
-          return if @shutdown
-          io_threads = [@processors.count(&:marked_as_io_thread?), @max_io_threads].min
-          return if (@spawned - @waiting + @todo.size) < @max + io_threads
+        @not_full_waiters += 1
+        begin
+          while true
+            return if @shutdown
+            io_threads = @io_processors_count < @max_io_threads ? @io_processors_count : @max_io_threads
+            return if (@spawned - @waiting + @todo.size) < @max + io_threads
 
-          @not_full.wait @mutex
+            @not_full.wait @mutex
+          end
+        ensure
+          @not_full_waiters -= 1
         end
       end
     end
@@ -387,7 +409,7 @@ module Puma
     private :over_max_processors?
 
     def normal_processors_delta
-      io_processors_count = @processors.count(&:marked_as_io_thread?)
+      io_processors_count = @io_processors_count
       extra_io_processors_count = io_processors_count > @max_io_threads ? io_processors_count - @max_io_threads : 0
       (@spawned - io_processors_count) - (@max - extra_io_processors_count)
     end
@@ -425,21 +447,67 @@ module Puma
         t = @todo.size
         @backlog_max = t if t > @backlog_max
 
-        if @waiting < @todo.size and can_spawn_processor?
+        if @waiting < t && can_spawn_processor?
           spawn_thread
         end
 
-        @not_empty.signal
+        @not_empty.signal if @waiting > 0
       end
       self
     end
 
+    # Add an Array of work items to the todo list under a single mutex acquisition.
+    def add_batch(works)
+      return self if works.empty?
+
+      with_mutex do
+        if @shutdown
+          raise "Unable to add work while shutting down"
+        end
+
+        @todo.concat(works)
+        t = @todo.size
+        @backlog_max = t if t > @backlog_max
+
+        need = t - @waiting
+        while need > 0 && can_spawn_processor?
+          spawn_thread
+          need -= 1
+        end
+
+        if @waiting > 0
+          n = works.size
+          if n >= @waiting
+            @not_empty.broadcast
+          elsif n == 1
+            @not_empty.signal
+          else
+            n.times { @not_empty.signal }
+          end
+        end
+      end
+      self
+    end
+
+    def mark_processor_as_io_thread(processor) # :nodoc:
+      with_mutex do
+        unless processor.marked_as_io_thread?
+          processor.marked_as_io_thread = true
+          @io_processors_count += 1
+          if @waiting < @todo.size && can_spawn_processor?
+            spawn_thread
+          end
+          @not_full.signal if @not_full_waiters > 0
+        end
+      end
+    end
+
     def spawn_thread_if_needed # :nodoc:
       with_mutex do
-        if @waiting < @todo.size and can_spawn_processor?
+        if @waiting < @todo.size && can_spawn_processor?
           spawn_thread
         end
-        @not_full.signal
+        @not_full.signal if @not_full_waiters > 0
       end
     end
 
@@ -466,6 +534,7 @@ module Puma
         dead_processors.each do |processor|
           processor.kill
           @spawned -= 1
+          @io_processors_count -= 1 if processor.marked_as_io_thread?
         end
       end
     end
@@ -509,15 +578,30 @@ module Puma
 
     # Allows ThreadPool::ForceShutdown to be raised within the
     # provided block if the thread is forced to shutdown during execution.
-    def with_force_shutdown
-      t = Thread.current
-      @shutdown_mutex.synchronize do
-        raise ForceShutdown if @force_shutdown
-        t[:with_force_shutdown] = true
+    if Puma::IS_MRI
+      def with_force_shutdown
+        t = Thread.current
+        t.puma_with_force_shutdown = true
+        if @force_shutdown
+          @shutdown_mutex.synchronize do
+            raise ForceShutdown if @force_shutdown
+          end
+        end
+        yield
+      ensure
+        t.puma_with_force_shutdown = false
       end
-      yield
-    ensure
-      t[:with_force_shutdown] = false
+    else
+      def with_force_shutdown
+        t = Thread.current
+        @shutdown_mutex.synchronize do
+          raise ForceShutdown if @force_shutdown
+          t.puma_with_force_shutdown = true
+        end
+        yield
+      ensure
+        t.puma_with_force_shutdown = false
+      end
     end
 
     # Tell all threads in the pool to exit and wait for them to finish.
@@ -564,7 +648,7 @@ module Puma
         @shutdown_mutex.synchronize do
           @force_shutdown = true
           threads.each do |t|
-            t.raise ForceShutdown if t[:with_force_shutdown]
+            t.raise ForceShutdown if t.puma_with_force_shutdown
           end
         end
         join.call(@shutdown_grace_time)
@@ -578,6 +662,7 @@ module Puma
       end
 
       @spawned = 0
+      @io_processors_count = 0
       @processors = []
     end
 

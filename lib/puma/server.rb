@@ -81,6 +81,7 @@ module Puma
       @thread = nil
       @thread_pool = nil
       @reactor = nil
+      @reactor_batch = []
 
       @env_set_http_version = nil
       @empty_rack_input = nil
@@ -268,10 +269,10 @@ module Puma
       end
 
       if @queue_requests
-        @reactor = Reactor.new(@io_selector_backend) { |c|
+        @reactor = Reactor.new(@io_selector_backend, on_batch_done: method(:flush_reactor_batch)) { |c|
           # Inversion of control, the reactor is calling a method on the server when it
           # is done buffering a request or receives a new request from a keepalive connection.
-          self.reactor_wakeup(c)
+          self.reactor_wakeup_batched(c)
         }
         @reactor.run
       end
@@ -356,6 +357,49 @@ module Puma
       true
     end
 
+    def reactor_wakeup_batched(client)
+      shutdown = !@queue_requests
+      read = client.bytes_read
+      if client.try_to_finish { shutdown_body_limit } || (shutdown && !client.can_close?)
+        @reactor_batch << client
+        true
+      elsif shutdown || client.timeout == 0
+        client.timeout!
+      else
+        client.set_read_timeout(@first_data_timeout) if client.bytes_read > read
+        false
+      end
+    rescue ConnectionError, EOFError
+      close_client_safely(client)
+      true
+    rescue StandardError => e
+      # Writing the error response may block on a client that is not reading,
+      # so leave it to a thread pool thread.
+      client.reactor_error = e
+      @reactor_batch << client
+      true
+    end
+    private :reactor_wakeup_batched
+
+    def flush_reactor_batch
+      return if @reactor_batch.empty?
+
+      begin
+        if @reactor_batch.size == 1
+          @thread_pool << @reactor_batch[0]
+        else
+          @thread_pool.add_batch(@reactor_batch)
+        end
+      rescue ThreadError
+        # Keep clients queued if thread spawn fails
+      rescue StandardError
+        @reactor_batch.each { |c| close_client_safely(c) }
+      ensure
+        @reactor_batch.clear
+      end
+    end
+    private :flush_reactor_batch
+
     def handle_servers
       @env_set_http_version = Object.const_defined?(:Rack) && ::Rack.respond_to?(:release) &&
         Gem::Version.new(::Rack.release) < Gem::Version.new('3.1.0')
@@ -367,6 +411,14 @@ module Puma
         pool = @thread_pool
         queue_requests = @queue_requests
         drain = options[:drain_on_shutdown] ? 0 : nil
+        accept_batch = []
+        fast_accept_sockets = {}.compare_by_identity
+        @binder.ios.each do |sock|
+          if (sock.instance_of?(::TCPServer) || (HAS_UNIX_SOCKET && sock.instance_of?(::UNIXServer))) &&
+             sock.method(:accept_nonblock).owner == sock.class
+            fast_accept_sockets[sock] = true
+          end
+        end
 
         addr_send_name, addr_value = case options[:remote_address]
         when :value
@@ -431,19 +483,43 @@ module Puma
                   end
                 end
 
-                io = begin
-                  sock.accept_nonblock
-                rescue IO::WaitReadable
-                  next
-                rescue Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM => e
-                  accept_resource_error e
-                  next
-                end
-                drain += 1 if shutting_down?
+                if !shutting_down? && @queue_requests && !@cluster_accept_loop_delay.on? && fast_accept_sockets[sock]
+                  accept_batch.clear
+                  32.times do
+                    begin
+                      io = sock.accept_nonblock(exception: false)
+                    rescue Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM => e
+                      accept_resource_error e
+                      break
+                    end
+                    break if io == :wait_readable
 
-                client = new_client(io, sock)
-                client.send(addr_send_name, addr_value) if addr_value
-                pool << client
+                    client = new_client(io, sock)
+                    client.send(addr_send_name, addr_value) if addr_value
+                    accept_batch << client
+                  end
+                  unless accept_batch.empty?
+                    if accept_batch.size == 1
+                      pool << accept_batch[0]
+                    else
+                      pool.add_batch(accept_batch)
+                    end
+                  end
+                else
+                  io = begin
+                    sock.accept_nonblock
+                  rescue IO::WaitReadable
+                    next
+                  rescue Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM => e
+                    accept_resource_error e
+                    next
+                  end
+                  drain += 1 if shutting_down?
+
+                  client = new_client(io, sock)
+                  client.send(addr_send_name, addr_value) if addr_value
+                  pool << client
+                end
               end
             end
           rescue IOError, Errno::EBADF
@@ -550,8 +626,10 @@ module Puma
           end
         end
 
-        with_force_shutdown(client) do
-          client.finish(@first_data_timeout) { shutdown_body_limit }
+        unless client.ready
+          with_force_shutdown(client) do
+            client.finish(@first_data_timeout) { shutdown_body_limit }
+          end
         end
 
         can_loop = true
@@ -571,14 +649,16 @@ module Puma
             # additional requests on it, so process them
             next_request_ready = if client.has_back_to_back_requests?
               with_force_shutdown(client) { client.process_back_to_back_requests }
-            else
+            elsif !@queue_requests
               with_force_shutdown(client) { client.eagerly_finish { shutdown_body_limit } }
+            else
+              false
             end
 
             if next_request_ready
-              # When Puma has spare threads, allow this one to be monopolized
-              # Perf optimization for https://github.com/puma/puma/issues/3788
-              if @thread_pool.waiting > 0
+              # When Puma has spare threads or no other queued work, allow inline
+              # looping up to a bounded cap so one pipelined client cannot starve others
+              if requests < 16 && (@thread_pool.waiting > 0 || @thread_pool.backlog_empty?) && !shutting_down?
                 can_loop = true
               else
                 @thread_pool.with_mutex do
@@ -606,7 +686,7 @@ module Puma
         # The ensure tries to close +client+ down
         requests > 0
       ensure
-        client.io_buffer.reset
+        client.io_buffer.reset unless client.io_buffer.empty?
 
         close_client_safely(client) if close_socket
       end
