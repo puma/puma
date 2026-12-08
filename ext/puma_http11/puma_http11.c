@@ -1187,6 +1187,16 @@ static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
     return sym_fallback;
   }
 
+#ifdef HAVE_RB_IO_READ_PENDING
+  {
+    rb_io_t *fptr;
+    GetOpenFile(io, fptr);
+    if (rb_io_read_pending(fptr)) {
+      return sym_fallback;
+    }
+  }
+#endif
+
   if (!wrapper->read_buf) {
     wrapper->read_buf = (char *)xmalloc(PUMA_READ_BUF_INIT_CAP);
     wrapper->read_buf_cap = PUMA_READ_BUF_INIT_CAP;

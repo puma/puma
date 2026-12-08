@@ -187,24 +187,12 @@ module Puma
         allow_chunked = true
         if !force_keep_alive || !@queue_requests
           keep_alive = false
-        elsif use_pflags
-          if (pflags & FLAG_HAS_CONNECTION) == 0
-            keep_alive = true
-          elsif (pflags & FLAG_CONN_CLOSE) != 0
-            keep_alive = false
-          elsif (pflags & FLAG_CONN_KEEP_ALIVE) != 0
-            keep_alive = true
-          else
-            keep_alive = !request_has_close?(env)
-          end
         else
           keep_alive = !request_has_close?(env)
         end
       else
         allow_chunked = false
         if !force_keep_alive || !@queue_requests
-          keep_alive = false
-        elsif use_pflags && (pflags & FLAG_HAS_CONNECTION) == 0
           keep_alive = false
         else
           conn = env[HTTP_CONNECTION]
