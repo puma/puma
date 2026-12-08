@@ -1,24 +1,24 @@
-name: http-probe
+name: rack-proof
 
 on:
   push:
     branches:
       - main
-    paths: &http_probe_paths
-      - '.github/workflows/http_probe.yml'
+    paths: &rack_proof_paths
+      - '.github/workflows/rack_proof.yml'
       - 'bin/**'
       - 'ext/**'
       - 'lib/**'
       - 'test/categories.rb'
       - 'test/gem_manifest.rb'
-      - 'test/http_probe/**'
+      - 'test/rack_proof/**'
       - 'Gemfile'
       - 'Rakefile'
       - 'puma.gemspec'
       - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: *http_probe_paths
+    paths: *rack_proof_paths
   workflow_dispatch:
 
 concurrency:
@@ -29,8 +29,8 @@ permissions:
   contents: read # to fetch code (actions/checkout)
 
 jobs:
-  http-probe:
-    name: ubuntu-latest Ruby 4.0 http-probe
+  rack-proof:
+    name: ubuntu-latest Ruby 4.0 rack-proof
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: |
@@ -44,13 +44,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout Http11Probe
+      - name: Checkout rack-proof
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: http-arena/Http11Probe
-          ref: 8ea50b610b6a24b2f705d59b9c38bda3e7609cae
-          path: tmp/http11probe
+          repository: nateberkopec/rack-proof
+          ref: 796f7dceacdc16e7997265331f501c695316110f
+          path: tmp/rack-proof
           persist-credentials: false
+
+      - name: Setup Lean
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          working_directory: tmp/rack-proof
+          install_args: github:leanprover/lean4
+
+      - name: Cache Lean build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tmp/rack-proof/formal/.lake
+          key: lake-${{ runner.os }}-${{ hashFiles('tmp/rack-proof/mise.toml', 'tmp/rack-proof/formal/lakefile.toml', 'tmp/rack-proof/formal/**/*.lean') }}
+          restore-keys: lake-${{ runner.os }}-
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
@@ -58,13 +71,8 @@ jobs:
           ruby-version: '4.0'
           bundler-cache: true
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0'
-
       - name: Compile Puma
         run: bundle exec rake compile
 
-      - name: Run Http11Probe against Puma
-        run: test/http_probe/run tmp/http11probe
+      - name: Run rack-proof against Puma
+        run: test/rack_proof/run tmp/rack-proof
