@@ -965,6 +965,18 @@ class TestRequestCompliance < TestRequestBase
     create_client req
     assert_equal "hello", @client.body.read
   end
+
+  def test_transfer_encoding_empty_list_elements_accepted
+    [", chunked", ",chunked", "chunked, ", ", , chunked ,"].each do |val|
+      req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: #{val}\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+      create_client req
+      assert_equal "hello", @client.body.read
+    end
+
+    req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: , ,\r\n\r\n0\r\n\r\n"
+    assert_invalid req, "Invalid Transfer-Encoding, empty value"
+    assert_equal 400, @client.error_status_code
+  end
 end
 
 # Tests reset clears per-request error state
