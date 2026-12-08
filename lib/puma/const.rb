@@ -236,6 +236,11 @@ module Puma
     PUMA_CONFIG = "puma.config"
     PUMA_PEERCERT = "puma.peercert"
     PUMA_UNDERSCORE_HEADERS = "puma.underscore_headers"
+    REQUEST_BODY_WAIT = "puma.request_body_wait"
+    PUMA_MARK_AS_IO_BOUND = "puma.mark_as_io_bound"
+    PUMA_CONNECTION_CLOSED = "puma.connection_closed?"
+
+    ZERO_FLOAT = 0.0
 
     HTTP = "http"
     HTTPS = "https"
@@ -250,6 +255,29 @@ module Puma
     HTTP_11_100 = "HTTP/1.1 100 Continue\r\n\r\n"
     HTTP_11_200 = "HTTP/1.1 200 OK\r\n"
     HTTP_10_200 = "HTTP/1.0 200 OK\r\n"
+    HTTP_11_PREFIX = "HTTP/1.1 "
+    HTTP_10_PREFIX = "HTTP/1.0 "
+
+    # Parser metadata bitmask flags (must match Puma::HttpParser::FLAG_*)
+    FLAG_HAS_UNDERSCORE        = 1 << 0
+    FLAG_HAS_CONTENT_LENGTH    = 1 << 1
+    FLAG_HAS_TRANSFER_ENCODING = 1 << 2
+    FLAG_HAS_EXPECT            = 1 << 3
+    FLAG_HAS_CONNECTION        = 1 << 4
+    FLAG_CONN_CLOSE            = 1 << 5
+    FLAG_CONN_KEEP_ALIVE       = 1 << 6
+    FLAG_HAS_HOST              = 1 << 7
+    FLAG_HAS_PROXY_HTTPS       = 1 << 8
+    FLAG_IS_HTTP_11            = 1 << 9
+    FLAG_IS_HTTP_10            = 1 << 10
+    FLAG_IS_HEAD               = 1 << 11
+
+    # Response header bitmask flags (must match Puma::IOBuffer::RESP_*)
+    RESP_HAS_CL     = 1 << 0
+    RESP_HAS_TE     = 1 << 1
+    RESP_HAS_CONN   = 1 << 2
+    RESP_HAS_HIJACK = 1 << 3
+    RESP_HAS_DATE   = 1 << 4
 
     CLOSE = "close"
     KEEP_ALIVE = "keep-alive"

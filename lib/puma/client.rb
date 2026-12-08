@@ -86,9 +86,18 @@ module Puma
     # no body share this one object since it has no state.
     EmptyBody = NullIO.new
 
+    HAS_C_DUP_ENV = defined?(Puma::HttpParser) && Puma::HttpParser.respond_to?(:dup_env)
+    HAS_C_PEERIP = defined?(Puma::HttpParser) && Puma::HttpParser.respond_to?(:peerip)
+    HAS_C_READ_AND_PARSE = defined?(Puma::HttpParser) && Puma::HttpParser.method_defined?(:read_and_parse)
+    HAS_C_IO_BUFFER = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:write_response_headers)
+    HAS_C_FLUSH_SOCKET = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:flush_to_socket)
+    private_constant :HAS_C_DUP_ENV, :HAS_C_PEERIP, :HAS_C_READ_AND_PARSE, :HAS_C_IO_BUFFER, :HAS_C_FLUSH_SOCKET
+
     attr_reader :env, :to_io, :body, :io, :timeout_at, :ready, :hijacked,
                 :tempfile, :io_buffer, :http_content_length_limit_exceeded,
-                :requests_served, :error_status_code, :bytes_read
+                :requests_served, :error_status_code, :bytes_read,
+                :plain_socket, :native_parser, :parser_flags, :has_parser_flags,
+                :c_io_buffer, :c_flush_socket, :pending_write
 
     attr_writer :peerip, :http_content_length_limit, :supported_http_methods,
                 :allow_underscore_headers, :continue_callback
@@ -100,12 +109,20 @@ module Puma
       @io = io
       @to_io = io.to_io
       @io_buffer = IOBuffer.new
+      @c_io_buffer = HAS_C_IO_BUFFER && @io_buffer.instance_of?(Puma::IOBuffer)
+      @c_flush_socket = HAS_C_FLUSH_SOCKET && @io_buffer.instance_of?(Puma::IOBuffer)
       @proto_env = env
-      @env = env&.dup
+      @env = if env
+        HAS_C_DUP_ENV ? Puma::HttpParser.dup_env(env) : env.dup
+      end
 
       http_parser ||= Puma.default_http_parser
       @parser = http_parser.respond_to?(:call) ? http_parser.call : http_parser.new
+      @native_parser = HAS_C_READ_AND_PARSE && @parser.instance_of?(Puma::HttpParser)
+      @plain_socket = @io.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && @io.instance_of?(::UNIXSocket))
       @parsed_bytes = 0
+      @parser_flags = 0
+      @has_parser_flags = false
       @read_header = true
       @read_proxy = false
       @ready = false
@@ -121,6 +138,8 @@ module Puma
 
       @requests_served = 0
       @hijacked = false
+      @full_hijack_proc = nil
+      @connection_closed_proc = nil
 
       @http_content_length_limit = nil
       @http_content_length_limit_exceeded = nil
@@ -134,6 +153,9 @@ module Puma
       @listener = nil
       @remote_addr_header = nil
       @expect_proxy_proto = false
+      @cached_host = nil
+      @cached_server_name = nil
+      @cached_server_port = nil
 
       @body_remain = 0
       @bytes_read = 0
@@ -141,8 +163,8 @@ module Puma
 
       @in_last_chunk = false
 
-      # need unfrozen ASCII-8BIT, +'' is UTF-8
-      @read_buffer = String.new # rubocop: disable Performance/UnfreezeString
+      # Lazily allocated unfrozen ASCII-8BIT buffer for Ruby fallback & body reads
+      @read_buffer = nil
     end
 
     def closed?
@@ -161,10 +183,14 @@ module Puma
     end
 
     # For the full hijack protocol, `env['rack.hijack']` is set to
-    # `client.method :full_hijack`
+    # a cached proc calling `#full_hijack`
     def full_hijack
       @hijacked = true
       env[HIJACK_IO] ||= @io
+    end
+
+    def connection_closed_proc(server)
+      @connection_closed_proc ||= -> { server.closed_socket?(@io) }
     end
 
     # @!attribute [r] in_data_phase
@@ -186,19 +212,23 @@ module Puma
 
     # Number of seconds until the timeout elapses.
     # @!attribute [r] timeout
-    def timeout
-      [@timeout_at - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max
+    def timeout(now = Process.clock_gettime(Process::CLOCK_MONOTONIC))
+      t = @timeout_at - now
+      t > 0 ? t : 0
     end
 
     def reset
       @parser.reset
-      @io_buffer.reset
+      @io_buffer.reset unless @io_buffer.empty?
       @read_header = true
       @read_proxy = !!@expect_proxy_proto && @requests_served.zero?
-      @env = @proto_env.dup
+      @env = HAS_C_DUP_ENV ? Puma::HttpParser.dup_env(@proto_env) : @proto_env.dup
       @parsed_bytes = 0
+      @parser_flags = 0
+      @has_parser_flags = false
       @ready = false
       @body_remain = 0
+      @body_read_start = nil
       @peerip = nil if @remote_addr_header
       @in_last_chunk = false
       @http_content_length_limit_exceeded = nil
@@ -213,7 +243,12 @@ module Puma
 
         @parsed_bytes = parser_execute
 
-        @parser.finished? ? process_env_body : false
+        if @parser.finished?
+          load_parser_flags if @native_parser
+          process_env_body
+        else
+          false
+        end
       end
     end
 
@@ -232,12 +267,15 @@ module Puma
     end
 
     def tempfile_close
-      tf_path = @tempfile&.path
-      @tempfile&.close
+      @body = nil
+      return unless @tempfile
+
+      tf_path = @tempfile.path
+      @tempfile.close
       File.unlink(tf_path) if tf_path
       @tempfile = nil
-      @body = nil
     rescue Errno::ENOENT, IOError
+      @tempfile = nil
     end
 
     # If necessary, read the PROXY protocol from the buffer. Returns
@@ -284,16 +322,57 @@ module Puma
       return false unless flush_pending_write
       return read_body(&deadline) if in_data_phase
 
-      data = nil
-      begin
-        data = @io.read_nonblock(CHUNK_SIZE)
-      rescue IO::WaitReadable
-        return false
-      rescue EOFError
-        # Swallow error, don't log
-      rescue SystemCallError, IOError
-        raise ConnectionError, "Connection error detected during read"
+      if @native_parser && @plain_socket && @buffer.nil? && !@read_proxy
+        res = begin
+          @parser.read_and_parse(@io, @env)
+        rescue HttpParserError
+          @env[HTTP_CONNECTION] = CLOSE
+          raise
+        end
+
+        case res
+        when true
+          nread = @parser.nread
+          @parsed_bytes = nread
+          @bytes_read += nread + @parser.body.bytesize
+          load_parser_flags
+          validate_protocol_and_method
+          return process_env_body
+        when :wait_readable
+          return false
+        when :eof
+          @buffer = nil
+          set_ready
+          raise EOFError
+        when :conn_reset
+          raise ConnectionError, "Connection error detected during read"
+        when :parse_error
+          @buffer = @parser.last_read_buffer
+          @bytes_read += @buffer.bytesize if @buffer
+          @parser.reset
+          @parsed_bytes = 0
+          if @proto_env
+            @env = HAS_C_DUP_ENV ? Puma::HttpParser.dup_env(@proto_env) : @proto_env.dup
+          else
+            @env.clear
+          end
+          parser_execute
+        when ::String
+          @bytes_read += res.bytesize
+          @buffer = res
+          @parsed_bytes = @parser.nread
+          @parsed_bytes = parser_execute if @parsed_bytes == 0
+          if @parser.finished?
+            load_parser_flags
+            return process_env_body
+          end
+          return false
+        end
+        # :fallback falls through to Ruby read path
       end
+
+      data = read_nonblock_header
+      return false if data == :wait_readable
 
       # No data means a closed socket
       unless data
@@ -309,16 +388,25 @@ module Puma
         @buffer = data
       end
 
-      return false unless try_to_parse_proxy_protocol
+      unless try_to_parse_proxy_protocol
+        @buffer = @buffer.dup if @buffer.equal?(@read_buffer)
+        return false
+      end
 
       @parsed_bytes = parser_execute
 
-      @parser.finished? ? process_env_body : false
+      if @parser.finished?
+        load_parser_flags if @native_parser
+        process_env_body
+      else
+        @buffer = @buffer.dup if @buffer.equal?(@read_buffer)
+        false
+      end
     end
 
     def eagerly_finish(&deadline)
       return true if @ready
-      while !write_pending? && @to_io.wait_readable(0)
+      while !write_pending?
         read = @bytes_read
         return true if try_to_finish(&deadline)
         check_deadline(&deadline) if deadline
@@ -366,6 +454,40 @@ module Puma
     end
     private :wait_io
 
+    def load_parser_flags
+      @parser_flags = @parser.flags
+      @has_parser_flags = (@parser_flags & (FLAG_IS_HTTP_11 | FLAG_IS_HTTP_10)) != 0
+    end
+    private :load_parser_flags
+
+    def validate_protocol_and_method
+      unless @has_parser_flags
+        if (proto = @env[SERVER_PROTOCOL]) && proto != HTTP_11 && !proto.start_with?('HTTP/1.')
+          @error_status_code = 505
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "HTTP Version Not Supported: #{proto}"
+        end
+      end
+
+      if @supported_http_methods != :any && (meth = @env[REQUEST_METHOD]) && !@supported_http_methods.key?(meth)
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError501, "#{meth} method is not supported"
+      end
+    end
+    private :validate_protocol_and_method
+
+    def read_nonblock_header
+      buf = (@read_buffer ||= String.new(encoding: Encoding::BINARY, capacity: CHUNK_SIZE))
+      @io.read_nonblock(CHUNK_SIZE, buf, exception: false)
+    rescue IO::WaitReadable
+      :wait_readable
+    rescue EOFError
+      nil
+    rescue SystemCallError, IOError
+      raise ConnectionError, "Connection error detected during read"
+    end
+    private :read_nonblock_header
+
     # Wraps `@parser.execute` and adds meaningful error messages
     # @return [Integer] bytes of buffer read by parser
     #
@@ -378,8 +500,8 @@ module Puma
         raise HttpParserError, "HTTP Version Not Supported: #{proto}"
       end
 
-      if @env[REQUEST_METHOD] && @supported_http_methods != :any && !@supported_http_methods.key?(@env[REQUEST_METHOD])
-        raise HttpParserError501, "#{@env[REQUEST_METHOD]} method is not supported"
+      if @supported_http_methods != :any && (meth = @env[REQUEST_METHOD]) && !@supported_http_methods.key?(meth)
+        raise HttpParserError501, "#{meth} method is not supported"
       end
       ret
     rescue => e
@@ -519,6 +641,10 @@ module Puma
     private_constant :IPV4_MAPPED_IPV6_PREFIX
 
     def socket_peerip
+      if HAS_C_PEERIP && @io.instance_of?(::TCPSocket)
+        ip = Puma::HttpParser.peerip(@io)
+        return ip if ip
+      end
       unmap_ipv6(@io.peeraddr.last)
     end
 
@@ -534,22 +660,23 @@ module Puma
     # @return [Boolean] true if the body can be completely read, false otherwise
     #
     def setup_body
+      flags = @has_parser_flags ? @parser_flags : -1
+
       # The parsers preserve underscores as commas to distinguish these aliases
       # from real framing headers. Reject them before 100 Continue or body reads,
       # regardless of allow_underscore_headers, to avoid proxy disagreements.
-      if @env.key?('HTTP_CONTENT,LENGTH') || @env.key?('HTTP_TRANSFER,ENCODING')
+      if (flags < 0 || (flags & FLAG_HAS_UNDERSCORE) != 0) &&
+          (@env.key?('HTTP_CONTENT,LENGTH') || @env.key?('HTTP_TRANSFER,ENCODING'))
         @error_status_code = 400
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, 'Underscores are not allowed in HTTP framing headers'
       end
 
-      @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-
-      te = @env[TRANSFER_ENCODING2]
-      cl = @env[CONTENT_LENGTH]
+      te = flags < 0 || (flags & FLAG_HAS_TRANSFER_ENCODING) != 0 ? @env[TRANSFER_ENCODING2] : nil
+      cl = flags < 0 || (flags & FLAG_HAS_CONTENT_LENGTH) != 0 ? @env[CONTENT_LENGTH] : nil
 
       if te
-        if @env.key?(CONTENT_LENGTH)
+        if cl || @env.key?(CONTENT_LENGTH)
           @error_status_code = 400
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "#{TE_ERR_MSG}, cannot be combined with Content-Length"
@@ -584,7 +711,9 @@ module Puma
         raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
       end
 
-      if @env[HTTP_EXPECT] == CONTINUE && @env[SERVER_PROTOCOL] != HTTP_10
+      if (flags < 0 || (flags & FLAG_HAS_EXPECT) != 0) &&
+          @env[HTTP_EXPECT] == CONTINUE &&
+          (flags < 0 ? @env[SERVER_PROTOCOL] != HTTP_10 : (flags & FLAG_IS_HTTP_10) == 0)
         if @continue_callback && (response = @continue_callback.call(@env))
           reject_continue response
         end
@@ -596,7 +725,9 @@ module Puma
       parser_body = @parser.body
 
       if te
+        @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
         @env.delete TRANSFER_ENCODING2
+        @buffer = nil
         return setup_chunked_body parser_body
       end
 
@@ -605,6 +736,7 @@ module Puma
       unless cl
         @buffer = parser_body.empty? ? nil : parser_body
         @body = EmptyBody
+        @env[REQUEST_BODY_WAIT] = ZERO_FLOAT
         set_ready
         return true
       end
@@ -628,12 +760,16 @@ module Puma
           @body = StringIO.new parser_body
           @buffer = nil
         else
-          @body = StringIO.new(parser_body[0,content_length])
-          @buffer = parser_body[content_length..-1]
+          @body = StringIO.new(parser_body.byteslice(0, content_length))
+          @buffer = parser_body.byteslice(content_length..-1)
         end
+        @env[REQUEST_BODY_WAIT] = ZERO_FLOAT
         set_ready
         return true
       end
+
+      @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
+      @buffer = nil
 
       if remain > MAX_BODY
         @body = Tempfile.create(Const::PUMA_TMP_BASE)
@@ -664,10 +800,14 @@ module Puma
 
       # don't bother with reading zero bytes
       unless remain.zero?
+        buf = (@read_buffer ||= String.new(encoding: Encoding::BINARY, capacity: CHUNK_SIZE))
         begin
-          chunk = @io.read_nonblock(remain.clamp(0, CHUNK_SIZE), @read_buffer)
+          chunk = @io.read_nonblock(remain.clamp(0, CHUNK_SIZE), buf, exception: false)
+          return false if chunk == :wait_readable
         rescue IO::WaitReadable
           return false
+        rescue EOFError
+          chunk = nil
         rescue SystemCallError, IOError
           raise ConnectionError, "Connection error detected during read"
         end
@@ -696,11 +836,15 @@ module Puma
     end
 
     def read_chunked_body(&deadline)
+      buf = (@read_buffer ||= String.new(encoding: Encoding::BINARY, capacity: CHUNK_SIZE))
       while true
         begin
-          chunk = @io.read_nonblock(CHUNK_SIZE, @read_buffer)
+          chunk = @io.read_nonblock(CHUNK_SIZE, buf, exception: false)
+          return false if chunk == :wait_readable
         rescue IO::WaitReadable
           return false
+        rescue EOFError
+          chunk = nil
         rescue SystemCallError, IOError
           raise ConnectionError, "Connection error detected during read"
         end
@@ -941,7 +1085,7 @@ module Puma
 
     def set_ready
       if @body_read_start
-        @env['puma.request_body_wait'] = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - @body_read_start
+        @env[REQUEST_BODY_WAIT] = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - @body_read_start
       end
       @requests_served += 1
       @ready = true

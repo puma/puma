@@ -3,6 +3,8 @@
 require "time"
 
 module Puma
+  Thread.attr_accessor(:puma_date_sec, :puma_date_header)
+
   #———————————————————————— DO NOT USE — this class is for internal use only ———
 
 
@@ -33,6 +35,9 @@ module Puma
 
     CUSTOM_STAT = 'CUSTOM'
 
+    HAS_C_FLUSH_SOCKET = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:flush_to_socket)
+    private_constant :HAS_C_FLUSH_SOCKET
+
     include Puma::Const
 
     # Takes the request contained in +client+, invokes the Rack application to construct
@@ -60,7 +65,7 @@ module Puma
 
       return :close if closed_socket?(socket)
 
-      write_pending_interim socket, client
+      write_pending_interim socket, client if client.pending_write
 
       if @early_hints
         env[EARLY_HINTS] = lambda { |headers|
@@ -75,8 +80,13 @@ module Puma
         }
       end
 
-      env["puma.mark_as_io_bound"] = -> { processor.mark_as_io_thread! }
-      env["puma.connection_closed?"] = -> { closed_socket?(socket) }
+      env[PUMA_MARK_AS_IO_BOUND] = if processor.respond_to?(:mark_as_io_bound_proc)
+        processor.mark_as_io_bound_proc
+      else
+        processor.instance_variable_get(:@mark_as_io_bound_proc) ||
+          processor.instance_variable_set(:@mark_as_io_bound_proc, -> { processor.mark_as_io_thread! })
+      end
+      env[PUMA_CONNECTION_CLOSED] = client.connection_closed_proc(self)
 
       begin
         status, headers, app_body = @thread_pool.with_force_shutdown do
@@ -111,10 +121,10 @@ module Puma
       end
       prepare_response(status, headers, res_body, requests, client)
     ensure
-      io_buffer.reset
+      io_buffer.reset unless io_buffer.empty?
       app_body.close if app_body.respond_to? :close
       client&.tempfile_close
-      if after_reply = env[RACK_AFTER_REPLY]
+      if (after_reply = env[RACK_AFTER_REPLY]) && !after_reply.empty?
         after_reply.each do |o|
           begin
             o.call
@@ -124,7 +134,7 @@ module Puma
         end
       end
 
-      if response_finished = env[RACK_RESPONSE_FINISHED]
+      if (response_finished = env[RACK_RESPONSE_FINISHED]) && !response_finished.empty?
         response_finished.reverse_each do |o|
           begin
             o.call(env, status, headers, error)
@@ -152,22 +162,105 @@ module Puma
 
       return :close if closed_socket?(socket)
 
-      write_pending_interim socket, client
+      write_pending_interim socket, client if client.pending_write
 
       # Close the connection after a reasonable number of inline requests
       force_keep_alive = @enable_keep_alives && client.requests_served < @max_keep_alive
 
-      resp_info = str_headers(env, status, headers, io_buffer, force_keep_alive)
+      use_pflags = client.has_parser_flags
+      pflags = use_pflags ? client.parser_flags : 0
+
+      if use_pflags
+        no_body = (pflags & FLAG_IS_HEAD) != 0
+        http_11 = (pflags & FLAG_IS_HTTP_11) != 0 || status == 505
+      else
+        no_body = env[REQUEST_METHOD] == HEAD
+        proto = env[SERVER_PROTOCOL]
+        http_11 = proto == HTTP_11 || status == 505 || (proto != HTTP_10 && proto&.start_with?('HTTP/1.'))
+      end
+
+      if status != 200
+        no_body ||= status < 200 || STATUS_WITH_NO_ENTITY_BODY[status]
+      end
+
+      if http_11
+        allow_chunked = true
+        if !force_keep_alive || !@queue_requests
+          keep_alive = false
+        elsif use_pflags
+          if (pflags & FLAG_HAS_CONNECTION) == 0
+            keep_alive = true
+          elsif (pflags & FLAG_CONN_CLOSE) != 0
+            keep_alive = false
+          elsif (pflags & FLAG_CONN_KEEP_ALIVE) != 0
+            keep_alive = true
+          else
+            keep_alive = !request_has_close?(env)
+          end
+        else
+          keep_alive = !request_has_close?(env)
+        end
+      else
+        allow_chunked = false
+        if !force_keep_alive || !@queue_requests
+          keep_alive = false
+        elsif use_pflags && (pflags & FLAG_HAS_CONNECTION) == 0
+          keep_alive = false
+        else
+          conn = env[HTTP_CONNECTION]
+          keep_alive = conn ? conn.casecmp?(KEEP_ALIVE) : false
+        end
+      end
+
+      resp_flags = nil
+      if client.c_io_buffer && headers.instance_of?(::Hash)
+        resp_flags = io_buffer.write_response_headers(
+          status, headers, HTTP_STATUS_CODES, http_11, @date_header, status < 200
+        )
+      end
+
+      if resp_flags
+        content_length = (resp_flags & RESP_HAS_CL) != 0 ? io_buffer.last_content_length : nil
+        has_transfer_encoding = (resp_flags & RESP_HAS_TE) != 0
+        if has_transfer_encoding
+          allow_chunked = false
+          content_length = nil
+        end
+        response_hijack_hdr = (resp_flags & RESP_HAS_HIJACK) != 0 ? io_buffer.last_hijack : nil
+      else
+        io_buffer.reset if client.c_io_buffer && !io_buffer.empty?
+        special = write_headers_ruby(status, headers, io_buffer, http_11)
+        if special
+          content_length, has_transfer_encoding, response_hijack_hdr = special
+          allow_chunked = false if has_transfer_encoding
+        else
+          content_length = nil
+          has_transfer_encoding = false
+          response_hijack_hdr = nil
+        end
+      end
 
       close_body = false
       response_hijack = nil
-      content_length = resp_info[:content_length]
-      keep_alive     = resp_info[:keep_alive]
 
-      if res_body.respond_to?(:each) && !resp_info[:response_hijack]
+      if !response_hijack_hdr && res_body.instance_of?(::Array)
+        if !content_length && !has_transfer_encoding && status != 204 && status != 304
+          if res_body.length == 1 && (first = res_body[0]).instance_of?(::String)
+            body = res_body
+            content_length = first.bytesize
+          else
+            body = res_body.include?(nil) ? res_body.compact : res_body
+            cl = 0
+            body.each { |s| cl += s.bytesize }
+            content_length = cl
+          end
+        else
+          body = res_body
+        end
+      elsif res_body.respond_to?(:each) && !response_hijack_hdr
         # below converts app_body into body, dependent on app_body's characteristics, and
         # content_length will be set if it can be determined
-        if !content_length && !resp_info[:transfer_encoding] && status != 204 && status != 304
+        if !content_length && !has_transfer_encoding && status != 204 && status != 304
           if res_body.respond_to?(:to_ary) && (array_body = res_body.to_ary) &&
               array_body.is_a?(Array)
             body = array_body.compact
@@ -205,53 +298,78 @@ module Puma
         # partial hijack, from Rack spec:
         #   Servers must ignore the body part of the response tuple when the
         #   rack.hijack response header is present.
-        response_hijack = resp_info[:response_hijack] || res_body
+        response_hijack = response_hijack_hdr || res_body
       end
 
-      line_ending = LINE_END
-
-      cork_socket socket
-
-      http_10_keep_alive = resp_info[:http_10_keep_alive]
-      if http_10_keep_alive && !resp_info[:no_body] && !content_length &&
-          !resp_info[:transfer_encoding] && !response_hijack
+      http_10_keep_alive = !http_11 && keep_alive
+      if http_10_keep_alive && !no_body && !content_length &&
+          !has_transfer_encoding && !response_hijack
         # a body of unknown length can only be delimited by closing the
         # connection (RFC 9112 §6.3), so it cannot be kept alive
         keep_alive = http_10_keep_alive = false
       end
-      io_buffer << CONNECTION_KEEP_ALIVE if http_10_keep_alive
 
-      if resp_info[:no_body]
+      if no_body && status != 101
         # 101 (Switching Protocols) doesn't return here or have content_length,
         # it should be using `response_hijack`
-        unless status == 101
-          if content_length && status != 204
-            io_buffer.append CONTENT_LENGTH_S, content_length.to_s, line_ending
+        cl_to_write = content_length && status != 204 ? content_length : nil
+        if resp_flags
+          io_buffer.finish_headers(cl_to_write, keep_alive, http_11, false, resp_flags)
+        else
+          io_buffer << CONNECTION_CLOSE if http_11 && !keep_alive
+          io_buffer << CONNECTION_KEEP_ALIVE if http_10_keep_alive
+          if cl_to_write
+            io_buffer.append CONTENT_LENGTH_S, cl_to_write.to_s, LINE_END
           end
-
           io_buffer << LINE_END
-          fast_write_str socket, io_buffer.read_and_reset
+        end
 
-          uncork_socket socket.flush
-          return keep_alive ? :keep_alive : :close
+        if client.c_flush_socket && client.plain_socket
+          res = io_buffer.flush_to_socket(socket, nil)
+          if res == :partial
+            fast_write_str socket, io_buffer.read_and_reset
+          elsif res == false
+            fast_write_str socket, io_buffer.read_and_reset
+          end
+        else
+          fast_write_str socket, io_buffer.read_and_reset
+          socket.flush unless client.plain_socket
         end
-      else
-        if content_length
-          io_buffer.append CONTENT_LENGTH_S, content_length.to_s, line_ending
-          chunked = false
-        elsif !response_hijack && resp_info[:allow_chunked]
-          io_buffer << TRANSFER_ENCODING_CHUNKED
-          chunked = true
-        end
+        return keep_alive ? :keep_alive : :close
       end
 
-      io_buffer << line_ending
+      if no_body
+        cl_to_write = nil
+        chunked = false
+      elsif content_length
+        cl_to_write = content_length
+        chunked = false
+      elsif !response_hijack && allow_chunked
+        cl_to_write = nil
+        chunked = true
+      else
+        cl_to_write = nil
+        chunked = false
+      end
+
+      if resp_flags
+        io_buffer.finish_headers(cl_to_write, keep_alive, http_11, chunked, resp_flags)
+      else
+        io_buffer << CONNECTION_CLOSE if http_11 && !keep_alive
+        io_buffer << CONNECTION_KEEP_ALIVE if http_10_keep_alive
+        if cl_to_write
+          io_buffer.append CONTENT_LENGTH_S, cl_to_write.to_s, LINE_END
+        elsif chunked
+          io_buffer << TRANSFER_ENCODING_CHUNKED
+        end
+        io_buffer << LINE_END
+      end
 
       # partial hijack, we write headers, then hand the socket to the app via
       # response_hijack.call
       if response_hijack
         fast_write_str socket, io_buffer.read_and_reset
-        uncork_socket socket.flush
+        socket.flush unless client.plain_socket
         response_hijack.call socket
         return :async
       end
@@ -284,13 +402,20 @@ module Puma
       byte_size = str.bytesize
       while n < byte_size
         begin
-          n += socket.write_nonblock(n.zero? ? str : str.byteslice(n..-1))
+          written = socket.write_nonblock(n.zero? ? str : str.byteslice(n..-1), exception: false)
+          if written == :wait_writable
+            unless socket.wait_writable WRITE_TIMEOUT
+              raise ConnectionError, SOCKET_WRITE_ERR_MSG
+            end
+            next
+          end
+          n += written
         rescue Errno::EAGAIN, Errno::EWOULDBLOCK
           unless socket.wait_writable WRITE_TIMEOUT
             raise ConnectionError, SOCKET_WRITE_ERR_MSG
           end
           retry
-        rescue  Errno::EPIPE, SystemCallError, IOError
+        rescue Errno::EPIPE, SystemCallError, IOError
           raise ConnectionError, SOCKET_WRITE_ERR_MSG
         end
       end
@@ -307,11 +432,51 @@ module Puma
     # @raise [ConnectionError]
     #
     def fast_write_response(socket, body, io_buffer, chunked, content_length)
+      if body.instance_of?(::Array) && body.length == 1
+        body_first = body[0]
+        if body_first.is_a?(::String)
+          if HAS_C_FLUSH_SOCKET && io_buffer.is_a?(::Puma::IOBuffer) &&
+              (socket.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && socket.instance_of?(::UNIXSocket)))
+            res = io_buffer.flush_to_socket(socket, body_first)
+            return if res == true
+            if res == :partial
+              fast_write_str socket, io_buffer.read_and_reset
+              return
+            end
+          end
+
+          if body_first.bytesize < BODY_LEN_MAX
+            io_buffer.write body_first
+            fast_write_str socket, io_buffer.read_and_reset
+          else
+            cork_socket socket
+            fast_write_str socket, io_buffer.read_and_reset
+            fast_write_str socket, body_first
+            uncork_socket socket
+          end
+          socket.flush unless socket.instance_of?(::TCPSocket)
+          return
+        end
+      end
+
+      corked = false
       if body.is_a?(::File) && content_length && body.respond_to?(:read)
         if content_length <= IO_BODY_MAX
-          io_buffer.write body.read(content_length)
+          file_data = body.read(content_length)
+          if HAS_C_FLUSH_SOCKET && io_buffer.is_a?(::Puma::IOBuffer) &&
+              (socket.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && socket.instance_of?(::UNIXSocket)))
+            res = io_buffer.flush_to_socket(socket, file_data)
+            return if res == true
+            if res == :partial
+              fast_write_str socket, io_buffer.read_and_reset
+              return
+            end
+          end
+          io_buffer.write file_data
           fast_write_str socket, io_buffer.read_and_reset
         else
+          cork_socket socket
+          corked = true
           fast_write_str socket, io_buffer.read_and_reset
           remaining = content_length
           while remaining > 0 && (chunk = body.read([remaining, BODY_LEN_MAX].min))
@@ -330,6 +495,8 @@ module Puma
           fast_write_str socket, io_buffer.read_and_reset
         else
           # large body, write both header & body to socket
+          cork_socket socket
+          corked = true
           fast_write_str socket, io_buffer.read_and_reset
           fast_write_str socket, body_first
         end
@@ -341,6 +508,10 @@ module Puma
             next if (byte_size = part.bytesize).zero?
             io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
             if io_buffer.length > IO_BUFFER_LEN_MAX
+              unless corked
+                cork_socket socket
+                corked = true
+              end
               fast_write_str socket, io_buffer.read_and_reset
             end
           end
@@ -350,14 +521,27 @@ module Puma
             next if part.bytesize.zero?
             io_buffer.write part
             if io_buffer.length > IO_BUFFER_LEN_MAX
+              unless corked
+                cork_socket socket
+                corked = true
+              end
               fast_write_str socket, io_buffer.read_and_reset
             end
           end
         end
         # may write last body part for non-chunked, also headers if array is empty
-        fast_write_str(socket, io_buffer.read_and_reset) unless io_buffer.length.zero?
+        unless io_buffer.empty?
+          if !corked && HAS_C_FLUSH_SOCKET && io_buffer.is_a?(::Puma::IOBuffer) &&
+              (socket.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && socket.instance_of?(::UNIXSocket)))
+            res = io_buffer.flush_to_socket(socket, nil)
+            return if res == true
+          end
+          fast_write_str(socket, io_buffer.read_and_reset) unless io_buffer.empty?
+        end
       else
         # for enum bodies
+        cork_socket socket
+        corked = true
         if chunked
           empty_body = true
           body.each do |part|
@@ -380,11 +564,11 @@ module Puma
           end
         end
       end
-      socket.flush
-      uncork_socket socket
+      socket.flush unless socket.instance_of?(::TCPSocket)
+      uncork_socket socket if corked
     rescue Errno::EAGAIN, Errno::EWOULDBLOCK
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
-    rescue  Errno::EPIPE, SystemCallError, IOError
+    rescue Errno::EPIPE, SystemCallError, IOError
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
     end
 
@@ -435,72 +619,34 @@ module Puma
 
     def request_has_close?(env)
       return false unless (conn = env[HTTP_CONNECTION])
+      return false if conn == KEEP_ALIVE || conn == "Keep-Alive"
+      return true if conn == CLOSE || conn == "Close"
 
-      conn = conn.downcase
-      conn.include?(CLOSE) && conn.split(",").any? { |option| option.strip == CLOSE }
+      conn_down = conn.downcase
+      conn_down.include?(CLOSE) && conn_down.split(",").any? { |option| option.strip == CLOSE }
     end
     private :request_has_close?
 
-    # Processes and write headers to the IOBuffer.
-    # @param env [Hash] see Puma::Client#env, from request
-    # @param status [Integer] the status returned by the Rack application
-    # @param headers [Hash] the headers returned by the Rack application
-    # @param io_buffer [Puma::IOBuffer] modified in place
-    # @param force_keep_alive [Boolean] 'anded' with keep_alive, based on system
-    #   status and `@max_keep_alive`
-    # @return [Hash] resp_info
-    # @version 5.0.3
-    #
-    def str_headers(env, status, headers, io_buffer, force_keep_alive)
-
+    # Ruby fallback for writing response status line and headers into io_buffer.
+    # Returns nil when none of content-length, transfer-encoding, or rack.hijack
+    # appeared in headers (zero allocation in the common case), otherwise returns
+    # [content_length, has_transfer_encoding, response_hijack].
+    def write_headers_ruby(status, headers, io_buffer, http_11)
       line_ending = LINE_END
       colon = COLON
 
-      resp_info = {}
-      resp_info[:no_body] = env[REQUEST_METHOD] == HEAD
-
-      proto = env[SERVER_PROTOCOL]
-      http_11 = proto == HTTP_11 || status == 505 || (proto != HTTP_10 && proto&.start_with?('HTTP/1.'))
-      if http_11
-        resp_info[:allow_chunked] = true
-        resp_info[:keep_alive] = !request_has_close?(env)
-
-        # An optimization. The most common response is 200, so we can
-        # reply with the proper 200 status without having to compute
-        # the response header.
-        #
-        if status == 200
-          io_buffer << HTTP_11_200
-        else
-          io_buffer.append "#{HTTP_11} #{status} ", fetch_status_code(status), line_ending
-
-          resp_info[:no_body] ||= status < 200 || STATUS_WITH_NO_ENTITY_BODY[status]
-        end
+      if status == 200
+        io_buffer << (http_11 ? HTTP_11_200 : HTTP_10_200)
       else
-        resp_info[:allow_chunked] = false
-        conn = env[HTTP_CONNECTION]
-        resp_info[:keep_alive] = conn ? conn.downcase == KEEP_ALIVE : false
-
-        # Same optimization as above for HTTP/1.1
-        #
-        if status == 200
-          io_buffer << HTTP_10_200
-        else
-          io_buffer.append "HTTP/1.0 #{status} ",
-                       fetch_status_code(status), line_ending
-
-          resp_info[:no_body] ||= status < 200 || STATUS_WITH_NO_ENTITY_BODY[status]
-        end
+        io_buffer.append(
+          http_11 ? HTTP_11_PREFIX : HTTP_10_PREFIX,
+          status.to_s, " ", fetch_status_code(status), line_ending
+        )
       end
 
-      # regardless of what the client wants, we always close the connection
-      # if running without request queueing
-      resp_info[:keep_alive] &&= @queue_requests
-
-      # see prepare_response
-      resp_info[:keep_alive] &&= force_keep_alive
-
-      resp_info[:response_hijack] = nil
+      content_length = nil
+      has_transfer_encoding = false
+      response_hijack = nil
       has_date = false
 
       headers.each do |k, vs|
@@ -511,19 +657,18 @@ module Puma
         when CONTENT_LENGTH2
           next if illegal_header_value?(vs)
           # nil.to_i is 0, nil&.to_i is nil
-          resp_info[:content_length] = vs&.to_i
+          content_length = vs&.to_i
           next
         when TRANSFER_ENCODING
-          resp_info[:allow_chunked] = false
-          resp_info[:content_length] = nil
-          resp_info[:transfer_encoding] = vs
+          content_length = nil
+          has_transfer_encoding = true
         when HIJACK
-          resp_info[:response_hijack] = vs
+          response_hijack = vs
           next
         when DATE
           has_date = true
-        when BANNED_HEADER_KEY
-          next
+        else
+          next if key == "status" || key.start_with?("rack.")
         end
 
         if vs.is_a?(::String) && (vs.empty? || !illegal_header_value?(vs))
@@ -552,28 +697,21 @@ module Puma
       # in 2xx/3xx/4xx responses and MUST NOT send one in 1xx responses
       io_buffer << cached_date_header if @date_header && !has_date && status >= 200
 
-      # HTTP/1.1 & 1.0 assume different defaults:
-      # - HTTP 1.0 assumes the connection will be closed if not specified
-      # - HTTP 1.1 assumes the connection will be kept alive if not specified.
-      # Only set the header if we're doing something which is not the default
-      # for this protocol version
-      # HTTP/1.0 keep-alive is written by prepare_response, which knows whether
-      # the body can be delimited without closing the connection
-      io_buffer << CONNECTION_CLOSE if http_11 && !resp_info[:keep_alive]
-      resp_info[:http_10_keep_alive] = !http_11 && resp_info[:keep_alive]
-      resp_info
+      if content_length || has_transfer_encoding || response_hijack
+        [content_length, has_transfer_encoding, response_hijack]
+      end
     end
-    private :str_headers
+    private :write_headers_ruby
 
     def cached_date_header
       sec = Process.clock_gettime(Process::CLOCK_REALTIME, :second)
       thread = Thread.current
-      if thread.thread_variable_get(:puma_date_sec) == sec
-        thread.thread_variable_get(:puma_date_header)
+      if thread.puma_date_sec == sec
+        thread.puma_date_header
       else
         header = -"date: #{Time.at(sec).utc.httpdate}\r\n"
-        thread.thread_variable_set(:puma_date_sec, sec)
-        thread.thread_variable_set(:puma_date_header, header)
+        thread.puma_date_sec = sec
+        thread.puma_date_header = header
       end
     end
     private :cached_date_header
