@@ -965,6 +965,14 @@ class TestRequestCompliance < TestRequestBase
     create_client req
     assert_equal "hello", @client.body.read
   end
+
+  def test_transfer_encoding_invalid_syntax_rejected_as_400
+    ['"chunked"', "chunked garbage"].each do |val|
+      req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: #{val}\r\n\r\n0\r\n\r\n"
+      assert_invalid req, "Invalid Transfer-Encoding, invalid syntax: '#{val}'"
+      assert_equal 400, @client.error_status_code
+    end
+  end
 end
 
 # Tests reset clears per-request error state

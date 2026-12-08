@@ -57,10 +57,12 @@ module Puma
     CHUNK_EXT_TOKEN = /#{CHUNK_EXT_TCHAR}+/.freeze
     CHUNK_EXT_QUOTED = /"(?:[\t \x21\x23-\x5B\x5D-\x7E\x80-\xFF]|\\[\t \x21-\x7E\x80-\xFF])*"/n.freeze
     CHUNK_EXT_VALID = /\A(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}(?:[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))?)+\z/n.freeze
+    TRANSFER_CODING_VALID = /\A#{CHUNK_EXT_TOKEN}(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))*\z/n.freeze
     CHUNK_VALID_ENDING = Const::LINE_END
     CHUNK_VALID_ENDING_SIZE = CHUNK_VALID_ENDING.bytesize
     BARE_LF = /(?<!\r)\n/.freeze
-    private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID, :BARE_LF
+    private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID,
+                     :TRANSFER_CODING_VALID, :BARE_LF
 
     # The maximum number of bytes we'll buffer looking for a valid
     # chunk header, and the maximum size of a trailer section.
@@ -562,6 +564,11 @@ module Puma
         te_lwr = te.downcase
         if te.include? ','
           te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
+          unless te_ary.all? { |e| e.empty? || TRANSFER_CODING_VALID.match?(e) }
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "#{TE_ERR_MSG}, invalid syntax: '#{te}'"
+          end
           te_count = te_ary.count CHUNKED
           te_valid = te_ary[0..-2].all? { |e| ALLOWED_TRANSFER_ENCODING.include? e }
           if te_count > 1
@@ -572,6 +579,11 @@ module Puma
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
         elsif te_lwr != CHUNKED
+          unless TRANSFER_CODING_VALID.match?(te_lwr)
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "#{TE_ERR_MSG}, invalid syntax: '#{te}'"
+          end
           if ALLOWED_TRANSFER_ENCODING.include? te_lwr
             raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
           else
