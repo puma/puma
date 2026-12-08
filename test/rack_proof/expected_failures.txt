@@ -11,22 +11,37 @@
 #   ruby test/rack_proof/check_ratchet.rb --results results.json --baseline test/rack_proof/expected_failures.txt --update
 
 HTTP-CHUNKED-MALFORMED # http | RFC 9112 §7.1; RFC 9112 §2.2
+HTTP-CLOSE-AFTER-CLOSE-SENT # http | RFC 9112 §9.6
+HTTP-CONNECTION-CLOSE # http | RFC 9112 §9.6; RFC 9110 §5.5
+HTTP-DATE-ORIGIN # http | RFC 9110 §6.6.1; RFC 9110 §15.3.7; RFC 1945 §10.6
 HTTP-HOST-INVALID # http | RFC 9112 §3.2; RFC 3986 §3.2.2; RFC 3986 §3.2.3
 HTTP-LIST-EMPTY-ELEMENTS # http | RFC 9110 §5.6.1.2
-HTTP-NO-1XX-TO-1.0 # http | RFC 9110 §15.2; RFC 9110 §10.1.1; RFC 9110 §7.8; RFC 1945 §7.2; RFC 3875 §6.2.1; RFC 3875 §6.2.4; RFC 2119 §5
+HTTP-NO-1XX-TO-1.0 # http | RFC 9110 §15.2; RFC 9110 §10.1.1; RFC 9110 §7.8
+HTTP-NO-CONTENT-STATUS # http | RFC 9112 §6.3; RFC 9110 §8.6; RFC 9112 §6.1; RFC 1945 §7.2
+HTTP-PIPELINE-ORDER # http | RFC 9112 §9.3.2; RFC 9112 §9.5; RFC 2119 §5
+HTTP-RESPONSE-SYNTAX # http | RFC 9110 §2.2; RFC 9110 §5.6.3; RFC 9112 §2.2; RFC 9112 §4; RFC 9112 §5.2; RFC 1945 §2.2; RFC 1945 §3.6; RFC 1945 §3.6.1
+HTTP-RESPONSE-TE-NEGOTIATED # http | RFC 9110 §10.1.4; RFC 9112 §7.4
+HTTP-RESPONSE-TRANSFER-CODING-FINAL # http | RFC 9112 §6.1
+HTTP-RESPONSE-VERSION-CONFORMANT # http | RFC 9110 §6.2; RFC 1945 §3.1
 HTTP-TARGET-ABSOLUTE-FORM # http | RFC 9112 §3.2.2; RFC 3986 §3.2; RFC 3986 §3
 HTTP-TRANSFER-ENCODING-NOT-CHUNKED # http | RFC 9112 §6.3; RFC 9112 §6.1; RFC 9110 §8.4.1.1; RFC 9110 §8.4.1.3
 HTTP-URI-EMPTY-HOST # http | RFC 9110 §4.2.1; RFC 9110 §4.2.2
-RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application; RFC 9110 §2.3; RFC 9110 §8.6; RFC 9110 §9.1; RFC 9110 §10.1.1; RFC 9110 §5.1; RFC 9110 §5.5; RFC 9110 §7.6.2; RFC 9110 §7.8; RFC 9110 §8.3.1; RFC 9110 §14.1.2; RFC 9112 §2.2; RFC 9112 §6.1; RFC 9112 §7.1; RFC 9112 §7.1.2; RFC 1945 §2.2; RFC 1945 §3.6; RFC 1945 §3.6.1; RFC 1945 §5.1.2; RFC 1945 §7.1; RFC 1945 §7.2.2; RFC 1945 §8.2; RFC 1945 §10.1; RFC 1945 §10.12; RFC 3986 §2.2; RFC 6455 §9.1; RFC 6455 §11.3.2; RFC 6455 §11.3.4; RFC 2119 §5
+RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application
 RACK-BODY-EACH-ONCE # rack | Rack SPEC (rack 3.2.9), Enumerable Body
-RACK-ENV-HTTP-FIELDS # rack | Rack SPEC (rack 3.2.9), HTTP_ Headers; RFC 3875 §4.1.18; RFC 9112 §5.1; RFC 9110 §5.3; RFC 9110 §2.4; RFC 9110 §5.5; RFC 9110 §7.6.2; RFC 9110 §7.8; RFC 9110 §14.1.2; RFC 9112 §2.2; RFC 1945 §2.2; RFC 1945 §4.2; RFC 1945 §10.12; RFC 3875 §3.1; RFC 3875 §4.1; RFC 6455 §9.1; RFC 6455 §11.3.2; RFC 6455 §11.3.4; RFC 6265 §5.4
+RACK-ENV-HTTP-FIELDS # rack | Rack SPEC (rack 3.2.9), HTTP_ Headers; RFC 3875 §4.1.18; RFC 9112 §5.1; RFC 9110 §5.3; RFC 6265 §5.4
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
 RACK-PATH-INFO-FORM # rack | Rack SPEC (rack 3.2.9), PATH_INFO; RFC 3986 §3.4
+RACK-RESPONSE-DELIVERED # rack | Rack SPEC (rack 3.2.9), The Response; RFC 3875 §6.4
+RACK-RESPONSE-FINISHED-ERROR # rack | Rack SPEC (rack 3.2.9), rack.response_finished
 RACK-SERVER-PORT # rack | Rack SPEC (rack 3.2.9), SERVER_PORT; RFC 3875 §4.1.15; Rack SPEC (rack 3.2.9), CGI Variables
 SEC-ABSOLUTE-URI-HOST-MISMATCH # security | Rack Proof Security Policy (provisional) §12; cf. RFC 9112 §3.2.2
+SEC-BODY-ERROR-NOT-COMPLETED # security | Rack Proof Security Policy (provisional) §21; cf. RFC 9112 §6.3; Rack SPEC (rack 3.2.9), rack.response_finished
 SEC-CONTENT-LENGTH-LEADING-ZERO # security | Rack Proof Security Policy (provisional) §11; cf. RFC 9110 §8.6
 SEC-FIELD-VALUE-CONTROL # security | Rack Proof Security Policy (provisional) §9; cf. RFC 9110 §5.5
 SEC-METHOD-CONTENT # security | Rack Proof Security Policy (provisional) §13; cf. RFC 9110 §9.3.1; RFC 9110 §9.3.8
 SEC-OBS-FOLD # security | Rack Proof Security Policy (provisional) §8; cf. RFC 9112 §5.2
 SEC-OVERSIZED-REQUEST # security | Rack Proof Security Policy (provisional) §15; cf. RFC 9110 §5.4
+SEC-REQUEST-STREAMING-NOT-BUFFERED # security | Rack Proof Security Policy (provisional) §23; cf. Rack SPEC (rack 3.2.9), The Input Stream; RFC 9112 §9.6
+SEC-RESPONSE-LENGTH-MISMATCH # security | Rack Proof Security Policy (provisional) §20; cf. RFC 9112 §6.3
+SEC-RESPONSE-STATUS-INVALID # security | Rack Proof Security Policy (provisional) §19; cf. RFC 9110 §2.2
 SEC-TRAILER-FORBIDDEN # security | Rack Proof Security Policy (provisional) §14; cf. RFC 9110 §6.5.1
