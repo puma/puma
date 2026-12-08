@@ -108,6 +108,7 @@ module Puma
       @shutdown_debug = options[:shutdown_debug]
       @block = block
       @out_of_band = options[:out_of_band]
+      @has_out_of_band = !@out_of_band.nil? && !@out_of_band.empty?
       @out_of_band_running = false
       @out_of_band_condvar = ConditionVariable.new
       @before_thread_start = options[:before_thread_start]
@@ -188,8 +189,15 @@ module Puma
 
     # @!attribute [r] busy_threads
     # @version 5.0.0
-    def busy_threads
-      with_mutex { @spawned - @waiting + @todo.size }
+    if Puma::IS_MRI
+      def busy_threads
+        busy = @spawned - @waiting + @todo.size
+        busy > 0 ? busy : 0
+      end
+    else
+      def busy_threads
+        with_mutex { @spawned - @waiting + @todo.size }
+      end
     end
 
     # :nodoc:
@@ -211,6 +219,7 @@ module Puma
         mutex = @mutex
         not_empty = @not_empty
         not_full = @not_full
+        has_out_of_band = @has_out_of_band
 
         while true
           work = nil
@@ -245,7 +254,7 @@ module Puma
               end
 
               @waiting += 1
-              if @out_of_band_pending && trigger_out_of_band_hook
+              if has_out_of_band && @out_of_band_pending && trigger_out_of_band_hook
                 @out_of_band_pending = false
               end
               not_full.signal if @not_full_waiters > 0
@@ -260,7 +269,8 @@ module Puma
           end
 
           begin
-            @out_of_band_pending = true if block.call(processor, work)
+            res = block.call(processor, work)
+            @out_of_band_pending = true if has_out_of_band && res
           rescue Exception => e
             STDERR.puts "Error reached top of thread-pool: #{e.message} (#{e.class})"
           end
@@ -341,19 +351,22 @@ module Puma
 
     # @version 5.0.0
     def trigger_out_of_band_hook
-      return false unless @out_of_band&.any?
+      return false unless @has_out_of_band
 
       # we execute on idle hook when all threads are free
       return false unless @spawned == @waiting
-      @out_of_band_running = true
-      @out_of_band.each { |b| b[:block].call }
-      true
-    rescue Exception => e
-      STDERR.puts "Exception calling out_of_band_hook: #{e.message} (#{e.class})"
-      true
-    ensure
-      @out_of_band_running = false
-      @out_of_band_condvar.broadcast
+
+      begin
+        @out_of_band_running = true
+        @out_of_band.each { |b| b[:block].call }
+        true
+      rescue Exception => e
+        STDERR.puts "Exception calling out_of_band_hook: #{e.message} (#{e.class})"
+        true
+      ensure
+        @out_of_band_running = false
+        @out_of_band_condvar.broadcast
+      end
     end
 
     private :trigger_out_of_band_hook
@@ -384,10 +397,12 @@ module Puma
     end
 
     # @version 5.0.0
-    def with_mutex(&block)
-      @mutex.owned? ?
-        yield :
-        @mutex.synchronize(&block)
+    def with_mutex
+      if @mutex.owned?
+        yield
+      else
+        @mutex.synchronize { yield }
+      end
     end
 
     # :nodoc:

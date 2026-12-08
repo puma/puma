@@ -36,7 +36,8 @@ module Puma
     CUSTOM_STAT = 'CUSTOM'
 
     HAS_C_FLUSH_SOCKET = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:flush_to_socket)
-    private_constant :HAS_C_FLUSH_SOCKET
+    NEVER_CLOSED_PROC = -> { false }.freeze
+    private_constant :HAS_C_FLUSH_SOCKET, :NEVER_CLOSED_PROC
 
     include Puma::Const
 
@@ -63,7 +64,7 @@ module Puma
       app_body = nil
       error = nil
 
-      return :close if closed_socket?(socket)
+      return :close if @can_check_closed_socket && closed_socket?(socket)
 
       write_pending_interim socket, client if client.pending_write
 
@@ -86,7 +87,7 @@ module Puma
         processor.instance_variable_get(:@mark_as_io_bound_proc) ||
           processor.instance_variable_set(:@mark_as_io_bound_proc, -> { processor.mark_as_io_thread! })
       end
-      env[PUMA_CONNECTION_CLOSED] = client.connection_closed_proc(self)
+      env[PUMA_CONNECTION_CLOSED] = @can_check_closed_socket ? client.connection_closed_proc(self) : NEVER_CLOSED_PROC
 
       begin
         status, headers, app_body = @thread_pool.with_force_shutdown do
@@ -160,7 +161,7 @@ module Puma
       socket = client.io
       io_buffer = client.io_buffer
 
-      return :close if closed_socket?(socket)
+      return :close if @can_check_closed_socket && closed_socket?(socket)
 
       write_pending_interim socket, client if client.pending_write
 
@@ -423,8 +424,8 @@ module Puma
       if body.instance_of?(::Array) && body.length == 1
         body_first = body[0]
         if body_first.is_a?(::String)
-          if HAS_C_FLUSH_SOCKET && io_buffer.is_a?(::Puma::IOBuffer) &&
-              (socket.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && socket.instance_of?(::UNIXSocket)))
+          if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
+              (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
             res = io_buffer.flush_to_socket(socket, body_first)
             return if res == true
             if res == :partial
@@ -451,8 +452,8 @@ module Puma
       if body.is_a?(::File) && content_length && body.respond_to?(:read)
         if content_length <= IO_BODY_MAX
           file_data = body.read(content_length)
-          if HAS_C_FLUSH_SOCKET && io_buffer.is_a?(::Puma::IOBuffer) &&
-              (socket.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && socket.instance_of?(::UNIXSocket)))
+          if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
+              (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
             res = io_buffer.flush_to_socket(socket, file_data)
             return if res == true
             if res == :partial
@@ -519,8 +520,8 @@ module Puma
         end
         # may write last body part for non-chunked, also headers if array is empty
         unless io_buffer.empty?
-          if !corked && HAS_C_FLUSH_SOCKET && io_buffer.is_a?(::Puma::IOBuffer) &&
-              (socket.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && socket.instance_of?(::UNIXSocket)))
+          if !corked && HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
+              (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
             res = io_buffer.flush_to_socket(socket, nil)
             return if res == true
           end
