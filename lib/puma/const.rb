@@ -253,6 +253,7 @@ module Puma
 
     CLOSE = "close"
     KEEP_ALIVE = "keep-alive"
+    CONNECTION = "connection"
 
     CONTENT_LENGTH2 = "content-length"
     CONTENT_LENGTH_S = "content-length: "

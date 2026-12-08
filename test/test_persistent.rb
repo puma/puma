@@ -203,6 +203,19 @@ class TestPersistent < PumaTest
       "5\r\nhello\r\n0\r\n\r\n", response
   end
 
+  def test_app_connection_close_closes_connection
+    @headers['Connection'] = 'close'
+    @body = ["one"]
+
+    req = "GET /one HTTP/1.1\r\nHost: test.com\r\n\r\n" \
+          "GET /two HTTP/1.1\r\nHost: test.com\r\n\r\n"
+
+    response = send_http_read_all req
+
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\nconnection: close\r\ncontent-length: 3\r\n\r\none",
+      response
+  end
+
   def test_two_requests_in_one_chunk
     @server.instance_variable_set(:@persistent_timeout, 3)
 

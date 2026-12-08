@@ -182,19 +182,97 @@ static void validate_ascii(const char *at, size_t length)
   }
 }
 
+static int validate_ipv4(const char *s, size_t len)
+{
+  size_t i = 0;
+  int octets = 0;
+
+  while (i < len && octets < 4) {
+    if (octets > 0) {
+      if (s[i] != '.') return 0;
+      i++;
+      if (i >= len) return 0;
+    }
+    size_t start = i;
+    int val = 0;
+    while (i < len && (host_char_table[(unsigned char)s[i]] & 4)) {
+      if (i - start >= 3) return 0;
+      val = val * 10 + (s[i] - '0');
+      i++;
+    }
+    size_t digits = i - start;
+    if (digits == 0 || val > 255) return 0;
+    if (digits > 1 && s[start] == '0') return 0;
+    octets++;
+  }
+  return octets == 4 && i == len;
+}
+
+static int validate_ipv6(const char *s, size_t len)
+{
+  size_t i = 0;
+  int groups = 0;
+  int seen_elision = 0;
+
+  if (len == 0) return 0;
+
+  if (s[0] == ':') {
+    if (len < 2 || s[1] != ':') return 0;
+    seen_elision = 1;
+    i = 2;
+    if (i == len) return 1;
+  }
+
+  while (i < len) {
+    /* Check if this segment contains a '.', which must be a trailing IPv4 address */
+    size_t j = i;
+    int has_dot = 0;
+    while (j < len && s[j] != ':') {
+      if (s[j] == '.') {
+        has_dot = 1;
+        break;
+      }
+      j++;
+    }
+    if (has_dot) {
+      if (!validate_ipv4(s + i, len - i)) return 0;
+      groups += 2;
+      break;
+    }
+
+    size_t start = i;
+    while (i < len && (host_char_table[(unsigned char)s[i]] & 2)) {
+      i++;
+    }
+    size_t digits = i - start;
+    if (digits == 0 || digits > 4) return 0;
+    groups++;
+
+    if (i == len) break;
+    if (s[i] != ':') return 0;
+    i++;
+    if (i == len) return 0;
+    if (s[i] == ':') {
+      if (seen_elision) return 0;
+      seen_elision = 1;
+      i++;
+      if (i == len) break;
+      if (s[i] == ':') return 0;
+    }
+  }
+
+  return seen_elision ? (groups <= 7) : (groups == 8);
+}
+
 static void validate_host(const char *s, size_t len)
 {
   size_t i = 0;
   if (s[0] == '[') {
     i = 1;
     while (i < len && s[i] != ']') {
-      unsigned char c = (unsigned char)s[i];
-      if (!(host_char_table[c] & 2) && c != ':' && c != '.') {
-        rb_raise(eHttpParserError, "Invalid Host header");
-      }
       i++;
     }
-    if (i == 1 || i >= len || s[i] != ']') {
+    if (i == 1 || i >= len || s[i] != ']' || !validate_ipv6(s + 1, i - 1)) {
       rb_raise(eHttpParserError, "Invalid Host header");
     }
     i++;

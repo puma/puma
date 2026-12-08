@@ -33,6 +33,9 @@ module Puma
 
     CUSTOM_STAT = 'CUSTOM'
 
+    NOOP_EARLY_HINTS = ->(_headers){}
+    private_constant :NOOP_EARLY_HINTS
+
     include Puma::Const
 
     # Takes the request contained in +client+, invokes the Rack application to construct
@@ -63,16 +66,20 @@ module Puma
       write_pending_interim socket, client
 
       if @early_hints
-        env[EARLY_HINTS] = lambda { |headers|
-          begin
-            unless (str = str_early_hints headers).empty?
-              fast_write_str socket, "HTTP/1.1 103 Early Hints\r\n#{str}\r\n"
+        env[EARLY_HINTS] = if env[SERVER_PROTOCOL] == HTTP_10
+          NOOP_EARLY_HINTS
+        else
+          lambda { |headers|
+            begin
+              unless (str = str_early_hints headers).empty?
+                fast_write_str socket, "HTTP/1.1 103 Early Hints\r\n#{str}\r\n"
+              end
+            rescue ConnectionError => e
+              @log_writer.debug_error e
+              # noop, if we lost the socket we just won't send the early hints
             end
-          rescue ConnectionError => e
-            @log_writer.debug_error e
-            # noop, if we lost the socket we just won't send the early hints
-          end
-        }
+          }
+        end
       end
 
       env["puma.mark_as_io_bound"] = -> { processor.mark_as_io_thread! }
@@ -98,6 +105,10 @@ module Puma
           end
 
           return :async
+        end
+
+        unless status.between?(100, 999)
+          raise "Invalid response status: #{status}"
         end
       rescue ThreadPool::ForceShutdown => error
         @log_writer.unknown_error error, client, "Rack app"
@@ -434,12 +445,21 @@ module Puma
     private :fetch_status_code
 
     def request_has_close?(env)
-      return false unless (conn = env[HTTP_CONNECTION])
-
-      conn = conn.downcase
-      conn.include?(CLOSE) && conn.split(",").any? { |option| option.strip == CLOSE }
+      connection_has_close?(env[HTTP_CONNECTION])
     end
     private :request_has_close?
+
+    def connection_has_close?(val)
+      return false unless val
+
+      if val.is_a?(::Array)
+        val.any? { |v| connection_has_close?(v) }
+      else
+        str = val.to_s.downcase
+        str.include?(CLOSE) && str.split(/[,\n]/).any? { |option| option.strip == CLOSE }
+      end
+    end
+    private :connection_has_close?
 
     # Processes and write headers to the IOBuffer.
     # @param env [Hash] see Puma::Client#env, from request
@@ -502,6 +522,7 @@ module Puma
 
       resp_info[:response_hijack] = nil
       has_date = false
+      has_connection_close = false
 
       headers.each do |k, vs|
         next if illegal_header_key?(k)
@@ -517,6 +538,11 @@ module Puma
           resp_info[:allow_chunked] = false
           resp_info[:content_length] = nil
           resp_info[:transfer_encoding] = vs
+        when CONNECTION
+          if connection_has_close?(vs)
+            resp_info[:keep_alive] = false
+            has_connection_close = true
+          end
         when HIJACK
           resp_info[:response_hijack] = vs
           next
@@ -559,7 +585,7 @@ module Puma
       # for this protocol version
       # HTTP/1.0 keep-alive is written by prepare_response, which knows whether
       # the body can be delimited without closing the connection
-      io_buffer << CONNECTION_CLOSE if http_11 && !resp_info[:keep_alive]
+      io_buffer << CONNECTION_CLOSE if http_11 && !resp_info[:keep_alive] && !has_connection_close
       resp_info[:http_10_keep_alive] = !http_11 && resp_info[:keep_alive]
       resp_info
     end

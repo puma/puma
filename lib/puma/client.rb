@@ -57,10 +57,13 @@ module Puma
     CHUNK_EXT_TOKEN = /#{CHUNK_EXT_TCHAR}+/.freeze
     CHUNK_EXT_QUOTED = /"(?:[\t \x21\x23-\x5B\x5D-\x7E\x80-\xFF]|\\[\t \x21-\x7E\x80-\xFF])*"/n.freeze
     CHUNK_EXT_VALID = /\A(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}(?:[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))?)+\z/n.freeze
+    TRAILER_FIELD_LINE = /\A#{CHUNK_EXT_TOKEN}:[\t \x21-\x7E\x80-\xFF]*\z/n.freeze
+    TRANSFER_CODING_VALID = /\A#{CHUNK_EXT_TOKEN}(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))*\z/n.freeze
     CHUNK_VALID_ENDING = Const::LINE_END
     CHUNK_VALID_ENDING_SIZE = CHUNK_VALID_ENDING.bytesize
     BARE_LF = /(?<!\r)\n/.freeze
-    private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID, :BARE_LF
+    private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID,
+                     :TRAILER_FIELD_LINE, :TRANSFER_CODING_VALID, :BARE_LF
 
     # The maximum number of bytes we'll buffer looking for a valid
     # chunk header, and the maximum size of a trailer section.
@@ -554,25 +557,44 @@ module Puma
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "#{TE_ERR_MSG}, cannot be combined with Content-Length"
         end
-        if te.empty?
+        te_lwr = te.downcase
+        if te.include? ','
+          te_ary = te_lwr.split(',').each { |e| e.gsub!(STRIP_OWS, "") }
+          te_ary.reject!(&:empty?)
+        else
+          te_ary = te_lwr.empty? ? [] : [te_lwr]
+        end
+
+        if te_ary.empty?
           @error_status_code = 400
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "#{TE_ERR_MSG}, empty value"
         end
-        te_lwr = te.downcase
-        if te.include? ','
-          te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
+
+        unless te_ary.all? { |e| TRANSFER_CODING_VALID.match?(e) }
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "#{TE_ERR_MSG}, invalid syntax: '#{te}'"
+        end
+
+        if te_ary.length > 1
           te_count = te_ary.count CHUNKED
           te_valid = te_ary[0..-2].all? { |e| ALLOWED_TRANSFER_ENCODING.include? e }
           if te_count > 1
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
             raise HttpParserError   , "#{TE_ERR_MSG}, multiple chunked: '#{te}'"
           elsif te_ary.last != CHUNKED
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
             raise HttpParserError   , "#{TE_ERR_MSG}, last value must be chunked: '#{te}'"
           elsif !te_valid
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
-        elsif te_lwr != CHUNKED
-          if ALLOWED_TRANSFER_ENCODING.include? te_lwr
+        elsif te_ary[0] != CHUNKED
+          if ALLOWED_TRANSFER_ENCODING.include? te_ary[0]
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
             raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
           else
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
@@ -914,11 +936,22 @@ module Puma
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid chunk trailer: bare LF"
       elsif idx = rest.index(CHUNK_VALID_ENDING * 2)
-        if BARE_LF.match?(rest.byteslice(0, idx))
+        trailer_end = idx + CHUNK_VALID_ENDING_SIZE * 2
+        if trailer_end > MAX_CHUNK_HEADER_SIZE
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "maximum size of chunk trailer exceeded"
+        end
+        trailer_section = rest.byteslice(0, idx)
+        if BARE_LF.match?(trailer_section)
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "Invalid chunk trailer: bare LF"
         end
-        trailer_end = idx + CHUNK_VALID_ENDING_SIZE * 2
+        trailer_section.split(CHUNK_VALID_ENDING, -1).each do |line|
+          unless TRAILER_FIELD_LINE.match?(line)
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "Invalid chunk trailer"
+          end
+        end
       elsif BARE_LF.match?(rest)
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid chunk trailer: bare LF"
