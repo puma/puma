@@ -39,6 +39,9 @@ module Puma
     include Const
     include Response
 
+    RECYCLE_POOL_MAX_ENTRIES = 256 # 128 (HttpParser, IOBuffer) pairs
+    private_constant :RECYCLE_POOL_MAX_ENTRIES
+
     attr_reader :options
     attr_reader :thread
     attr_reader :log_writer
@@ -111,6 +114,11 @@ module Puma
       @io_selector_backend       = @options[:io_selector_backend]
       @http_content_length_limit = @options[:http_content_length_limit]
       @http_parser               = @options[:http_parser] || Puma.default_http_parser
+      @recycle_resources         = defined?(Puma::HttpParser) && @http_parser.equal?(Puma::HttpParser)
+      @recycled_resources        = []
+      @recycle_mutex             = Mutex.new
+      @can_check_closed_socket   = self.class.send(:closed_socket_supported?) ||
+        method(:closed_socket?).owner != Server
       @continue_callback         = @options[:continue_callback]
       @allow_underscore_headers  = @options.fetch(:allow_underscore_headers, true)
       @cluster_accept_loop_delay = ClusterAcceptLoopDelay.new(
@@ -150,6 +158,11 @@ module Puma
 
     def inherit_binder(bind)
       @binder = bind
+    end
+
+    def singleton_method_added(name)
+      super
+      @can_check_closed_socket = true if name == :closed_socket?
     end
 
     class << self
@@ -485,7 +498,7 @@ module Puma
 
                 if !shutting_down? && @queue_requests && !@cluster_accept_loop_delay.on? && fast_accept_sockets[sock]
                   accept_batch.clear
-                  32.times do
+                  64.times do
                     begin
                       io = sock.accept_nonblock(exception: false)
                     rescue Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM => e
@@ -567,7 +580,18 @@ module Puma
 
     # :nodoc:
     def new_client(io, sock)
-      client = Client.new(io, @binder.env(sock), http_parser: @http_parser)
+      parser = nil
+      io_buffer = nil
+      if @recycle_resources && !@recycled_resources.empty?
+        @recycle_mutex.synchronize do
+          unless @recycled_resources.empty?
+            io_buffer = @recycled_resources.pop
+            parser = @recycled_resources.pop
+          end
+        end
+      end
+
+      client = Client.new(io, @binder.env(sock), parser || @http_parser, io_buffer)
       client.listener = sock
       client.env_set_http_version = @env_set_http_version
       client.empty_rack_input = @empty_rack_input
@@ -720,12 +744,27 @@ module Puma
       @log_writer.ssl_error e, client.io
     rescue StandardError => e
       @log_writer.unknown_error e, nil, "Client"
+    ensure
+      recycle_client_resources(client) if @recycle_resources
     end
+
+    def recycle_client_resources(client)
+      return if @recycled_resources.size >= RECYCLE_POOL_MAX_ENTRIES
+
+      client.release_reusable_resources do |parser, io_buffer|
+        @recycle_mutex.synchronize do
+          if @recycled_resources.size < RECYCLE_POOL_MAX_ENTRIES
+            @recycled_resources << parser << io_buffer
+          end
+        end
+      end
+    end
+    private :recycle_client_resources
 
     # Triggers a client timeout if the thread-pool shuts down
     # during execution of the provided block.
-    def with_force_shutdown(client, &block)
-      @thread_pool.with_force_shutdown(&block)
+    def with_force_shutdown(client)
+      @thread_pool.with_force_shutdown { yield }
     rescue ThreadPool::ForceShutdown
       client.timeout!
     end
@@ -811,6 +850,7 @@ module Puma
       end
 
       @thread_pool.shutdown(options[:force_shutdown_after])
+      @recycle_mutex.synchronize { @recycled_resources.clear }
     end
 
     def notify_safely(message)

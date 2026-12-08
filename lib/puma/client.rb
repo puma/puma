@@ -86,12 +86,29 @@ module Puma
     # no body share this one object since it has no state.
     EmptyBody = NullIO.new
 
-    HAS_C_DUP_ENV = defined?(Puma::HttpParser) && Puma::HttpParser.respond_to?(:dup_env)
-    HAS_C_PEERIP = defined?(Puma::HttpParser) && Puma::HttpParser.respond_to?(:peerip)
-    HAS_C_READ_AND_PARSE = defined?(Puma::HttpParser) && Puma::HttpParser.method_defined?(:read_and_parse)
+    HAS_NATIVE_PARSER = defined?(Puma::HttpParser)
+    HAS_C_DUP_ENV = HAS_NATIVE_PARSER && Puma::HttpParser.respond_to?(:dup_env)
+    HAS_C_PEERIP = HAS_NATIVE_PARSER && Puma::HttpParser.respond_to?(:peerip)
+    HAS_C_READ_AND_PARSE = HAS_NATIVE_PARSER && Puma::HttpParser.method_defined?(:read_and_parse)
     HAS_C_IO_BUFFER = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:write_response_headers)
     HAS_C_FLUSH_SOCKET = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:flush_to_socket)
-    private_constant :HAS_C_DUP_ENV, :HAS_C_PEERIP, :HAS_C_READ_AND_PARSE, :HAS_C_IO_BUFFER, :HAS_C_FLUSH_SOCKET
+    private_constant :HAS_NATIVE_PARSER, :HAS_C_DUP_ENV, :HAS_C_PEERIP, :HAS_C_READ_AND_PARSE, :HAS_C_IO_BUFFER, :HAS_C_FLUSH_SOCKET
+
+    class ConnectionClosed # :nodoc:
+      def initialize(server, io)
+        @server = server
+        @io = io
+      end
+
+      def call
+        @server.closed_socket?(@io)
+      end
+
+      def to_proc
+        -> { @server.closed_socket?(@io) }
+      end
+    end
+    private_constant :ConnectionClosed
 
     attr_reader :env, :to_io, :body, :io, :timeout_at, :ready, :hijacked,
                 :tempfile, :io_buffer, :http_content_length_limit_exceeded,
@@ -105,21 +122,28 @@ module Puma
     attr_accessor :remote_addr_header, :listener, :env_set_http_version,
                   :reactor_error, :empty_rack_input
 
-    def initialize(io, env=nil, http_parser: nil)
+    def initialize(io, env=nil, parser=nil, io_buf=nil, http_parser: nil, io_buffer: nil)
       @io = io
       @to_io = io.to_io
-      @io_buffer = IOBuffer.new
-      @c_io_buffer = HAS_C_IO_BUFFER && @io_buffer.instance_of?(Puma::IOBuffer)
-      @c_flush_socket = HAS_C_FLUSH_SOCKET && @io_buffer.instance_of?(Puma::IOBuffer)
+      @io_buffer = io_buf || io_buffer || IOBuffer.new
+      is_c_buf = @io_buffer.instance_of?(Puma::IOBuffer)
+      @c_io_buffer = HAS_C_IO_BUFFER && is_c_buf
+      @c_flush_socket = HAS_C_FLUSH_SOCKET && is_c_buf
       @proto_env = env
       @env = if env
         HAS_C_DUP_ENV ? Puma::HttpParser.dup_env(env) : env.dup
       end
 
-      http_parser ||= Puma.default_http_parser
-      @parser = http_parser.respond_to?(:call) ? http_parser.call : http_parser.new
-      @native_parser = HAS_C_READ_AND_PARSE && @parser.instance_of?(Puma::HttpParser)
-      @plain_socket = @io.instance_of?(::TCPSocket) || (defined?(::UNIXSocket) && @io.instance_of?(::UNIXSocket))
+      parser ||= http_parser
+      if HAS_NATIVE_PARSER && parser.instance_of?(Puma::HttpParser)
+        @parser = parser
+        @native_parser = HAS_C_READ_AND_PARSE
+      else
+        parser ||= Puma.default_http_parser
+        @parser = parser.respond_to?(:call) ? parser.call : parser.new
+        @native_parser = HAS_C_READ_AND_PARSE && @parser.instance_of?(Puma::HttpParser)
+      end
+      @plain_socket = @io.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && @io.instance_of?(::UNIXSocket))
       @parsed_bytes = 0
       @parser_flags = 0
       @has_parser_flags = false
@@ -138,7 +162,7 @@ module Puma
 
       @requests_served = 0
       @hijacked = false
-      @full_hijack_proc = nil
+      @full_hijack_proc = self
       @connection_closed_proc = nil
 
       @http_content_length_limit = nil
@@ -182,15 +206,36 @@ module Puma
       "#<Puma::Client:0x#{object_id.to_s(16)} @ready=#{@ready.inspect}>"
     end
 
-    # For the full hijack protocol, `env['rack.hijack']` is set to
-    # a cached proc calling `#full_hijack`
+    # For the full hijack protocol, `env['rack.hijack']` responds to `#call`
+    # by invoking `#full_hijack`.
     def full_hijack
       @hijacked = true
       env[HIJACK_IO] ||= @io
     end
+    alias call full_hijack
+
+    def to_proc
+      -> { full_hijack }
+    end
 
     def connection_closed_proc(server)
-      @connection_closed_proc ||= -> { server.closed_socket?(@io) }
+      @connection_closed_proc ||= ConnectionClosed.new(server, @io)
+    end
+
+    # Releases the underlying native `HttpParser` and `IOBuffer` for reuse in
+    # Server's bounded pool once the connection has been closed.
+    def release_reusable_resources
+      return false if @hijacked || !HAS_NATIVE_PARSER
+      return false unless @parser.instance_of?(Puma::HttpParser) && @io_buffer.instance_of?(Puma::IOBuffer)
+
+      parser = @parser
+      io_buffer = @io_buffer
+      @parser = nil
+      @io_buffer = nil
+      parser.reset
+      io_buffer.reset
+      yield parser, io_buffer if block_given?
+      true
     end
 
     # @!attribute [r] in_data_phase
@@ -318,9 +363,11 @@ module Puma
       true
     end
 
-    def try_to_finish(&deadline)
+    def try_to_finish
       return false unless flush_pending_write
-      return read_body(&deadline) if in_data_phase
+      if in_data_phase
+        return block_given? ? read_body { yield } : read_body
+      end
 
       if @native_parser && @plain_socket && @buffer.nil? && !@read_proxy
         res = begin
@@ -404,22 +451,28 @@ module Puma
       end
     end
 
-    def eagerly_finish(&deadline)
+    def eagerly_finish
       return true if @ready
+      has_deadline = block_given?
       while !write_pending?
         read = @bytes_read
-        return true if try_to_finish(&deadline)
-        check_deadline(&deadline) if deadline
+        if has_deadline
+          return true if try_to_finish { yield }
+          check_deadline { yield }
+        else
+          return true if try_to_finish
+        end
         return false if @bytes_read == read
       end
       false
     end
 
-    def finish(timeout, &deadline)
+    def finish(timeout)
       return if @ready
       set_read_timeout timeout
       read = @bytes_read
-      until try_to_finish(&deadline)
+      has_deadline = block_given?
+      until (has_deadline ? try_to_finish { yield } : try_to_finish)
         if @bytes_read > read
           set_read_timeout timeout
           read = @bytes_read
@@ -427,8 +480,8 @@ module Puma
         elsif self.timeout == 0
           timeout!
         end
-        if deadline
-          check_deadline(&deadline)
+        if has_deadline
+          check_deadline { yield }
           limit = yield
           wait = [self.timeout, limit ? limit - Process.clock_gettime(Process::CLOCK_MONOTONIC) : 0.1].min
           wait_io(wait) if wait > 0
@@ -439,7 +492,10 @@ module Puma
     end
 
     def write_pending?
-      !@pending_write.nil? || (@io.respond_to?(:write_pending?) && @io.write_pending?)
+      return true unless @pending_write.nil?
+      return false if @plain_socket
+
+      @io.respond_to?(:write_pending?) && @io.write_pending?
     end
 
     def take_pending_write
@@ -789,9 +845,9 @@ module Puma
       false
     end
 
-    def read_body(&deadline)
+    def read_body
       if @chunked_body
-        return read_chunked_body(&deadline)
+        return block_given? ? read_chunked_body { yield } : read_chunked_body
       end
 
       # Read an odd sized chunk so we can read even sized ones
@@ -835,8 +891,9 @@ module Puma
       end
     end
 
-    def read_chunked_body(&deadline)
+    def read_chunked_body
       buf = (@read_buffer ||= String.new(encoding: Encoding::BINARY, capacity: CHUNK_SIZE))
+      has_deadline = block_given?
       while true
         begin
           chunk = @io.read_nonblock(CHUNK_SIZE, buf, exception: false)
@@ -863,7 +920,7 @@ module Puma
           return true
         end
 
-        check_deadline(&deadline) if deadline
+        check_deadline { yield } if has_deadline
       end
     end
 
