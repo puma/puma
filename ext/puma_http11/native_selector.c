@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #if defined(HAVE_KQUEUE)
+#include <pthread.h>
 #include <sys/types.h>
 #include <sys/event.h>
 #include <sys/time.h>
@@ -33,14 +34,26 @@
 #define NS_FILTER_READ  1
 #define NS_FILTER_WRITE 2
 #define NS_EPOLL_ADDED  4
+#define NS_PENDING      8
 
 typedef struct {
   int fd;          /* kqueue fd or epoll fd (-1 when closed) */
-#ifdef PUMA_USE_EPOLL
+#ifdef PUMA_USE_KQUEUE
+  pthread_mutex_t lock;
+  int lock_init;
+  int in_kevent;
+  struct kevent *pending_changes;
+  size_t pending_count;
+  size_t pending_cap;
+  struct kevent *submit_changes;
+  size_t submit_cap;
+  uintptr_t *gens; /* per-fd generation tag matching kevent.udata */
+  uintptr_t next_gen;
+#elif defined(PUMA_USE_EPOLL)
   int evfd;        /* eventfd for wakeup (-1 when closed) */
 #endif
   VALUE *clients;  /* indexed by fd; Qnil when slot is unarmed */
-  uint8_t *filters;/* bit 0=read, bit 1=write, bit 2=epoll_added */
+  uint8_t *filters;/* bit 0=read, bit 1=write, bit 2=epoll_added, bit 3=pending */
   size_t cap;
   size_t max_fd;   /* upper bound + 1 of ever-armed fds for fast mark/drain */
 } puma_native_selector;
@@ -59,13 +72,33 @@ static inline void ns_ensure_cap(puma_native_selector *ns, int fd)
 
   ns->clients = (VALUE *)xrealloc(ns->clients, new_cap * sizeof(VALUE));
   ns->filters = (uint8_t *)xrealloc(ns->filters, new_cap * sizeof(uint8_t));
+#ifdef PUMA_USE_KQUEUE
+  ns->gens = (uintptr_t *)xrealloc(ns->gens, new_cap * sizeof(uintptr_t));
+#endif
 
   for (size_t i = old_cap; i < new_cap; i++) {
     ns->clients[i] = Qnil;
     ns->filters[i] = 0;
+#ifdef PUMA_USE_KQUEUE
+    ns->gens[i] = 0;
+#endif
   }
   ns->cap = new_cap;
 }
+
+#ifdef PUMA_USE_KQUEUE
+/* Must be called with GVL held and WITHOUT holding ns->lock (xrealloc may GC). */
+static inline void ns_ensure_pending_cap(puma_native_selector *ns)
+{
+  if (ns->pending_count < ns->pending_cap) return;
+
+  size_t new_cap = ns->pending_cap ? (ns->pending_cap << 1) : NS_INIT_CAP;
+  ns->pending_changes = (struct kevent *)xrealloc(
+    ns->pending_changes, new_cap * sizeof(struct kevent)
+  );
+  ns->pending_cap = new_cap;
+}
+#endif
 
 static void ns_wakeup_raw(puma_native_selector *ns)
 {
@@ -160,13 +193,36 @@ static void ns_free(void *ptr)
     xfree(ns->filters);
     ns->filters = NULL;
   }
+#ifdef PUMA_USE_KQUEUE
+  if (ns->gens) {
+    xfree(ns->gens);
+    ns->gens = NULL;
+  }
+  if (ns->pending_changes) {
+    xfree(ns->pending_changes);
+    ns->pending_changes = NULL;
+  }
+  if (ns->submit_changes) {
+    xfree(ns->submit_changes);
+    ns->submit_changes = NULL;
+  }
+  if (ns->lock_init) {
+    pthread_mutex_destroy(&ns->lock);
+    ns->lock_init = 0;
+  }
+#endif
   xfree(ns);
 }
 
 static size_t ns_memsize(const void *ptr)
 {
   const puma_native_selector *ns = (const puma_native_selector *)ptr;
-  return sizeof(puma_native_selector) + ns->cap * (sizeof(VALUE) + sizeof(uint8_t));
+  size_t sz = sizeof(puma_native_selector) + ns->cap * (sizeof(VALUE) + sizeof(uint8_t));
+#ifdef PUMA_USE_KQUEUE
+  sz += ns->cap * sizeof(uintptr_t);
+  sz += (ns->pending_cap + ns->submit_cap) * sizeof(struct kevent);
+#endif
+  return sz;
 }
 
 static const rb_data_type_t NativeSelector_data_type = {
@@ -192,7 +248,12 @@ static VALUE ns_alloc(VALUE klass)
   puma_native_selector *ns = ALLOC_N(puma_native_selector, 1);
   memset(ns, 0, sizeof(puma_native_selector));
   ns->fd = -1;
-#ifdef PUMA_USE_EPOLL
+#ifdef PUMA_USE_KQUEUE
+  if (pthread_mutex_init(&ns->lock, NULL) == 0) {
+    ns->lock_init = 1;
+  }
+  ns->next_gen = 1;
+#elif defined(PUMA_USE_EPOLL)
   ns->evfd = -1;
 #endif
   return TypedData_Wrap_Struct(klass, &NativeSelector_data_type, ns);
@@ -308,17 +369,39 @@ static VALUE ns_arm(int argc, VALUE *argv, VALUE self)
 
 #ifdef PUMA_USE_KQUEUE
   int16_t filter = want_write ? EVFILT_WRITE : EVFILT_READ;
+  uintptr_t gen = ++ns->next_gen;
+  if (gen == 0) gen = ++ns->next_gen;
+
   struct kevent ev;
-  EV_SET(&ev, (uintptr_t)fd, filter, EV_ADD | EV_ENABLE | EV_ONESHOT, 0, 0, NULL);
-  int rc;
-  do {
-    rc = kevent(ns->fd, &ev, 1, NULL, 0, NULL);
-  } while (rc < 0 && errno == EINTR);
-  if (rc < 0) {
-    return Qfalse;
+  EV_SET(&ev, (uintptr_t)fd, filter, EV_ADD | EV_ENABLE | EV_ONESHOT, 0, 0, (void *)gen);
+
+  /* Grow pending_changes before locking ns->lock (xrealloc may GC/longjmp) */
+  ns_ensure_pending_cap(ns);
+
+  int queued = 0;
+  pthread_mutex_lock(&ns->lock);
+  if (!ns->in_kevent && ns->pending_count < ns->pending_cap) {
+    ns->pending_changes[ns->pending_count++] = ev;
+    queued = 1;
   }
-  ns->clients[fd] = client;
-  ns->filters[fd] = (uint8_t)(want_write ? NS_FILTER_WRITE : NS_FILTER_READ);
+  pthread_mutex_unlock(&ns->lock);
+
+  if (queued) {
+    ns->clients[fd] = client;
+    ns->filters[fd] = (uint8_t)((want_write ? NS_FILTER_WRITE : NS_FILTER_READ) | NS_PENDING);
+    ns->gens[fd] = gen;
+  } else {
+    int rc;
+    do {
+      rc = kevent(ns->fd, &ev, 1, NULL, 0, NULL);
+    } while (rc < 0 && errno == EINTR);
+    if (rc < 0) {
+      return Qfalse;
+    }
+    ns->clients[fd] = client;
+    ns->filters[fd] = (uint8_t)(want_write ? NS_FILTER_WRITE : NS_FILTER_READ);
+    ns->gens[fd] = gen;
+  }
 #elif defined(PUMA_USE_EPOLL)
   struct epoll_event ev;
   ev.events = (uint32_t)(want_write ? EPOLLOUT : EPOLLIN) | EPOLLONESHOT;
@@ -358,9 +441,34 @@ static VALUE ns_disarm(VALUE self, VALUE io)
   uint8_t fbits = ns->filters[fd];
   int was_armed = !NIL_P(ns->clients[fd]);
 
+#ifdef PUMA_USE_KQUEUE
+  int removed_pending = 0;
+  pthread_mutex_lock(&ns->lock);
+  if (ns->pending_count > 0) {
+    size_t i = 0;
+    while (i < ns->pending_count) {
+      if ((int)ns->pending_changes[i].ident == fd) {
+        ns->pending_changes[i] = ns->pending_changes[--ns->pending_count];
+        removed_pending = 1;
+      } else {
+        i++;
+      }
+    }
+  }
+  pthread_mutex_unlock(&ns->lock);
+
+  ns->clients[fd] = Qnil;
+  ns->filters[fd] = 0;
+  ns->gens[fd]++;
+
+  if (!removed_pending && !(fbits & NS_PENDING) && (fbits & (NS_FILTER_READ | NS_FILTER_WRITE))) {
+    ns_disarm_fd_kernel(ns, fd, fbits);
+  }
+#elif defined(PUMA_USE_EPOLL)
   ns_disarm_fd_kernel(ns, fd, fbits);
   ns->clients[fd] = Qnil;
   ns->filters[fd] = 0;
+#endif
 
   return was_armed ? Qtrue : Qfalse;
 }
@@ -370,6 +478,9 @@ struct wait_args {
   int nev;
   int err;
 #ifdef PUMA_USE_KQUEUE
+  puma_native_selector *ns;
+  const struct kevent *changelist;
+  int nchanges;
   struct kevent events[NS_MAX_EVENTS];
   struct timespec ts;
   struct timespec *ts_ptr;
@@ -383,11 +494,16 @@ static void *ns_wait_nogvl(void *arg)
 {
   struct wait_args *wa = (struct wait_args *)arg;
 #ifdef PUMA_USE_KQUEUE
-  wa->nev = kevent(wa->kfd, NULL, 0, wa->events, NS_MAX_EVENTS, wa->ts_ptr);
+  wa->nev = kevent(wa->kfd, wa->changelist, wa->nchanges,
+                   wa->events, NS_MAX_EVENTS, wa->ts_ptr);
+  wa->err = (wa->nev < 0) ? errno : 0;
+  pthread_mutex_lock(&wa->ns->lock);
+  wa->ns->in_kevent = 0;
+  pthread_mutex_unlock(&wa->ns->lock);
 #elif defined(PUMA_USE_EPOLL)
   wa->nev = epoll_wait(wa->kfd, wa->events, NS_MAX_EVENTS, wa->timeout_ms);
-#endif
   wa->err = (wa->nev < 0) ? errno : 0;
+#endif
   return NULL;
 }
 
@@ -410,6 +526,10 @@ static VALUE ns_select_ready(VALUE self, VALUE timeout_val, VALUE out_array)
   wa.err = 0;
 
 #ifdef PUMA_USE_KQUEUE
+  wa.ns = ns;
+  wa.changelist = NULL;
+  wa.nchanges = 0;
+
   if (NIL_P(timeout_val)) {
     wa.ts_ptr = NULL;
   } else {
@@ -425,6 +545,36 @@ static VALUE ns_select_ready(VALUE self, VALUE timeout_val, VALUE out_array)
       wa.ts.tv_nsec = nsec;
     }
     wa.ts_ptr = &wa.ts;
+  }
+
+  /* Atomically swap queued changelist into submit_changes and mark in_kevent = 1 */
+retry_kevent:
+  wa.changelist = NULL;
+  wa.nchanges = 0;
+  wa.nev = 0;
+  wa.err = 0;
+
+  pthread_mutex_lock(&ns->lock);
+  if (ns->pending_count > 0) {
+    struct kevent *tmp_buf = ns->submit_changes;
+    size_t tmp_cap = ns->submit_cap;
+    ns->submit_changes = ns->pending_changes;
+    ns->submit_cap = ns->pending_cap;
+    ns->pending_changes = tmp_buf;
+    ns->pending_cap = tmp_cap;
+
+    wa.changelist = ns->submit_changes;
+    wa.nchanges = (int)ns->pending_count;
+    ns->pending_count = 0;
+  }
+  ns->in_kevent = 1;
+  pthread_mutex_unlock(&ns->lock);
+
+  for (int i = 0; i < wa.nchanges; i++) {
+    int cfd = (int)wa.changelist[i].ident;
+    if (cfd >= 0 && (size_t)cfd < ns->cap) {
+      ns->filters[cfd] &= (uint8_t)~NS_PENDING;
+    }
   }
 #elif defined(PUMA_USE_EPOLL)
   if (NIL_P(timeout_val)) {
@@ -445,7 +595,7 @@ static VALUE ns_select_ready(VALUE self, VALUE timeout_val, VALUE out_array)
   rb_thread_call_without_gvl(ns_wait_nogvl, &wa, ns_ubf, ns);
 
   if (wa.nev <= 0) {
-    if (wa.nev < 0 && wa.err != EINTR && wa.err != EBADF) {
+    if (wa.nev < 0 && wa.err != EINTR && wa.err != EBADF && wa.err != ENOENT) {
       errno = wa.err;
       rb_sys_fail("NativeSelector#select_ready");
     }
@@ -453,15 +603,32 @@ static VALUE ns_select_ready(VALUE self, VALUE timeout_val, VALUE out_array)
   }
 
   int count = 0;
+#ifdef PUMA_USE_KQUEUE
+  int saw_error = 0;
+  int saw_wakeup = 0;
+#endif
   for (int i = 0; i < wa.nev; i++) {
 #ifdef PUMA_USE_KQUEUE
     if (wa.events[i].filter == EVFILT_USER) {
+      saw_wakeup = 1;
       continue;
     }
     int fd = (int)wa.events[i].ident;
+    if (wa.events[i].flags & EV_ERROR) {
+      /* Queued changelist fd failed (e.g. EBADF/ENOENT if closed before submit).
+       * Clear stale slot if generation still matches and keep processing valid events. */
+      if (fd >= 0 && (size_t)fd < ns->cap &&
+          ns->gens[fd] == (uintptr_t)wa.events[i].udata &&
+          !NIL_P(ns->clients[fd])) {
+        ns->clients[fd] = Qnil;
+        ns->filters[fd] = 0;
+      }
+      saw_error = 1;
+      continue;
+    }
     if (fd >= 0 && (size_t)fd < ns->cap) {
       VALUE client = ns->clients[fd];
-      if (!NIL_P(client)) {
+      if (!NIL_P(client) && ns->gens[fd] == (uintptr_t)wa.events[i].udata) {
         ns->clients[fd] = Qnil;
         ns->filters[fd] = 0;
         rb_ary_push(out_array, client);
@@ -492,6 +659,15 @@ static VALUE ns_select_ready(VALUE self, VALUE timeout_val, VALUE out_array)
 #endif
   }
 
+#ifdef PUMA_USE_KQUEUE
+  /* On BSD/macOS, kevent() returns immediately with only EV_ERROR entries when
+   * changelist items fail (without scanning ready events). Retry once to collect
+   * ready events or wait for the requested timeout. */
+  if (count == 0 && saw_error && !saw_wakeup) {
+    goto retry_kevent;
+  }
+#endif
+
   return INT2FIX(count);
 }
 
@@ -507,11 +683,24 @@ static VALUE ns_drain_all(VALUE self)
   puma_native_selector *ns = ns_unwrap(self);
   VALUE ary = rb_ary_new();
 
+#ifdef PUMA_USE_KQUEUE
+  pthread_mutex_lock(&ns->lock);
+  ns->pending_count = 0;
+  pthread_mutex_unlock(&ns->lock);
+#endif
+
   for (size_t fd = 0; fd < ns->max_fd; fd++) {
     VALUE client = ns->clients[fd];
     if (!NIL_P(client)) {
       rb_ary_push(ary, client);
+#ifdef PUMA_USE_KQUEUE
+      if (!(ns->filters[fd] & NS_PENDING)) {
+        ns_disarm_fd_kernel(ns, (int)fd, ns->filters[fd]);
+      }
+      ns->gens[fd]++;
+#else
       ns_disarm_fd_kernel(ns, (int)fd, ns->filters[fd]);
+#endif
       ns->clients[fd] = Qnil;
       ns->filters[fd] = 0;
     }
@@ -523,10 +712,18 @@ static VALUE ns_drain_all(VALUE self)
 static VALUE ns_close(VALUE self)
 {
   puma_native_selector *ns = ns_unwrap(self);
+#ifdef PUMA_USE_KQUEUE
+  pthread_mutex_lock(&ns->lock);
+  ns->pending_count = 0;
+  pthread_mutex_unlock(&ns->lock);
+#endif
   ns_close_fds(ns);
   for (size_t i = 0; i < ns->max_fd; i++) {
     ns->clients[i] = Qnil;
     ns->filters[i] = 0;
+#ifdef PUMA_USE_KQUEUE
+    ns->gens[i]++;
+#endif
   }
   ns->max_fd = 0;
   return Qnil;

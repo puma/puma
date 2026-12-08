@@ -53,6 +53,7 @@ typedef struct {
   VALUE host_port;
   VALUE cached_host_name;
   VALUE cached_host_port;
+  VALUE cached_host_val;
   VALUE last_read_buf;
   VALUE last_path_val;
   const char *last_path_ptr;
@@ -92,6 +93,8 @@ static VALUE global_proto_http10;
 
 static VALUE global_empty_bin_str;
 static VALUE global_empty_utf8_str;
+static VALUE global_ip_loopback_v4;
+static VALUE global_ip_loopback_v6;
 
 /* Symbols for read_and_parse return values */
 static VALUE sym_fallback;
@@ -509,20 +512,21 @@ static void inspect_connection_value(puma_http_parser *wrapper, const char *val,
   }
 }
 
-static void update_host_cache(puma_http_parser *wrapper, const char *value, size_t vlen)
+static VALUE update_host_cache(puma_http_parser *wrapper, const char *value, size_t vlen)
 {
   if (vlen == 0) {
     wrapper->host_name = global_empty_utf8_str;
     wrapper->host_port = Qnil;
-    return;
+    return global_empty_bin_str;
   }
 
   if (wrapper->host_cache && vlen == wrapper->host_cache_len &&
       !NIL_P(wrapper->cached_host_name) &&
+      !NIL_P(wrapper->cached_host_val) &&
       memcmp(value, wrapper->host_cache, vlen) == 0) {
     wrapper->host_name = wrapper->cached_host_name;
     wrapper->host_port = wrapper->cached_host_port;
-    return;
+    return wrapper->cached_host_val;
   }
 
   size_t name_len = 0, port_off = 0, port_len = 0;
@@ -540,18 +544,23 @@ static void update_host_cache(puma_http_parser *wrapper, const char *value, size
   wrapper->host_name = hname;
   wrapper->host_port = hport;
 
-  /* Cache on parser for subsequent keep-alive requests (cap at 512 bytes) */
+  /* Cache on parser for subsequent keep-alive & recycled requests (cap at 512 bytes) */
   if (vlen <= 512) {
     if (wrapper->host_cache_cap < vlen) {
       size_t new_cap = vlen < 64 ? 64 : vlen;
       wrapper->host_cache = (char *)xrealloc(wrapper->host_cache, new_cap);
       wrapper->host_cache_cap = new_cap;
     }
+    VALUE hval = rb_obj_freeze(rb_str_new(value, (long)vlen));
     memcpy(wrapper->host_cache, value, vlen);
     wrapper->host_cache_len = vlen;
-    wrapper->cached_host_name = hname;
-    wrapper->cached_host_port = hport;
+    wrapper->cached_host_name = wrapper->host_name;
+    wrapper->cached_host_port = wrapper->host_port;
+    wrapper->cached_host_val = hval;
+    return hval;
   }
+
+  return rb_str_new(value, (long)vlen);
 }
 
 static void http_field(puma_parser *hp, const char *field, size_t flen,
@@ -601,7 +610,9 @@ static void http_field(puma_parser *hp, const char *field, size_t flen,
     if (v != Qundef) {
       rb_raise(eHttpParserError, "Invalid Host header");
     }
-    update_host_cache(wrapper, value, vlen);
+    VALUE hval = update_host_cache(wrapper, value, vlen);
+    rb_hash_aset(hp->request, f, hval);
+    return;
   } else if (flag_bit == PUMA_FLAG_HAS_CONNECTION) {
     inspect_connection_value(wrapper, value, vlen, v != Qundef);
   }
@@ -978,6 +989,7 @@ static void HttpParser_mark(void *ptr)
   rb_gc_mark_movable(wrapper->host_port);
   rb_gc_mark_movable(wrapper->cached_host_name);
   rb_gc_mark_movable(wrapper->cached_host_port);
+  rb_gc_mark_movable(wrapper->cached_host_val);
   rb_gc_mark_movable(wrapper->last_read_buf);
   rb_gc_mark_movable(wrapper->last_path_val);
 }
@@ -1011,6 +1023,7 @@ static void HttpParser_compact(void *ptr)
   wrapper->host_port = rb_gc_location(wrapper->host_port);
   wrapper->cached_host_name = rb_gc_location(wrapper->cached_host_name);
   wrapper->cached_host_port = rb_gc_location(wrapper->cached_host_port);
+  wrapper->cached_host_val = rb_gc_location(wrapper->cached_host_val);
   wrapper->last_read_buf = rb_gc_location(wrapper->last_read_buf);
   wrapper->last_path_val = rb_gc_location(wrapper->last_path_val);
 }
@@ -1029,6 +1042,8 @@ static const rb_data_type_t HttpParser_data_type = {
 static inline void reset_wrapper_state(puma_http_parser *wrapper)
 {
   puma_parser_init(&wrapper->parser);
+  wrapper->parser.request = Qnil;
+  wrapper->parser.body = global_empty_bin_str;
   wrapper->flags = 0;
   wrapper->host_name = Qnil;
   wrapper->host_port = Qnil;
@@ -1052,6 +1067,7 @@ static VALUE HttpParser_alloc(VALUE klass)
   wrapper->parser.header_done = header_done;
   wrapper->cached_host_name = Qnil;
   wrapper->cached_host_port = Qnil;
+  wrapper->cached_host_val = Qnil;
 
   reset_wrapper_state(wrapper);
 
@@ -1361,12 +1377,23 @@ static VALUE HttpParser_s_peerip(VALUE klass, VALUE io)
   char buf[INET6_ADDRSTRLEN];
   if (ss.ss_family == AF_INET) {
     struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
+    if (sin->sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+      return global_ip_loopback_v4;
+    }
     if (inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf)) != NULL) {
       return rb_utf8_str_new_cstr(buf);
     }
   } else if (ss.ss_family == AF_INET6) {
     struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
+    if (IN6_IS_ADDR_LOOPBACK(&sin6->sin6_addr)) {
+      return global_ip_loopback_v6;
+    }
     if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
+      uint32_t v4addr;
+      memcpy(&v4addr, &sin6->sin6_addr.s6_addr[12], 4);
+      if (v4addr == htonl(INADDR_LOOPBACK)) {
+        return global_ip_loopback_v4;
+      }
       if (inet_ntop(AF_INET, &sin6->sin6_addr.s6_addr[12], buf, sizeof(buf)) != NULL) {
         return rb_utf8_str_new_cstr(buf);
       }
@@ -1432,6 +1459,8 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   global_empty_bin_str = rb_obj_freeze(rb_str_new("", 0));
   rb_gc_register_mark_object(global_empty_bin_str);
   DEF_GLOBAL(&global_empty_utf8_str, "");
+  DEF_GLOBAL(&global_ip_loopback_v4, "127.0.0.1");
+  DEF_GLOBAL(&global_ip_loopback_v6, "::1");
 
   sym_fallback      = ID2SYM(rb_intern("fallback"));
   sym_wait_readable = ID2SYM(rb_intern("wait_readable"));
