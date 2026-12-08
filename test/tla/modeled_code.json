@@ -6,7 +6,7 @@
       "tla": [
         "MarkAsIOThread"
       ],
-      "sha256": "3ceced252ffea168"
+      "sha256": "e00bad94c03625b0"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -15,7 +15,7 @@
       "tla": [
         "Init"
       ],
-      "sha256": "8cfd21fed4bbd93e"
+      "sha256": "88c852e771674d45"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -28,7 +28,7 @@
         "WaitForWork",
         "RequestFinishes"
       ],
-      "sha256": "82db6a690603b0bf"
+      "sha256": "28a012d5f7103c0b"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -44,7 +44,7 @@
       "tla": [
         "TrimThread"
       ],
-      "sha256": "b119e86489214b47"
+      "sha256": "f18718251371a30f"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -53,7 +53,7 @@
         "WaitUntilNotFull",
         "GateOpen"
       ],
-      "sha256": "515c858339dcd53e"
+      "sha256": "acd102640a7378a2"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -77,7 +77,7 @@
       "tla": [
         "NormalProcessorsDelta"
       ],
-      "sha256": "fad847e8dcc83ef0"
+      "sha256": "07cfa4f8d866ab63"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -93,7 +93,7 @@
       "tla": [
         "AcceptAndPush"
       ],
-      "sha256": "31d51221b46fab5f"
+      "sha256": "02de2dd0e93254f0"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -101,7 +101,7 @@
       "tla": [
         "SpawnThreadIfNeeded"
       ],
-      "sha256": "cfe7e4e9466ef7b4"
+      "sha256": "15acf5b5e23c1c3b"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -260,6 +260,26 @@
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#shutdown_debug",
       "reason": "shutdown is not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ProcessorThread#puma_with_force_shutdown",
+      "reason": "shutdown is not modeled"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#backlog_empty?",
+      "reason": "read-only"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#add_batch",
+      "reason": "batched equivalent of AcceptAndPush under single mutex acquisition"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#mark_processor_as_io_thread",
+      "reason": "O(1) counter helper called from modeled MarkAsIOThread"
     }
   ]
 }

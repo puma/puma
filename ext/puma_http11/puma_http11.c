@@ -98,6 +98,7 @@ static VALUE global_ip_loopback_v6;
 
 /* Symbols for read_and_parse return values */
 static VALUE sym_fallback;
+#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)
 static VALUE sym_wait_readable;
 static VALUE sym_eof;
 static VALUE sym_conn_reset;
@@ -107,6 +108,7 @@ static ID id_TCPSocket;
 static ID id_UNIXSocket;
 static VALUE cTCPSocket = Qundef;
 static VALUE cUNIXSocket = Qundef;
+#endif
 
 /** Defines common length and error messages for input length validation. */
 #define QUOTE(s) #s
@@ -1140,6 +1142,7 @@ static VALUE HttpParser_execute(VALUE self, VALUE req_hash, VALUE data, VALUE st
   return SIZET2NUM(puma_parser_nread(http));
 }
 
+#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)
 static inline int is_plain_socket(VALUE io)
 {
   if (!RB_TYPE_P(io, T_FILE)) return 0;
@@ -1154,6 +1157,7 @@ static inline int is_plain_socket(VALUE io)
   if (klass == cUNIXSocket) return 1;
   return 0;
 }
+#endif
 
 static inline int get_io_fd(VALUE io)
 {
@@ -1167,19 +1171,6 @@ static inline int get_io_fd(VALUE io)
   GetOpenFile(io, fptr);
   return fptr->fd;
 #endif
-}
-
-struct ragel_exec_args {
-  puma_parser *http;
-  const char *buf;
-  size_t len;
-};
-
-static VALUE ragel_exec_body(VALUE arg)
-{
-  struct ragel_exec_args *a = (struct ragel_exec_args *)arg;
-  puma_parser_execute(a->http, a->buf, a->len, 0);
-  return Qnil;
 }
 
 /*
@@ -1245,12 +1236,6 @@ static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
     return Qtrue;
   }
 
-  if (st == FP_INCOMPLETE) {
-    /* Valid HTTP prefix, need more bytes: return String and leave parser at start */
-    http->request = Qnil;
-    return rb_str_new(wrapper->read_buf, (long)n);
-  }
-
   if (st == FP_ERROR) {
     /* Save raw bytes for Client#parser_execute diagnostic error path */
     wrapper->last_read_buf = rb_str_new(wrapper->read_buf, (long)n);
@@ -1258,29 +1243,11 @@ static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
     return sym_parse_error;
   }
 
-  /* FP_NEED_RAGEL: '*', absolute-URI, >64 headers, or length/non-ASCII error */
-  {
-    struct ragel_exec_args args = { http, wrapper->read_buf, (size_t)n };
-    int state = 0;
-    rb_protect(ragel_exec_body, (VALUE)&args, &state);
-    if (state != 0) {
-      rb_set_errinfo(Qnil);
-      reset_wrapper_state(wrapper);
-      wrapper->last_read_buf = rb_str_new(wrapper->read_buf, (long)n);
-      return sym_parse_error;
-    }
-    if (puma_parser_has_error(http) || puma_parser_nread(http) > MAX_HEADER_LENGTH) {
-      reset_wrapper_state(wrapper);
-      wrapper->last_read_buf = rb_str_new(wrapper->read_buf, (long)n);
-      return sym_parse_error;
-    }
-    if (puma_parser_is_finished(http)) {
-      return Qtrue;
-    }
-    /* Incomplete '*', absolute-URI, or >64-header request */
-    reset_wrapper_state(wrapper);
-    return rb_str_new(wrapper->read_buf, (long)n);
-  }
+  /* FP_INCOMPLETE or FP_NEED_RAGEL ('*', absolute-URI, >64 headers, length/non-ASCII):
+   * fast_parse_request has not mutated req_hash or parser state, so return the raw
+   * bytes and let Client#try_to_finish run Ragel cleanly without double-parsing. */
+  http->request = Qnil;
+  return rb_str_new(wrapper->read_buf, (long)n);
 #else
   (void)self; (void)io; (void)req_hash;
   return sym_fallback;
@@ -1463,6 +1430,7 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   DEF_GLOBAL(&global_ip_loopback_v6, "::1");
 
   sym_fallback      = ID2SYM(rb_intern("fallback"));
+#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)
   sym_wait_readable = ID2SYM(rb_intern("wait_readable"));
   sym_eof           = ID2SYM(rb_intern("eof"));
   sym_conn_reset    = ID2SYM(rb_intern("conn_reset"));
@@ -1470,6 +1438,9 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
 
   id_TCPSocket  = rb_intern("TCPSocket");
   id_UNIXSocket = rb_intern("UNIXSocket");
+  rb_global_variable(&cTCPSocket);
+  rb_global_variable(&cUNIXSocket);
+#endif
 
   rb_global_variable(&eHttpParserError);
   eHttpParserError = rb_define_class_under(mPuma, "HttpParserError", rb_eStandardError);

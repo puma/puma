@@ -38,14 +38,16 @@ typedef struct {
   VALUE last_hijack;
 } puma_iobuf;
 
+static ID id_to_i;
+#if defined(HAVE_SENDMSG) && defined(HAVE_SYS_UIO_H) && defined(MSG_DONTWAIT)
 static VALUE mPuma_ref;
 static VALUE sym_partial;
 static ID id_TCPSocket;
 static ID id_UNIXSocket;
 static ID id_ConnectionError;
-static ID id_to_i;
 static VALUE cTCPSocket_io = Qundef;
 static VALUE cUNIXSocket_io = Qundef;
+#endif
 
 /*
  * key_lower_table[c]:
@@ -105,11 +107,18 @@ static void init_response_tables(void)
 
 static inline void iobuf_reserve(puma_iobuf *ib, size_t extra)
 {
+  if (extra > SIZE_MAX - ib->len) {
+    rb_raise(rb_eArgError, "IOBuffer size overflow");
+  }
   size_t needed = ib->len + extra;
   if (needed <= ib->cap) return;
 
   size_t new_cap = ib->cap ? ib->cap : IOBUF_INIT_CAP;
   while (new_cap < needed) {
+    if (new_cap > (SIZE_MAX >> 1)) {
+      new_cap = needed;
+      break;
+    }
     new_cap <<= 1;
   }
   ib->buf = (char *)xrealloc(ib->buf, new_cap);
@@ -408,10 +417,11 @@ static int write_header_foreach_i(VALUE k, VALUE vs, VALUE arg)
 
     /* scan == 2: multiline value containing '\n' */
     char stack_key[256];
-    char *kcopy = klen <= sizeof(stack_key) ? stack_key : (char *)xmalloc(klen);
+    VALUE kbuf_val = 0;
+    char *kcopy = klen <= sizeof(stack_key) ? stack_key : ALLOCV_N(char, kbuf_val, klen);
     memcpy(kcopy, ib->buf + key_pos, klen);
     emit_multiline_value(ib, kcopy, klen, vptr, vlen);
-    if (kcopy != stack_key) xfree(kcopy);
+    if (kbuf_val) ALLOCV_END(kbuf_val);
     return ST_CONTINUE;
   }
 
@@ -419,16 +429,21 @@ static int write_header_foreach_i(VALUE k, VALUE vs, VALUE arg)
   if (RB_TYPE_P(vs, T_ARRAY)) {
     long alen = RARRAY_LEN(vs);
     if (alen == 0) {
+      /* Match Ruby fallback: [].to_s => "[]" */
+      iobuf_reserve(ib, klen + 6);
       ib->len = key_pos + klen;
       ib->buf[ib->len++] = ':';
       ib->buf[ib->len++] = ' ';
+      ib->buf[ib->len++] = '[';
+      ib->buf[ib->len++] = ']';
       ib->buf[ib->len++] = '\r';
       ib->buf[ib->len++] = '\n';
       return ST_CONTINUE;
     }
 
     char stack_key[256];
-    char *kcopy = klen <= sizeof(stack_key) ? stack_key : (char *)xmalloc(klen);
+    VALUE kbuf_val = 0;
+    char *kcopy = klen <= sizeof(stack_key) ? stack_key : ALLOCV_N(char, kbuf_val, klen);
     memcpy(kcopy, ib->buf + key_pos, klen);
 
     for (long i = 0; i < alen; i++) {
@@ -451,7 +466,7 @@ static int write_header_foreach_i(VALUE k, VALUE vs, VALUE arg)
       RB_GC_GUARD(s);
     }
 
-    if (kcopy != stack_key) xfree(kcopy);
+    if (kbuf_val) ALLOCV_END(kbuf_val);
     return ST_CONTINUE;
   }
 
@@ -477,10 +492,11 @@ static int write_header_foreach_i(VALUE k, VALUE vs, VALUE arg)
       ib->buf[ib->len++] = '\n';
     } else {
       char stack_key[256];
-      char *kcopy = klen <= sizeof(stack_key) ? stack_key : (char *)xmalloc(klen);
+      VALUE kbuf_val = 0;
+      char *kcopy = klen <= sizeof(stack_key) ? stack_key : ALLOCV_N(char, kbuf_val, klen);
       memcpy(kcopy, ib->buf + key_pos, klen);
       emit_multiline_value(ib, kcopy, klen, vptr, vlen);
-      if (kcopy != stack_key) xfree(kcopy);
+      if (kbuf_val) ALLOCV_END(kbuf_val);
     }
     RB_GC_GUARD(s);
   }
@@ -722,6 +738,7 @@ static VALUE IOBuffer_finish_headers(VALUE self, VALUE content_length, VALUE kee
   return self;
 }
 
+#if defined(HAVE_SENDMSG) && defined(HAVE_SYS_UIO_H) && defined(MSG_DONTWAIT)
 static inline int is_plain_socket_io(VALUE io)
 {
   if (!RB_TYPE_P(io, T_FILE)) return 0;
@@ -750,6 +767,7 @@ static inline int get_socket_fd(VALUE io)
   return fptr->fd;
 #endif
 }
+#endif
 
 /*
  * call-seq:
@@ -868,12 +886,17 @@ static VALUE IOBuffer_flush_to_socket(int argc, VALUE *argv, VALUE self)
 
 void Init_response_io(VALUE mPuma)
 {
+  id_to_i = rb_intern("to_i");
+#if defined(HAVE_SENDMSG) && defined(HAVE_SYS_UIO_H) && defined(MSG_DONTWAIT)
   mPuma_ref = mPuma;
+  rb_global_variable(&mPuma_ref);
+  rb_global_variable(&cTCPSocket_io);
+  rb_global_variable(&cUNIXSocket_io);
   sym_partial = ID2SYM(rb_intern("partial"));
   id_TCPSocket = rb_intern("TCPSocket");
   id_UNIXSocket = rb_intern("UNIXSocket");
   id_ConnectionError = rb_intern("ConnectionError");
-  id_to_i = rb_intern("to_i");
+#endif
 
   init_response_tables();
 

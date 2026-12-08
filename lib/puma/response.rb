@@ -314,10 +314,12 @@ module Puma
         end
 
         if client.c_flush_socket && client.plain_socket
-          res = io_buffer.flush_to_socket(socket, nil)
-          if res == :partial
-            fast_write_str socket, io_buffer.read_and_reset
-          elsif res == false
+          res = begin
+            io_buffer.flush_to_socket(socket, nil)
+          rescue SystemCallError, IOError
+            raise ConnectionError, SOCKET_WRITE_ERR_MSG
+          end
+          if res == :partial || res == false
             fast_write_str socket, io_buffer.read_and_reset
           end
         else

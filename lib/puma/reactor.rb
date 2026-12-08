@@ -41,6 +41,10 @@ module Puma
       @reactor_size = 0
       @reactor_max = 0
 
+      # Keep nio4r loaded lazily inside worker processes (preserving worker gem
+      # independence on phased restarts) even when NativeSelector is selected.
+      require 'nio'
+
       if backend == :auto && defined?(Puma::NativeSelector)
         @native_selector = Puma::NativeSelector.new
         @selector = nil
@@ -155,85 +159,90 @@ module Puma
       timed_out = []
       rearm_buf = []
 
-      loop do
-        timeout = nil
-        @mutex.synchronize do
-          next if @shutdown
+      begin
+        loop do
+          timeout = nil
+          @mutex.synchronize do
+            next if @shutdown
+
+            now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            next_at = next_deadline_locked
+            if next_at
+              rem = next_at - now
+              timeout = rem > 0 ? rem : 0.0
+              @next_wakeup_at = next_at
+            else
+              timeout = nil
+              @next_wakeup_at = nil
+            end
+            @sleeping = true
+          end
+
+          break if @shutdown
+
+          ready_buf.clear
+          @native_selector.select_ready(timeout, ready_buf)
 
           now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          next_at = next_deadline_locked
-          if next_at
-            rem = next_at - now
-            timeout = rem > 0 ? rem : 0.0
-            @next_wakeup_at = next_at
-          else
-            timeout = nil
+          timed_out.clear
+
+          @mutex.synchronize do
+            @sleeping = false
             @next_wakeup_at = nil
-          end
-          @sleeping = true
-        end
 
-        break if @shutdown
+            unless ready_buf.empty?
+              ready_buf.each do |client|
+                @reactor_size -= 1 if delete_timeout(client)
+              end
+            end
 
-        ready_buf.clear
-        @native_selector.select_ready(timeout, ready_buf)
+            collect_expired_locked(@early_timeouts, now, timed_out) unless @early_timeouts.empty?
+            collect_expired_locked(@timeouts, now, timed_out) unless @timeouts.empty?
 
-        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        timed_out.clear
-
-        @mutex.synchronize do
-          @sleeping = false
-          @next_wakeup_at = nil
-
-          unless ready_buf.empty?
-            ready_buf.each do |client|
-              @reactor_size -= 1 if delete_timeout(client)
+            unless timed_out.empty?
+              timed_out.each do |client|
+                @native_selector.disarm(client.to_io)
+                @reactor_size -= 1
+              end
             end
           end
 
-          collect_expired_locked(@early_timeouts, now, timed_out) unless @early_timeouts.empty?
-          collect_expired_locked(@timeouts, now, timed_out) unless @timeouts.empty?
+          rearm_buf.clear
+          unless ready_buf.empty?
+            ready_buf.each do |client|
+              rearm_buf << client unless invoke_wake_block(client)
+            end
+          end
 
           unless timed_out.empty?
             timed_out.each do |client|
-              @native_selector.disarm(client.to_io)
-              @reactor_size -= 1
+              rearm_buf << client unless invoke_wake_block(client)
             end
           end
-        end
 
-        rearm_buf.clear
-        unless ready_buf.empty?
-          ready_buf.each do |client|
-            rearm_buf << client unless invoke_wake_block(client)
-          end
-        end
+          @on_batch_done&.call
 
-        unless timed_out.empty?
-          timed_out.each do |client|
-            rearm_buf << client unless invoke_wake_block(client)
-          end
-        end
-
-        @on_batch_done&.call
-
-        unless rearm_buf.empty?
-          @mutex.synchronize do
-            rearm_buf.each do |client|
-              if @shutdown
-                insert_timeout(client)
-                @reactor_size += 1
-                @reactor_max = @reactor_size if @reactor_max < @reactor_size
-              elsif client.io_ok?
-                if @native_selector.arm(client, client.to_io, client.write_pending?) == true
+          unless rearm_buf.empty?
+            @mutex.synchronize do
+              rearm_buf.each do |client|
+                if @shutdown
                   insert_timeout(client)
                   @reactor_size += 1
                   @reactor_max = @reactor_size if @reactor_max < @reactor_size
+                elsif client.io_ok?
+                  if @native_selector.arm(client, client.to_io, client.write_pending?) == true
+                    insert_timeout(client)
+                    @reactor_size += 1
+                    @reactor_max = @reactor_size if @reactor_max < @reactor_size
+                  end
                 end
               end
             end
           end
         end
+      rescue StandardError => e
+        STDERR.puts "Error in reactor loop escaped: #{e.message} (#{e.class})\n#{e.backtrace.join("\n")}"
+        retry
       end
 
       remaining = nil

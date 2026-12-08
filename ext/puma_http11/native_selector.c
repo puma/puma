@@ -10,20 +10,22 @@
 #include "ruby/io.h"
 #include "ruby/thread.h"
 #include <errno.h>
-#include <fcntl.h>
 #include <stdint.h>
 #include <string.h>
-#include <unistd.h>
 
 #if defined(HAVE_KQUEUE)
+#include <fcntl.h>
 #include <pthread.h>
 #include <sys/types.h>
 #include <sys/event.h>
 #include <sys/time.h>
+#include <unistd.h>
 #define PUMA_USE_KQUEUE 1
 #elif defined(HAVE_EPOLL_CREATE1) && defined(HAVE_EVENTFD)
+#include <fcntl.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <unistd.h>
 #define PUMA_USE_EPOLL 1
 #endif
 
@@ -262,6 +264,9 @@ static VALUE ns_alloc(VALUE klass)
 static VALUE ns_init(VALUE self)
 {
   puma_native_selector *ns = ns_unwrap(self);
+  if (ns->fd >= 0) {
+    ns_close_fds(ns);
+  }
 #ifdef PUMA_USE_KQUEUE
   int kq = kqueue();
   if (kq < 0) {
@@ -583,10 +588,11 @@ retry_kevent:
     double sec = NUM2DBL(timeout_val);
     if (sec <= 0.0) {
       wa.timeout_ms = 0;
+    } else if (sec >= 2147483.0) {
+      wa.timeout_ms = INT32_MAX;
     } else {
       long ms = (long)(sec * 1000.0 + 0.5);
       if (ms <= 0) ms = 1;
-      if (ms > INT32_MAX) ms = INT32_MAX;
       wa.timeout_ms = (int)ms;
     }
   }
@@ -616,12 +622,16 @@ retry_kevent:
     int fd = (int)wa.events[i].ident;
     if (wa.events[i].flags & EV_ERROR) {
       /* Queued changelist fd failed (e.g. EBADF/ENOENT if closed before submit).
-       * Clear stale slot if generation still matches and keep processing valid events. */
+       * Wake the associated client so Reactor cleans it up immediately instead of
+       * waiting for its timeout, while ignoring stale/already-disarmed entries. */
       if (fd >= 0 && (size_t)fd < ns->cap &&
           ns->gens[fd] == (uintptr_t)wa.events[i].udata &&
           !NIL_P(ns->clients[fd])) {
+        VALUE client = ns->clients[fd];
         ns->clients[fd] = Qnil;
         ns->filters[fd] = 0;
+        rb_ary_push(out_array, client);
+        count++;
       }
       saw_error = 1;
       continue;
