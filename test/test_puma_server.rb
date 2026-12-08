@@ -1723,6 +1723,44 @@ class TestPumaServer < PumaTest
     assert_equal "7", content_length
   end
 
+  def test_chunked_body_streams_do_not_starve_other_requests
+    server_run
+    parked = send_http "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    assert_equal "http", parked.read_response.body
+
+    script = <<~'RUBY'
+      require "socket"
+      head = "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+      blob = "1\r\nX\r\n" * 10_000
+      socks = Array.new(8) { TCPSocket.new(ARGV[0], Integer(ARGV[1])).tap { |s| s.write head + blob } }
+      puts "started"
+      $stdout.flush
+      sent = Hash.new(0)
+      loop do
+        IO.select(nil, socks)[1].each do |s|
+          n = s.write_nonblock(blob.byteslice(sent[s]..), exception: false)
+          sent[s] = (sent[s] + n) % blob.bytesize if n.is_a?(Integer)
+        end
+      end
+    RUBY
+    flood = IO.popen [Gem.ruby, "-e", script, @host, @bind_port.to_s]
+    assert_equal "started\n", flood.gets
+    sleep 1
+
+    parked << "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    assert_equal "http", parked.read_response(timeout: 5).body
+    assert_equal "http", send_http_read_response("GET / HTTP/1.1\r\nHost: a\r\n\r\n", timeout: 5).body
+    assert_nil Process.wait(flood.pid, Process::WNOHANG), "the chunked body streams stopped early"
+  ensure
+    if flood
+      begin
+        Process.kill :KILL, flood.pid
+      rescue Errno::ESRCH
+      end
+      flood.close
+    end
+  end
+
   def test_chunked_keep_alive_twenty_back_to_back
     req_count = 20
     requests = 0
@@ -2086,6 +2124,74 @@ class TestPumaServer < PumaTest
     stop_thread&.join(2) || stop_thread&.kill
   end
 
+  def test_shutdown_finishes_started_keep_alive_request
+    reactor_stopped = Queue.new
+    finish_shutdown = Queue.new
+    on_continue = lambda do |_env|
+      @server.stop
+      reactor_stopped.pop
+      nil
+    end
+    server_run(min_threads: 2, continue_callback: on_continue) { [204, {}, []] }
+    @server.define_singleton_method(:graceful_shutdown) do
+      reactor_stopped << true
+      finish_shutdown.pop
+      super()
+    end
+
+    request = GET_11 + "POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 512\r\n\r\n" + "x" * 512
+    @server.define_singleton_method(:new_client) do |io, listener|
+      io.ungetbyte(io.read(request.bytesize))
+      io.define_singleton_method(:read_nonblock) do |len, *args|
+        super([len, GET_11.bytesize].min, *args)
+      end
+      super(io, listener)
+    end
+
+    response = send_http(request).read
+    assert_equal 2, response.scan("HTTP/1.1 204 No Content").size
+  ensure
+    finish_shutdown << true
+  end
+
+  def test_shutdown_between_reactor_enqueue_and_wakeup_runs_request_once
+    posts = Queue.new
+    server_run(min_threads: 2) do |env|
+      if env["REQUEST_METHOD"] == "POST"
+        posts << env["rack.input"].read
+        sleep 0.5
+      end
+      [204, {}, []]
+    end
+    server = @server
+    reactor = server.instance_variable_get(:@reactor)
+    enqueued = Queue.new
+    reactor.define_singleton_method(:add) do |client|
+      begin
+        Thread.current[:partial_request] = !client.can_close?
+        super(client)
+      ensure
+        Thread.current[:partial_request] = false
+      end
+    end
+    reactor.instance_variable_get(:@selector).define_singleton_method(:wakeup) do
+      if Thread.current[:partial_request]
+        server.stop
+        sleep 0.01 until closed?
+        enqueued << true
+        sleep 0.01 until posts.size == 1
+      end
+      super()
+    end
+
+    socket = send_http GET_11 + "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nab"
+    enqueued.pop
+    socket << "cde"
+    server.thread.join 10
+
+    assert_equal ["abcde"], Array.new(posts.size) { posts.pop }
+  end
+
   def test_shutdown_body_timeout_limits_trickled_body
     app_called = false
     server_run(first_data_timeout: 10, shutdown_body_timeout: 0.25) do
@@ -2284,15 +2390,26 @@ class TestPumaServer < PumaTest
     stop_thread&.join(2) || stop_thread&.kill
   end
 
-  def test_zero_first_data_timeout_reads_complete_body_without_queue
+  def test_zero_first_data_timeout_reads_complete_body(queue_requests: true, chunked: false)
+    body = "a" * 512 * 1024
+    request = "POST / HTTP/1.1\r\nHost: test.com\r\n" + if chunked
+      "Transfer-Encoding: chunked\r\n\r\n#{body.bytesize.to_s(16)}\r\n#{body}\r\n0\r\n\r\n"
+    else
+      "Content-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
     body_sizes = []
-    server_run(queue_requests: false, first_data_timeout: 0) do |env|
+    server_run(queue_requests: queue_requests, first_data_timeout: 0) do |env|
       body_sizes << env["rack.input"].read.bytesize
       [204, {}, []]
     end
 
-    body = "a" * 256 * 1024
-    socket = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    @server.define_singleton_method(:new_client) do |io, listener|
+      io.ungetbyte(io.read(request.bytesize))
+      super(io, listener)
+    end
+
+    socket = new_socket
+    socket << request
 
     assert_equal "HTTP/1.1 204 No Content", socket.read_response(timeout: 3).status
     assert_equal [body.bytesize], body_sizes
@@ -2301,6 +2418,14 @@ class TestPumaServer < PumaTest
       socket&.close
     rescue IOError, SystemCallError
     end
+  end
+
+  def test_zero_first_data_timeout_reads_complete_body_without_queue
+    test_zero_first_data_timeout_reads_complete_body(queue_requests: false)
+  end
+
+  def test_zero_first_data_timeout_reads_complete_chunked_body
+    test_zero_first_data_timeout_reads_complete_body(chunked: true)
   end
 
   def test_shutdown_body_timeout_bounds_many_streamed_chunked_bodies
