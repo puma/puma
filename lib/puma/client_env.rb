@@ -19,12 +19,27 @@ module Puma
         raise HttpParserError, "Invalid request-target '*' for #{@env[REQUEST_METHOD]}"
       end
 
-      return if @env[SERVER_PROTOCOL] == HTTP_10
-
-      unless @env.key?(HTTP_HOST)
+      if @env[SERVER_PROTOCOL] != HTTP_10 && !@env.key?(HTTP_HOST)
         @error_status_code = 400
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Missing Host header"
+      end
+
+      unless @env[REQUEST_PATH]
+        scheme, _, host, = begin
+          URI.split(@env[REQUEST_URI])
+        rescue URI::InvalidURIError
+          raise Puma::HttpParserError
+        end
+
+        if scheme
+          scheme_lwr = scheme.downcase
+          if (scheme_lwr == HTTP || scheme_lwr == HTTPS) && (host.nil? || host.empty?)
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "Invalid request-target: empty host"
+          end
+        end
       end
     end
 
