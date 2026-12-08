@@ -594,7 +594,7 @@ void raise_error(SSL* ssl, int result) {
 
 VALUE engine_read(VALUE self) {
   ms_conn* conn;
-  char buf[512];
+  char buf[16384];
   int bytes, error;
 
   TypedData_Get_Struct(self, ms_conn, &engine_data_type, conn);

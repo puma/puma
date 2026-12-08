@@ -8,7 +8,24 @@ if $mingw
   have_library 'ssp'
 end
 
+$defs << '-DNDEBUG' unless ENV["PUMA_DEBUG"]
+
 have_func "prctl(PR_SET_CHILD_SUBREAPER, 1)", "sys/prctl.h"
+have_func "rb_hash_new_capa", "ruby.h"
+have_func "rb_io_descriptor", "ruby/io.h"
+have_func "rb_io_closed_p", "ruby/io.h"
+have_func "gmtime_r", "time.h"
+
+have_header "sys/socket.h"
+have_header "sys/uio.h"
+have_header "netinet/in.h"
+have_header "arpa/inet.h"
+
+have_func "sendmsg", "sys/socket.h"
+have_macro "MSG_NOSIGNAL", "sys/socket.h"
+have_func "kqueue", "sys/event.h"
+have_func "epoll_create1", "sys/epoll.h"
+have_func "eventfd", "sys/eventfd.h"
 
 has_ssl = false
 
@@ -58,7 +75,7 @@ unless ENV["PUMA_DISABLE_SSL"]
   end
 end
 
-$srcs = %w[http11_parser.c puma_http11.c] unless has_ssl
+$srcs = %w[http11_parser.c puma_http11.c response_io.c native_selector.c] unless has_ssl
 
 if ENV["PUMA_MAKE_WARNINGS_INTO_ERRORS"]
   append_cflags(config_string('WERRORFLAG') || '-Werror')
