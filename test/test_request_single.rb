@@ -965,6 +965,15 @@ class TestRequestCompliance < TestRequestBase
     create_client req
     assert_equal "hello", @client.body.read
   end
+
+  def test_absolute_form_overrides_host_header
+    create_client "GET http://target.example:8080/a/b?c=d HTTP/1.1\r\nHost: other.example\r\n\r\n"
+    assert_equal "target.example:8080", @client.env['HTTP_HOST']
+    assert_equal "target.example", @client.env['SERVER_NAME']
+    assert_equal "8080", @client.env['SERVER_PORT']
+    assert_equal "/a/b", @client.env['PATH_INFO']
+    assert_equal "c=d", @client.env['QUERY_STRING']
+  end
 end
 
 # Tests reset clears per-request error state
