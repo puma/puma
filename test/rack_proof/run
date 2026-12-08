@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ $# -eq 1 ] || { echo "usage: test/rack_proof/run RACK_PROOF_DIR" >&2; exit 1; }
+probe=$(cd "$1" && pwd)
+cd "$(dirname "$0")/../.."
+mkdir -p tmp
+results=tmp/rack_proof_results.json
+seed=${RACK_PROOF_SEED:-20261202}
+count=${RACK_PROOF_COUNT:-300}
+jobs=${RACK_PROOF_JOBS:-4}
+
+(cd "$probe/formal" && lake build rackproof-oracle)
+
+status=0
+bundle exec ruby -I"$probe/lib" "$probe/exe/rack-proof" run \
+  --server puma \
+  --seed "$seed" \
+  --count "$count" \
+  --jobs "$jobs" \
+  --no-shrink \
+  --format json > "$results" || status=$?
+
+if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+  echo "rack-proof exited with error status $status" >&2
+  exit "$status"
+fi
+
+ruby test/rack_proof/check_ratchet.rb \
+  --results "$results" \
+  --baseline test/rack_proof/expected_failures.txt
