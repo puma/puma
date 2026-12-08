@@ -446,6 +446,7 @@
         "WorkerKeepAliveInline",
         "WorkerKeepAliveRequeue",
         "WorkerKeepAliveReactorAdd",
+        "WorkerKeepAliveFinishOnShutdown",
         "WorkerKeepAliveClose",
         "WorkerEnsureReset"
       ],
@@ -465,7 +466,7 @@
         "client_shutdown_liveness"
       ],
       "abstractions": "Models client ownership across all handoff paths (@thread_pool << client, @reactor.add client, :async) and the non-atomic ensure block (client.io_buffer.reset and close_client_safely); HTTP parsing and error-response formatting are excluded.",
-      "sha256": "dcb11a88fe569c62"
+      "sha256": "6e5b84ab02178ade"
     },
     {
       "file": "lib/puma/server.rb",
@@ -491,7 +492,7 @@
         "client_ownership_shutdown"
       ],
       "abstractions": "Models ready/shutdown handoff to ThreadPool vs timeout/EOF close; byte-level reading and timeout recalculation are excluded.",
-      "sha256": "0cbd6ee759c9095d"
+      "sha256": "f82720270d73038f"
     },
     {
       "file": "lib/puma/server.rb",
@@ -571,7 +572,7 @@
         "client_ownership_shutdown"
       ],
       "abstractions": "Models @input << client returning false on ClosedQueueError; selector wakeup is implicit.",
-      "sha256": "60125f3d2e28285d"
+      "sha256": "a20ad824997dfce7"
     },
     {
       "file": "lib/puma/reactor.rb",

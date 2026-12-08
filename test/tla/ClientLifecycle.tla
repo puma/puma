@@ -61,7 +61,7 @@ OwnersOf(c) ==
   {w \in Workers : wclient[w] = c /\ (wpc[w] # "ensure_reset" \/ wclose[w])}
 
 ActiveWriters(c) ==
-  {w \in Workers : wclient[w] = c /\ wpc[w] = "writing_response"}
+  {w \in Workers : wclient[w] = c /\ wpc[w] \in {"writing_response", "writing_last_response"}}
 
 Init ==
   /\ acceptPC = "running"
@@ -210,7 +210,7 @@ WorkerStartRequest(w) ==
 
 \* Response#handle_request finishes and returns :close
 WorkerFinishClose(w) ==
-  /\ wpc[w] = "writing_response"
+  /\ wpc[w] \in {"writing_response", "writing_last_response"}
   /\ LET c == wclient[w]
      IN /\ wpc' = [wpc EXCEPT ![w] = "ensure_reset"]
         /\ wclose' = [wclose EXCEPT ![w] = TRUE]
@@ -224,7 +224,7 @@ WorkerFinishClose(w) ==
 \* Response#handle_request finishes and returns :async (hijack)
 WorkerFinishAsync(w) ==
   /\ "AsyncHijack" \in Features
-  /\ wpc[w] = "writing_response"
+  /\ wpc[w] \in {"writing_response", "writing_last_response"}
   /\ LET c == wclient[w]
      IN /\ wpc' = [wpc EXCEPT ![w] = "ensure_reset"]
         /\ wclose' = [wclose EXCEPT ![w] = FALSE]
@@ -289,10 +289,10 @@ WorkerKeepAliveRequeue(w) ==
                  requeueViolations, doubleClose, useAfterClose,
                  deregisterAfterClose>>
 
-\* Server#process_client: keep-alive wait (`next_action = :reactor` -> `@reactor.add client`)
-\* `ensure` runs `client.io_buffer.reset` before `@reactor.add(client)` transfers ownership.
+\* Server#process_client: keep-alive wait (`@queue_requests && @reactor.add(client)` inside the request loop)
 \* `@queue_requests` is read outside `@reactor`'s queue lock, so `@reactor.add` may
-\* observe a closed `@input` queue and return false (falling back to close).
+\* observe a closed `@input` queue and return false (falling back to close, or to
+\* WorkerKeepAliveFinishOnShutdown when a request is partly read).
 WorkerKeepAliveReactorAdd(w) ==
   /\ UseReactor
   /\ wpc[w] = "keep_alive"
@@ -308,6 +308,22 @@ WorkerKeepAliveReactorAdd(w) ==
   /\ UNCHANGED <<acceptPC, queueRequests, poolShutdown, poolQueue,
                  reactorInputClosed, reactorReg, reactorPC,
                  rclient, rhandedToPool, clientState, bufferState,
+                 requeueViolations, doubleClose, useAfterClose,
+                 deregisterAfterClose, pushAfterShutdown>>
+
+\* Server#process_client: keep-alive during shutdown with a partly read request that the
+\* reactor cannot take (`shutting_down? && !client.can_close?`) -> `client.finish` on this thread.
+\* Response#handle_request returns :close while shutting down, so this is the last response.
+WorkerKeepAliveFinishOnShutdown(w) ==
+  /\ wpc[w] = "keep_alive"
+  /\ ShuttingDown
+  /\ ~queueRequests \/ reactorInputClosed
+  /\ LET c == wclient[w]
+     IN /\ wpc' = [wpc EXCEPT ![w] = "writing_last_response"]
+        /\ bufferState' = [bufferState EXCEPT ![c] = IF @ = "corrupted" THEN "corrupted" ELSE "writing"]
+  /\ UNCHANGED <<acceptPC, queueRequests, poolShutdown, poolQueue,
+                 reactorInputClosed, reactorInput, reactorReg, reactorPC,
+                 rclient, rhandedToPool, wclient, wclose, clientState,
                  requeueViolations, doubleClose, useAfterClose,
                  deregisterAfterClose, pushAfterShutdown>>
 
@@ -493,6 +509,7 @@ Next ==
        \/ WorkerKeepAliveInline(w)
        \/ WorkerKeepAliveRequeue(w)
        \/ WorkerKeepAliveReactorAdd(w)
+       \/ WorkerKeepAliveFinishOnShutdown(w)
        \/ WorkerKeepAliveClose(w)
        \/ WorkerEnsureReset(w)
   \/ ReactorPopInput

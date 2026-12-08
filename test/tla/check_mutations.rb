@@ -80,6 +80,14 @@ MUTATIONS = [
     expected: "NoClientLeakOnShutdown",
     find: "BeginPoolShutdown ==\n  /\\ acceptPC = \"shutting_down_reactor\"\n  /\\ reactorPC = \"stopped\"",
     replace: "BeginPoolShutdown ==\n  /\\ acceptPC = \"shutting_down_reactor\""
+  },
+  {
+    name: "keep_ownership_after_reactor_enqueue",
+    spec: "ClientLifecycle.tla",
+    config: "client_ownership_shutdown",
+    expected: "UniqueClientOwner",
+    find: "               /\\ wpc' = [wpc EXCEPT ![w] = \"idle\"]\n               /\\ wclient' = [wclient EXCEPT ![w] = 0]\n               /\\ wclose' = [wclose EXCEPT ![w] = FALSE]\n          ELSE /\\ wpc' = [wpc EXCEPT ![w] = \"ensure_reset\"]",
+    replace: "               /\\ wpc' = [wpc EXCEPT ![w] = \"writing_last_response\"]\n               /\\ UNCHANGED <<wclient, wclose>>\n          ELSE /\\ wpc' = [wpc EXCEPT ![w] = \"ensure_reset\"]"
   }
 ].freeze
 
