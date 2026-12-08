@@ -965,6 +965,35 @@ class TestRequestCompliance < TestRequestBase
     create_client req
     assert_equal "hello", @client.body.read
   end
+
+  def test_host_ipv6_validation
+    %w[
+      [::1]
+      [::1]:8080
+      [::]
+      [2001:db8::1]
+      [1:2:3:4:5:6:7:8]
+      [::ffff:127.0.0.1]
+      [1:2:3:4:5:6:127.0.0.1]:443
+    ].each do |host|
+      create_client "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n"
+      assert_equal host, @client.env['HTTP_HOST']
+    end
+
+    %w[
+      [1::2::3]
+      [1:2:3:4:5:6:7:8:9]
+      [1:2:3:4:5:6:7:8::]
+      [:::1]
+      [:1]
+      [1:]
+      [12345::1]
+      [::ffff:256.0.0.1]
+      [::ffff:01.0.0.1]
+    ].each do |host|
+      assert_invalid "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n", "Invalid Host header"
+    end
+  end
 end
 
 # Tests reset clears per-request error state
