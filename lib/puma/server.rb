@@ -330,7 +330,7 @@ module Puma
       read = client.bytes_read
       if client.try_to_finish { shutdown_body_limit } || (shutdown && !client.can_close?)
         hand_to_thread_pool client
-      elsif shutdown || client.timeout == 0
+      elsif shutdown || (client.timeout == 0 && !(@first_data_timeout == 0 && client.in_data_phase && client.bytes_read > read))
         client.timeout!
       else
         client.set_read_timeout(@first_data_timeout) if client.bytes_read > read
@@ -588,14 +588,17 @@ module Puma
                   end
                 end
               end
-            elsif @queue_requests
+            else
               if client.can_close?
                 client.set_timeout @persistent_timeout
               else
                 client.set_read_timeout @first_data_timeout
               end
-              if @reactor.add client
+              if @queue_requests && @reactor.add(client)
                 close_socket = false
+              elsif shutting_down? && !client.can_close?
+                with_force_shutdown(client) { client.finish(@first_data_timeout) { shutdown_body_limit } }
+                can_loop = true
               end
             end
           end
