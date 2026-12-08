@@ -20,6 +20,7 @@ module PumaGemManifest
     .gitattributes
     .github/**/*
     .gitignore
+    AGENTS.md
     Gemfile
     Rakefile
     benchmarks/**/*
