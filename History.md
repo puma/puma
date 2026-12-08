@@ -1,3 +1,41 @@
+## 8.2.0 / 2026-12-09
+
+* Features
+  * Add `nil_rack_input_on_empty_body` option to leave `rack.input` unset for requests with no body under Rack 3.1+ ([#4301])
+  * Add `data_token` option to the control server for read-only access to stats; set it to `"none"` to allow stats without a token ([#4260], [#4283])
+  * Add `http_parser` option to replace Puma's HTTP parser with another class ([#4026])
+  * Send a `Date` response header ([#4063], [#4287])
+  * Keep extending the systemd startup timeout until Puma is ready ([#3871], [#4282])
+  * Exit with status 143 on SIGTERM when Puma runs as PID 1, such as in a container without an init process ([#3941])
+
+* Security (Hardening)
+  * Reject more malformed requests that RFC 9110 and RFC 9112 forbid, such as duplicate `Host` headers, non-ASCII URLs, invalid HTTP versions, bare CR line endings and malformed chunk extensions ([#4273])
+  * Enforce `first_data_timeout` as a total deadline for request headers, so a client can't keep a connection open by sending one byte at a time ([#4094])
+  * Validate single-line response header strings ([#4278])
+
+* Bugfixes
+  * Count IO threads in the admission gate when `queue_requests` is disabled ([#4174])
+  * Accept an empty `Host` header, which RFC 9112 requires clients to send when the target URI has no authority ([#4152])
+  * Stop `HttpParser#execute` from changing the String passed to it ([#4060])
+  * Let busy thread pools shrink when trim is requested ([#3979])
+  * Detect Linux from `RUBY_DESCRIPTION`, so FreeBSD and other platforms are no longer treated as Linux ([#3983])
+  * Keep type-limits warnings nonfatal in strict native builds ([#4218])
+
+* Performance
+  * Reduce allocations per response header in `Response#str_headers` by 80%; a response with a Rails app's headers uses 25% less CPU and 68% fewer allocations than 8.1.3 ([#4048])
+  * Avoid copying common HTTP header names, and normalize names with a lookup table ([#4272])
+  * Track reactor timeouts in O(1); a reactor wakeup among 600 idle connections uses 12–35x less CPU than 8.1.3, at the cost of more allocations when those connections have mixed timeouts ([#4268])
+  * Buffer small chunked request bodies in memory instead of a `Tempfile`; 16 KB chunked POSTs serve about 2x the requests per second of 8.1.3, with 69% lower P99 latency ([#4054])
+  * Improve the cluster accept loop delay under partial load and overload ([#4042], [#4286])
+  * Load `openssl` at boot instead of on each `peercert` call ([#4285])
+
+* Refactor
+  * Remove dead code and old compatibility shims ([#4250], [#4289], [#4281])
+  * Remove the `MiniSSL::OPENSSL_NO_SSL3`, `OPENSSL_NO_TLS1` and `OPENSSL_NO_TLS1_1` constants ([#4180])
+
+* Docs
+  * Add `docs/GLOSSARY.md` and use its terms throughout the docs ([#4297])
+
 ## 8.2.0.pre1 / 2026-12-01
 
 * Features
