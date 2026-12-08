@@ -49,6 +49,8 @@ module Puma
 
     SHUTDOWN_READ_GRACE = 1
 
+    EAGER_READ_LIMIT = 4
+
     # The maximum amount of excess data the client sends
     # using chunk size extensions before we abort the connection.
     MAX_CHUNK_EXCESS = 16 * 1024
@@ -314,7 +316,8 @@ module Puma
 
     def eagerly_finish(&deadline)
       return true if @ready
-      while !write_pending? && @to_io.wait_readable(0)
+      EAGER_READ_LIMIT.times do
+        break unless !write_pending? && @to_io.wait_readable(0)
         read = @bytes_read
         return true if try_to_finish(&deadline)
         check_deadline(&deadline) if deadline
@@ -625,31 +628,30 @@ module Puma
     end
 
     def read_chunked_body(&deadline)
-      while true
-        begin
-          chunk = @io.read_nonblock(CHUNK_SIZE, @read_buffer)
-        rescue IO::WaitReadable
-          return false
-        rescue SystemCallError, IOError
-          raise ConnectionError, "Connection error detected during read"
-        end
-
-        # No chunk means a closed socket
-        unless chunk
-          @body.close
-          @buffer = nil
-          set_ready
-          raise EOFError
-        end
-
-        @bytes_read += chunk.bytesize
-        if decode_chunk(chunk)
-          @env[CONTENT_LENGTH] = @chunked_content_length.to_s
-          return true
-        end
-
-        check_deadline(&deadline) if deadline
+      begin
+        chunk = @io.read_nonblock(CHUNK_SIZE, @read_buffer)
+      rescue IO::WaitReadable
+        return false
+      rescue SystemCallError, IOError
+        raise ConnectionError, "Connection error detected during read"
       end
+
+      # No chunk means a closed socket
+      unless chunk
+        @body.close
+        @buffer = nil
+        set_ready
+        raise EOFError
+      end
+
+      @bytes_read += chunk.bytesize
+      if decode_chunk(chunk)
+        @env[CONTENT_LENGTH] = @chunked_content_length.to_s
+        return true
+      end
+
+      check_deadline(&deadline) if deadline
+      false
     end
 
     def check_deadline
