@@ -496,6 +496,15 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal '80', @client.env[SERVER_PORT]
   end
 
+  def test_absolute_form_overrides_host_header
+    create_client "GET http://target.example:8080/a/b?c=d HTTP/1.1\r\nHost: other.example\r\n\r\n"
+    assert_equal "target.example:8080", @client.env['HTTP_HOST']
+    assert_equal "target.example", @client.env['SERVER_NAME']
+    assert_equal "8080", @client.env['SERVER_PORT']
+    assert_equal "/a/b", @client.env['PATH_INFO']
+    assert_equal "c=d", @client.env['QUERY_STRING']
+  end
+
   def test_host_ipv4_port
     request = <<~REQ.gsub("\n", "\r\n")
       GET / HTTP/1.0
@@ -966,13 +975,38 @@ class TestRequestCompliance < TestRequestBase
     assert_equal "hello", @client.body.read
   end
 
-  def test_absolute_form_overrides_host_header
-    create_client "GET http://target.example:8080/a/b?c=d HTTP/1.1\r\nHost: other.example\r\n\r\n"
-    assert_equal "target.example:8080", @client.env['HTTP_HOST']
-    assert_equal "target.example", @client.env['SERVER_NAME']
-    assert_equal "8080", @client.env['SERVER_PORT']
-    assert_equal "/a/b", @client.env['PATH_INFO']
-    assert_equal "c=d", @client.env['QUERY_STRING']
+  def test_host_ipv6_validation
+    %w[
+      [::1]
+      [::1]:8080
+      [::]
+      [2001:db8::1]
+      [1:2:3:4:5:6:7:8]
+      [::ffff:127.0.0.1]
+      [1:2:3:4:5:6:127.0.0.1]:443
+    ].each do |host|
+      create_client "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n"
+      assert_equal host, @client.env['HTTP_HOST']
+    end
+
+    %w[
+      [1::2::3]
+      [1:2:3:4:5:6:7:8:9]
+      [1:2:3:4:5:6:7:8::]
+      [:::1]
+      [:1]
+      [1:]
+      [12345::1]
+      [::ffff:256.0.0.1]
+      [::ffff:01.0.0.1]
+    ].each do |host|
+      assert_invalid "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n", "Invalid Host header"
+    end
+  end
+
+  def test_chunked_invalid_trailer_rejected
+    req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nnot a field\r\n\r\n"
+    assert_invalid req, "Invalid chunk trailer"
   end
 end
 

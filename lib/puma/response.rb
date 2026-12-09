@@ -33,6 +33,9 @@ module Puma
 
     CUSTOM_STAT = 'CUSTOM'
 
+    NOOP_EARLY_HINTS = ->(_headers){}
+    private_constant :NOOP_EARLY_HINTS
+
     include Puma::Const
 
     # Takes the request contained in +client+, invokes the Rack application to construct
@@ -63,16 +66,20 @@ module Puma
       write_pending_interim socket, client
 
       if @early_hints
-        env[EARLY_HINTS] = lambda { |headers|
-          begin
-            unless (str = str_early_hints headers).empty?
-              fast_write_str socket, "HTTP/1.1 103 Early Hints\r\n#{str}\r\n"
+        env[EARLY_HINTS] = if env[SERVER_PROTOCOL] == HTTP_10
+          NOOP_EARLY_HINTS
+        else
+          lambda { |headers|
+            begin
+              unless (str = str_early_hints headers).empty?
+                fast_write_str socket, "HTTP/1.1 103 Early Hints\r\n#{str}\r\n"
+              end
+            rescue ConnectionError => e
+              @log_writer.debug_error e
+              # noop, if we lost the socket we just won't send the early hints
             end
-          rescue ConnectionError => e
-            @log_writer.debug_error e
-            # noop, if we lost the socket we just won't send the early hints
-          end
-        }
+          }
+        end
       end
 
       env["puma.mark_as_io_bound"] = -> { processor.mark_as_io_thread! }
@@ -98,6 +105,10 @@ module Puma
           end
 
           return :async
+        end
+
+        unless status.between?(100, 999)
+          raise "Invalid response status: #{status}"
         end
       rescue ThreadPool::ForceShutdown => error
         @log_writer.unknown_error error, client, "Rack app"
