@@ -401,6 +401,42 @@ class TestReactor < PumaTest
     assert_equal 0, @reactor.reactor_size
   end
 
+  def test_deadline_moved_earlier_and_later_within_early_heap
+    anchor = client(60)
+    early_later = client(60)
+    early_moved = client(60)
+    early_later.timeout_at = now + 0.15
+    early_moved.timeout_at = now + 0.25
+
+    phase = 0
+    early_moved.on_wake = proc do |cl|
+      phase += 1
+      if phase == 1
+        cl.to_io.read_nonblock(1, exception: false)
+        cl.timeout_at = now + 0.05
+        false
+      elsif phase == 2
+        cl.timeout_at = now + 60
+        false
+      else
+        true
+      end
+    end
+
+    add anchor, early_later, early_moved
+    poll_until("3 registered") { @reactor.reactor_size == 3 }
+
+    # Wake early_moved via IO to move its deadline earlier than early_later
+    early_moved.peer.write "x"
+    wait_for_wakes(early_moved, 2)
+    assert_empty wakes_of(early_later)
+
+    # Second wake moved early_moved to +60s, so early_later must still time out on schedule
+    woken_at = wait_for_wakes(early_later).first
+    assert_operator woken_at, :>=, early_later.timeout_at
+    assert_equal 2, wakes_of(early_moved).size
+  end
+
   def test_closed_io_timeout_disarm_frees_native_slot
     skip "requires Puma::NativeSelector" unless defined?(Puma::NativeSelector)
 
@@ -438,6 +474,52 @@ class TestReactorTimeoutQueue < PumaTest
 
     refute main.weakref_alive?
     refute early.weakref_alive?
+  ensure
+    if reactor
+      reactor.run
+      reactor.shutdown
+    end
+  end
+
+  def test_early_heap_ordering_and_interior_deletions
+    reactor = Puma::Reactor.new(:auto) { true }
+    rng = Random.new(12345)
+    base = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 100
+
+    # Anchor establishes a high @last_timeout_at so subsequent entries enter @early_heap
+    anchor = TimeoutEntry.new(base + 1000.0)
+    reactor.send(:insert_timeout, anchor)
+
+    # Mix distinct and duplicate deadlines to exercise sift-up, sift-down, and FIFO tie-breaking
+    entries = Array.new(80) do |i|
+      t = (i % 7).zero? ? base + 10.0 : base + (rng.rand(40) * 0.5)
+      TimeoutEntry.new(t)
+    end
+    entries.each { |e| reactor.send(:insert_timeout, e) }
+
+    # Delete a mix of roots, interior nodes (triggering both sift-up and sift-down), and tail nodes
+    deleted = {}
+    deleted.compare_by_identity
+    [0, 1, 2, 5, 13, 27, 41, 63, 79, 10, 20, 30, 50].each do |idx|
+      e = entries[idx]
+      assert reactor.send(:delete_timeout, e)
+      refute reactor.send(:delete_timeout, e)
+      deleted[e] = true
+    end
+
+    # Expected order: remaining entries sorted by (timeout_at, insertion index)
+    expected = entries.each_with_index.reject { |e, _| deleted[e] }
+                      .sort_by { |e, i| [e.timeout_at, i] }
+                      .map(&:first)
+
+    # Pop everything from @early_heap via collect_expired_early_locked
+    popped = []
+    reactor.send(:collect_expired_early_locked, base + 500.0, popped)
+    assert_equal expected, popped
+
+    # Delete anchor (head slot) and verify main lane empties cleanly
+    assert reactor.send(:delete_timeout, anchor)
+    refute reactor.send(:delete_timeout, anchor)
   ensure
     if reactor
       reactor.run
