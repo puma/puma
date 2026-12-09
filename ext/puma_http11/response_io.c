@@ -45,6 +45,7 @@ static VALUE sym_partial;
 static ID id_TCPSocket;
 static ID id_UNIXSocket;
 static ID id_ConnectionError;
+static ID id_wait_writable;
 static VALUE cTCPSocket_io = Qundef;
 static VALUE cUNIXSocket_io = Qundef;
 #endif
@@ -767,54 +768,19 @@ static inline int get_socket_fd(VALUE io)
   return fptr->fd;
 #endif
 }
-#endif
 
-/*
- * call-seq:
- *   io_buffer.flush_to_socket(socket, body_str_or_nil = nil) -> true | :partial | false
- */
-static VALUE IOBuffer_flush_to_socket(int argc, VALUE *argv, VALUE self)
+static inline ssize_t send_response(int fd, const char *headers, size_t hlen,
+                                    const char *body, size_t blen)
 {
-#if defined(HAVE_SENDMSG) && defined(HAVE_SYS_UIO_H) && defined(MSG_DONTWAIT)
-  VALUE socket, body_str;
-  rb_scan_args(argc, argv, "11", &socket, &body_str);
-
-  if (!is_plain_socket_io(socket)) {
-    return Qfalse;
-  }
-
-  const char *bptr = NULL;
-  size_t blen = 0;
-  if (!NIL_P(body_str)) {
-    if (!RB_TYPE_P(body_str, T_STRING)) {
-      return Qfalse;
-    }
-    bptr = RSTRING_PTR(body_str);
-    blen = (size_t)RSTRING_LEN(body_str);
-  }
-
-  int fd = get_socket_fd(socket);
-  if (fd < 0) {
-    return Qfalse;
-  }
-
-  puma_iobuf *ib = IOBuffer_unwrap(self);
-  size_t hlen = ib->len;
-  size_t total = hlen + blen;
-  if (total == 0) {
-    iobuf_reset_internal(ib);
-    return Qtrue;
-  }
-
   struct iovec iov[2];
   int iovlen = 0;
   if (hlen > 0) {
-    iov[iovlen].iov_base = ib->buf;
+    iov[iovlen].iov_base = (void *)headers;
     iov[iovlen].iov_len = hlen;
     iovlen++;
   }
   if (blen > 0) {
-    iov[iovlen].iov_base = (void *)bptr;
+    iov[iovlen].iov_base = (void *)body;
     iov[iovlen].iov_len = blen;
     iovlen++;
   }
@@ -828,16 +794,134 @@ static VALUE IOBuffer_flush_to_socket(int argc, VALUE *argv, VALUE self)
 #ifdef MSG_NOSIGNAL
   flags |= MSG_NOSIGNAL;
 #endif
+  return sendmsg(fd, &msg, flags);
+}
 
+static inline int socket_write_failed(int error)
+{
+  return error == EPIPE || error == ECONNRESET || error == ETIMEDOUT ||
+    error == ENOTCONN || error == EBADF;
+}
+
+NORETURN(static void raise_socket_write_error(void));
+
+static void raise_socket_write_error(void)
+{
+  VALUE error = rb_const_defined_at(mPuma_ref, id_ConnectionError)
+    ? rb_const_get_at(mPuma_ref, id_ConnectionError)
+    : rb_eIOError;
+  rb_raise(error, "Socket timeout writing data");
+}
+
+static VALUE flush_response_remaining(puma_iobuf *ib, VALUE socket, VALUE body_str,
+                                      VALUE write_timeout, size_t blen, ssize_t n)
+{
+  int error = n < 0 ? errno : 0;
+  if (n < 0 && error != EINTR && error != EAGAIN && error != EWOULDBLOCK) {
+    if (socket_write_failed(error)) raise_socket_write_error();
+    return Qfalse;
+  }
+
+  size_t hlen = ib->len;
+  size_t written = n > 0 ? (size_t)n : 0;
+  VALUE headers = Qnil;
+  /* Keep the unsent headers and original body stable across Ruby waits. */
+  if (written < hlen) {
+    hlen -= written;
+    headers = rb_str_new(ib->buf + written, (long)hlen);
+    written = 0;
+  } else {
+    written -= hlen;
+    hlen = 0;
+  }
+  if (blen > 0) body_str = rb_str_new_frozen(body_str);
+
+  size_t total = hlen + blen;
+  while (written < total) {
+    if (error == EINTR) {
+      rb_thread_check_ints();
+    } else if (n <= 0 && !RTEST(rb_funcall(socket, id_wait_writable, 1, write_timeout))) {
+      raise_socket_write_error();
+    }
+
+    int fd = get_socket_fd(socket);
+    if (fd < 0) raise_socket_write_error();
+
+    size_t h_off = written < hlen ? written : hlen;
+    size_t b_off = written - h_off;
+    const char *hptr = h_off < hlen ? RSTRING_PTR(headers) + h_off : NULL;
+    const char *bptr = b_off < blen ? RSTRING_PTR(body_str) + b_off : NULL;
+    n = send_response(fd, hptr, hlen - h_off, bptr, blen - b_off);
+    error = n < 0 ? errno : 0;
+    if (n > 0) {
+      written += (size_t)n;
+    } else if (n < 0 && error != EINTR && error != EAGAIN && error != EWOULDBLOCK) {
+      raise_socket_write_error();
+    }
+  }
+
+  iobuf_reset_internal(ib);
+  RB_GC_GUARD(headers);
+  RB_GC_GUARD(body_str);
+  return Qtrue;
+}
+#endif
+
+/*
+ * call-seq:
+ *   io_buffer.flush_to_socket(socket, body_str_or_nil = nil) -> true | :partial | false
+ *   io_buffer.flush_to_socket(socket, body_str_or_nil, write_timeout) -> true | false
+ */
+static VALUE IOBuffer_flush_to_socket(int argc, VALUE *argv, VALUE self)
+{
+#if defined(HAVE_SENDMSG) && defined(HAVE_SYS_UIO_H) && defined(MSG_DONTWAIT)
+  int use_cursor = argc == 3;
+  VALUE socket, body_str;
+  if (use_cursor) {
+    socket = argv[0];
+    body_str = argv[1];
+  } else {
+    rb_scan_args(argc, argv, "11", &socket, &body_str);
+  }
+
+  if (!is_plain_socket_io(socket)) {
+    return Qfalse;
+  }
+
+  if (!NIL_P(body_str) && !RB_TYPE_P(body_str, T_STRING)) {
+    return Qfalse;
+  }
+
+  int fd = get_socket_fd(socket);
+  if (fd < 0) {
+    return Qfalse;
+  }
+
+  puma_iobuf *ib = IOBuffer_unwrap(self);
+  size_t hlen = ib->len;
+  size_t blen = NIL_P(body_str) ? 0 : (size_t)RSTRING_LEN(body_str);
+  size_t total = hlen + blen;
+  if (total == 0) {
+    iobuf_reset_internal(ib);
+    return Qtrue;
+  }
+
+  const char *bptr = blen > 0 ? RSTRING_PTR(body_str) : NULL;
   ssize_t n;
   do {
-    n = sendmsg(fd, &msg, flags);
-  } while (n < 0 && errno == EINTR);
+    n = send_response(fd, ib->buf, hlen, bptr, blen);
+  } while (!use_cursor && n < 0 && errno == EINTR);
 
-  if (n == (ssize_t)total) {
+  if (n >= 0 && (size_t)n == total) {
     RB_GC_GUARD(body_str);
     iobuf_reset_internal(ib);
     return Qtrue;
+  }
+
+  if (use_cursor) {
+    VALUE result = flush_response_remaining(ib, socket, body_str, argv[2], blen, n);
+    RB_GC_GUARD(self);
+    return result;
   }
 
   if (n < 0) {
@@ -849,12 +933,7 @@ static VALUE IOBuffer_flush_to_socket(int argc, VALUE *argv, VALUE self)
       RB_GC_GUARD(body_str);
       return sym_partial;
     }
-    if (e == EPIPE || e == ECONNRESET || e == ETIMEDOUT || e == ENOTCONN || e == EBADF) {
-      VALUE eConnErr = rb_const_defined_at(mPuma_ref, id_ConnectionError)
-        ? rb_const_get_at(mPuma_ref, id_ConnectionError)
-        : rb_eIOError;
-      rb_raise(eConnErr, "Socket timeout writing data");
-    }
+    if (socket_write_failed(e)) raise_socket_write_error();
     RB_GC_GUARD(body_str);
     return Qfalse;
   }
@@ -896,6 +975,7 @@ void Init_response_io(VALUE mPuma)
   id_TCPSocket = rb_intern("TCPSocket");
   id_UNIXSocket = rb_intern("UNIXSocket");
   id_ConnectionError = rb_intern("ConnectionError");
+  id_wait_writable = rb_intern("wait_writable");
 #endif
 
   init_response_tables();

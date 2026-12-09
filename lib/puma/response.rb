@@ -320,12 +320,7 @@ module Puma
         end
 
         if client.c_flush_socket && client.plain_socket
-          res = begin
-            io_buffer.flush_to_socket(socket, nil)
-          rescue SystemCallError, IOError
-            raise ConnectionError, SOCKET_WRITE_ERR_MSG
-          end
-          if res == :partial || res == false
+          unless flush_response_buffer(socket, io_buffer)
             fast_write_str socket, io_buffer.read_and_reset
           end
         else
@@ -418,6 +413,13 @@ module Puma
       end
     end
 
+    def flush_response_buffer(socket, io_buffer, body = nil)
+      io_buffer.flush_to_socket(socket, body, WRITE_TIMEOUT)
+    rescue SystemCallError, IOError
+      raise ConnectionError, SOCKET_WRITE_ERR_MSG
+    end
+    private :flush_response_buffer
+
     # Used to write headers and body.
     # Writes to a socket (normally `Client#io`) using `#fast_write_str`.
     # Accumulates `body` items into `io_buffer`, then writes to socket.
@@ -435,12 +437,7 @@ module Puma
           if body_first.bytesize < BODY_LEN_MAX
             if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
                 (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
-              res = io_buffer.flush_to_socket(socket, body_first)
-              return if res == true
-              if res == :partial
-                fast_write_str socket, io_buffer.read_and_reset
-                return
-              end
+              return if flush_response_buffer(socket, io_buffer, body_first)
             end
             io_buffer.write body_first
             fast_write_str socket, io_buffer.read_and_reset
@@ -461,12 +458,7 @@ module Puma
           file_data = body.read(content_length)
           if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
               (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
-            res = io_buffer.flush_to_socket(socket, file_data)
-            return if res == true
-            if res == :partial
-              fast_write_str socket, io_buffer.read_and_reset
-              return
-            end
+            return if flush_response_buffer(socket, io_buffer, file_data)
           end
           io_buffer.write file_data
           fast_write_str socket, io_buffer.read_and_reset
@@ -529,8 +521,7 @@ module Puma
         unless io_buffer.empty?
           if !corked && HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
               (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
-            res = io_buffer.flush_to_socket(socket, nil)
-            return if res == true
+            return if flush_response_buffer(socket, io_buffer)
           end
           fast_write_str(socket, io_buffer.read_and_reset) unless io_buffer.empty?
         end
