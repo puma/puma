@@ -21,7 +21,6 @@ HTTP-RESPONSE-TRANSFER-CODING-FINAL # http | RFC 9112 §6.1
 HTTP-RESPONSE-VERSION-CONFORMANT # http | RFC 9110 §6.2; RFC 1945 §3.1
 RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application
 RACK-BODY-EACH-ONCE # rack | Rack SPEC (rack 3.2.9), Enumerable Body
-RACK-ENV-HTTP-FIELDS # rack | Rack SPEC (rack 3.2.9), HTTP_ Headers; RFC 3875 §4.1.18; RFC 9112 §5.1; RFC 9110 §5.3; RFC 6265 §5.4
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
 RACK-RESPONSE-DELIVERED # rack | Rack SPEC (rack 3.2.9), The Response; RFC 3875 §6.4
 RACK-RESPONSE-FINISHED-ERROR # rack | Rack SPEC (rack 3.2.9), rack.response_finished

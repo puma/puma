@@ -27,6 +27,7 @@ static VALUE global_query_string;
 static VALUE global_server_protocol;
 static VALUE global_request_path;
 static VALUE global_http_host;
+static VALUE global_http_cookie;
 
 /** Defines common length and error messages for input length validation. */
 #define QUOTE(s) #s
@@ -133,6 +134,8 @@ static void init_common_fields(void)
       cf->value = rb_enc_interned_str(tmp, HTTP_PREFIX_LEN + cf->len, rb_utf8_encoding());
       if (cf->len == 4 && !memcmp(cf->name, "HOST", 4)) {
         global_http_host = cf->value;
+      } else if (cf->len == 6 && !memcmp(cf->name, "COOKIE", 6)) {
+        global_http_cookie = cf->value;
       }
     }
   }
@@ -384,8 +387,7 @@ static void http_field(puma_parser* hp, const char *field, size_t flen,
       v = rb_str_new(value, vlen);
       rb_hash_aset(hp->request, f, v);
   } else {
-      /* if duplicate header, normalize to comma-separated values */
-      rb_str_cat2(v, ", ");
+      rb_str_cat(v, f == global_http_cookie ? "; " : ", ", 2);
       rb_str_cat(v, value, vlen);
   }
 }
