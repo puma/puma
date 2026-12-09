@@ -57,12 +57,13 @@ module Puma
     CHUNK_EXT_TOKEN = /#{CHUNK_EXT_TCHAR}+/.freeze
     CHUNK_EXT_QUOTED = /"(?:[\t \x21\x23-\x5B\x5D-\x7E\x80-\xFF]|\\[\t \x21-\x7E\x80-\xFF])*"/n.freeze
     CHUNK_EXT_VALID = /\A(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}(?:[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))?)+\z/n.freeze
+    TRANSFER_CODING_VALID = /\A#{CHUNK_EXT_TOKEN}(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))*\z/n.freeze
     TRAILER_FIELD_LINE = /\A#{CHUNK_EXT_TOKEN}:[\t \x21-\x7E\x80-\xFF]*\z/n.freeze
     CHUNK_VALID_ENDING = Const::LINE_END
     CHUNK_VALID_ENDING_SIZE = CHUNK_VALID_ENDING.bytesize
     BARE_LF = /(?<!\r)\n/.freeze
     private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID,
-                     :TRAILER_FIELD_LINE, :BARE_LF
+                     :TRAILER_FIELD_LINE, :TRANSFER_CODING_VALID, :BARE_LF
 
     # The maximum number of bytes we'll buffer looking for a valid
     # chunk header, and the maximum size of a trailer section.
@@ -568,6 +569,12 @@ module Puma
           @error_status_code = 400
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "#{TE_ERR_MSG}, empty value"
+        end
+
+        unless te_ary.all? { |coding| TRANSFER_CODING_VALID.match?(coding) }
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "#{TE_ERR_MSG}, invalid syntax: '#{te}'"
         end
 
         if te_ary.length > 1

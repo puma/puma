@@ -806,6 +806,14 @@ end
 # Tests invalid Transfer-Ecoding headers
 class TestRequestTransferEncodingInvalid < TestRequestBase
 
+  def test_transfer_encoding_invalid_syntax_rejected_as_400
+    ['"chunked"', "chunked garbage"].each do |val|
+      req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: #{val}\r\n\r\n0\r\n\r\n"
+      assert_invalid req, "Invalid Transfer-Encoding, invalid syntax: '#{val}'"
+      assert_equal 400, @client.error_status_code
+    end
+  end
+
   def test_chunked_not_last
     te = [
       'Transfer-Encoding: chunked',
