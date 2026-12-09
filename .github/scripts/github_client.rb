@@ -73,6 +73,14 @@ module PumaGitHub
       request_json(:patch, "/repos/#{@repo}/pulls/#{number}", { state: "closed" })
     end
 
+    def workflow_runs_for_sha(head_sha)
+      paginate("/repos/#{@repo}/actions/runs", key: "workflow_runs", head_sha: head_sha)
+    end
+
+    def cancel_workflow_run(run_id)
+      request_json(:post, "/repos/#{@repo}/actions/runs/#{run_id}/cancel")
+    end
+
     def content(path, ref:)
       query = URI.encode_www_form(ref: ref)
       request_json(:get, "/repos/#{@repo}/contents/#{path}?#{query}")
@@ -109,13 +117,14 @@ module PumaGitHub
 
     private
 
-    def paginate(path, **params)
+    def paginate(path, key: nil, **params)
       items = []
       url = "#{@api_url}#{path}?#{URI.encode_www_form(params.merge(per_page: 100))}"
 
       while url
         response = perform_request(:get, URI(url))
-        items.concat(parse_json(response))
+        parsed = parse_json(response)
+        items.concat(key ? parsed.fetch(key, []) : parsed)
         url = response["link"]&.[](/<([^>]+)>;\s*rel="next"/, 1)
       end
 

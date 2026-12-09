@@ -9,16 +9,19 @@ require_relative "../.github/scripts/approve_contributor"
 
 class TestPrGate < PumaTest
   class FakeClient
-    attr_reader :comments, :closed_prs, :file_updates, :branches, :merged_prs
+    attr_reader :comments, :closed_prs, :cancelled_runs, :file_updates, :branches, :merged_prs
 
-    def initialize(pull_requests: {}, permissions: {}, pull_files: {}, issues: {}, contents: {})
+    def initialize(pull_requests: {}, permissions: {}, pull_files: {}, issues: {}, contents: {}, workflow_runs: {}, cancel_errors: {})
       @pull_requests = pull_requests
       @permissions = permissions
       @pull_files = pull_files
       @issues = issues
       @contents = contents
+      @workflow_runs = workflow_runs
+      @cancel_errors = cancel_errors
       @comments = []
       @closed_prs = []
+      @cancelled_runs = []
       @file_updates = []
       @branches = {}
       @merged_prs = []
@@ -53,6 +56,20 @@ class TestPrGate < PumaTest
 
     def close_pull_request(number)
       @closed_prs << number
+    end
+
+    def workflow_runs_for_sha(head_sha)
+      val = @workflow_runs[head_sha]
+      raise val if val.is_a?(Exception)
+
+      val || []
+    end
+
+    def cancel_workflow_run(run_id)
+      err = @cancel_errors[run_id]
+      raise err if err
+
+      @cancelled_runs << run_id
     end
 
     def content(path, ref:)
@@ -176,6 +193,50 @@ class TestPrGate < PumaTest
     assert_equal [10], client.closed_prs
   end
 
+  def test_cancels_in_flight_workflow_runs_when_closing_pr
+    client = FakeClient.new(
+      pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
+      workflow_runs: {
+        "deadbeef" => [
+          { "id" => 101, "name" => "PR Gate", "status" => "in_progress" },
+          { "id" => 102, "name" => "Tests", "status" => "queued" },
+          { "id" => 103, "name" => "Perf", "status" => "in_progress" },
+          { "id" => 104, "name" => "Flay", "status" => "completed" },
+          { "id" => 105, "name" => "FreeBSD", "status" => "waiting" }
+        ]
+      },
+      cancel_errors: { 103 => RuntimeError.new("Cannot cancel") }
+    )
+    out = StringIO.new
+    result = build_checker(client, out: out).check(
+      pr_number: 10, state: "open", author: "stranger", body: "",
+      head_sha: "deadbeef", exclude_run_id: 101
+    )
+    assert_equal :closed_unapproved, result
+    assert_equal [10], client.closed_prs
+    assert_equal [102, 105], client.cancelled_runs
+    assert_includes out.string, "Cancelled workflow run 102 (Tests)"
+    assert_includes out.string, "Failed to cancel workflow run 103: Cannot cancel"
+    assert_includes out.string, "Cancelled workflow run 105 (FreeBSD)"
+  end
+
+  def test_pr_gate_dry_run_makes_no_writes
+    client = FakeClient.new(
+      pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
+      workflow_runs: { "deadbeef" => [{ "id" => 102, "name" => "Tests", "status" => "queued" }] }
+    )
+    out = StringIO.new
+    result = build_checker(client, dry_run: true, out: out).check(
+      pr_number: 10, state: "open", author: "stranger", body: "", head_sha: "deadbeef"
+    )
+    assert_equal :closed_unapproved, result
+    assert_empty client.comments
+    assert_empty client.closed_prs
+    assert_empty client.cancelled_runs
+    assert_includes out.string, "[dry-run] Would close PR #10"
+    assert_includes out.string, "[dry-run] Would cancel workflow runs for deadbeef"
+  end
+
   def test_allows_approved_contributor_with_valid_issue_skipping_pr_refs
     client = FakeClient.new(
       pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
@@ -206,14 +267,43 @@ class TestPrGate < PumaTest
     assert_equal [10], client.closed_prs
   end
 
-  def test_pr_gate_dry_run_makes_no_writes
-    client = FakeClient.new(pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] })
-    out = StringIO.new
-    result = build_checker(client, dry_run: true, out: out).check(pr_number: 10, state: "open", author: "stranger", body: "")
-    assert_equal :closed_unapproved, result
-    assert_empty client.comments
-    assert_empty client.closed_prs
-    assert_includes out.string, "[dry-run] Would close PR #10"
+  def test_pr_gate_cli_writes_github_output
+    output_file = File.join(@tmpdir, "github_output")
+
+    allowed_client = FakeClient.new(
+      pull_files: { 10 => [{ "filename" => "lib/puma.rb" }] },
+      issues: { 42 => ready_issue(42) }
+    )
+    code = PrGate.cli(
+      [
+        "--repo", "puma/puma", "--pr", "10", "--state", "open",
+        "--author", "alice", "--body=Fixes #42",
+        "--maintainers", @maintainers_path, "--approved-contributors", @approved_path
+      ],
+      env: { "GITHUB_OUTPUT" => output_file },
+      client: allowed_client, out: StringIO.new, err: StringIO.new
+    )
+    assert_equal 0, code
+    assert_equal "closed=false\n", File.read(output_file)
+
+    File.delete(output_file)
+    closed_client = FakeClient.new(
+      pull_files: { 11 => [{ "filename" => "lib/puma.rb" }] },
+      workflow_runs: { "abc123" => [{ "id" => 200, "name" => "Tests", "status" => "queued" }] }
+    )
+    code = PrGate.cli(
+      [
+        "--repo", "puma/puma", "--pr", "11", "--state", "open",
+        "--author", "stranger", "--body=",
+        "--head-sha", "abc123", "--exclude-run-id", "199",
+        "--maintainers", @maintainers_path, "--approved-contributors", @approved_path
+      ],
+      env: { "GITHUB_OUTPUT" => output_file },
+      client: closed_client, out: StringIO.new, err: StringIO.new
+    )
+    assert_equal 0, code
+    assert_equal "closed=true\n", File.read(output_file)
+    assert_equal [200], closed_client.cancelled_runs
   end
 
   def test_pr_gate_fetches_pr_when_metadata_omitted

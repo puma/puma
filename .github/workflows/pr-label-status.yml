@@ -1,7 +1,7 @@
 name: PR Label Manager
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    types: [ready_for_review, edited]
   pull_request_review:
     types: [submitted, dismissed]
   workflow_dispatch:

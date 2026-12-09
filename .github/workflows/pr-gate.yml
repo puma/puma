@@ -14,6 +14,7 @@ jobs:
   check-pr:
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: read
       issues: write
       pull-requests: write
@@ -29,12 +30,14 @@ jobs:
           ruby-version: '4.0'
 
       - name: Check contributor approval and linked issue
+        id: gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_STATE: ${{ github.event.pull_request.state }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           .github/scripts/pr_gate.rb \
             --repo "$GITHUB_REPOSITORY" \
@@ -42,5 +45,14 @@ jobs:
             --state "$PR_STATE" \
             --author "$PR_AUTHOR" \
             --body="$PR_BODY" \
+            --head-sha "$PR_HEAD_SHA" \
+            --exclude-run-id "$GITHUB_RUN_ID" \
             --maintainers governance/MAINTAINERS \
             --approved-contributors .github/APPROVED_CONTRIBUTORS
+
+      - name: Update PR Labels
+        if: steps.gate.outputs.closed != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: .github/scripts/pr_labels.rb --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
