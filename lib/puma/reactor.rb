@@ -419,8 +419,9 @@ module Puma
     end
 
     def insert_timeout_at(client, t_at)
-      if @timeouts.empty? || t_at >= @last_timeout_at
-        @earliest = client if @timeouts.empty?
+      main_empty = @timeouts.empty?
+      if main_empty || t_at >= @last_timeout_at
+        @earliest = client if main_empty
         @last_timeout_at = t_at
         @timeouts[client] = t_at
       else
@@ -438,12 +439,16 @@ module Puma
 
     def delete_timeout(client)
       if @timeouts.delete(client)
-        @earliest = nil if @earliest.equal?(client)
-        @last_timeout_at = 0.0 if @timeouts.empty?
+        if !@earliest || @earliest.equal?(client)
+          @earliest = nil
+          @last_timeout_at = 0.0 if @timeouts.empty?
+        end
         true
       elsif @early_timeouts.delete(client)
-        @early_earliest = nil if @early_earliest.equal?(client)
-        @early_last_timeout_at = 0.0 if @early_timeouts.empty?
+        if !@early_earliest || @early_earliest.equal?(client)
+          @early_earliest = nil
+          @early_last_timeout_at = 0.0 if @early_timeouts.empty?
+        end
         true
       else
         false
