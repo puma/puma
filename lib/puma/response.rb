@@ -525,6 +525,7 @@ module Puma
           resp_info[:content_length] = vs&.to_i
           next
         when TRANSFER_ENCODING
+          next unless @legacy_rack
           resp_info[:allow_chunked] = false
           resp_info[:content_length] = nil
           resp_info[:transfer_encoding] = vs
