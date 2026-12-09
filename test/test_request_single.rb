@@ -965,6 +965,11 @@ class TestRequestCompliance < TestRequestBase
     create_client req
     assert_equal "hello", @client.body.read
   end
+
+  def test_chunked_invalid_trailer_rejected
+    req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nnot a field\r\n\r\n"
+    assert_invalid req, "Invalid chunk trailer"
+  end
 end
 
 # Tests reset clears per-request error state
