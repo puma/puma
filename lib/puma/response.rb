@@ -244,10 +244,8 @@ module Puma
             body = res_body
             content_length = first.bytesize
           else
-            body = res_body.include?(nil) ? res_body.compact : res_body
-            cl = 0
-            body.each { |s| cl += s.bytesize }
-            content_length = cl
+            body = res_body.compact
+            content_length = body.sum(&:bytesize)
           end
         else
           body = res_body
