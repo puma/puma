@@ -496,6 +496,15 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal '80', @client.env[SERVER_PORT]
   end
 
+  def test_absolute_form_overrides_host_header
+    create_client "GET http://target.example:8080/a/b?c=d HTTP/1.1\r\nHost: other.example\r\n\r\n"
+    assert_equal "target.example:8080", @client.env['HTTP_HOST']
+    assert_equal "target.example", @client.env['SERVER_NAME']
+    assert_equal "8080", @client.env['SERVER_PORT']
+    assert_equal "/a/b", @client.env['PATH_INFO']
+    assert_equal "c=d", @client.env['QUERY_STRING']
+  end
+
   def test_host_ipv4_port
     request = <<~REQ.gsub("\n", "\r\n")
       GET / HTTP/1.0
@@ -813,6 +822,18 @@ class TestRequestTransferEncodingInvalid < TestRequestBase
 
     assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{CHUNKED}",
       "Invalid Transfer-Encoding, last value must be chunked: 'chunked, gzip'"
+  end
+
+  def test_transfer_encoding_empty_list_elements_accepted
+    [", chunked", ",chunked", "chunked, ", ", , chunked ,"].each do |val|
+      req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: #{val}\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+      create_client req
+      assert_equal "hello", @client.body.read
+    end
+
+    req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: , ,\r\n\r\n0\r\n\r\n"
+    assert_invalid req, "Invalid Transfer-Encoding, empty value"
+    assert_equal 400, @client.error_status_code
   end
 
   def test_chunked_multiple
