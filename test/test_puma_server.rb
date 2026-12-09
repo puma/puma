@@ -3699,4 +3699,13 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.0 200 OK\r\nconnection: keep-alive\r\ncontent-length: 5\r\n\r\nhello",
       socket.req_write("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n").read_response
   end
+
+  def test_invalid_response_status_returns_500
+    [99, 1000].each do |bad_status|
+      server_run { |_env| [bad_status, { "content-type" => "text/plain" }, ["ok"]] }
+      res = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+      assert_match(/\AHTTP\/1\.1 500 Internal Server Error\r\n/, res)
+      @server.stop(true)
+    end
+  end
 end
