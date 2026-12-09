@@ -220,19 +220,43 @@ module Puma
     if closed_socket_supported?
       UNPACK_TCP_STATE_FROM_TCP_INFO = "C".freeze
 
-      def closed_socket?(socket)
-        skt = socket.to_io
-        return false unless skt.kind_of?(TCPSocket) && @precheck_closing
+      if defined?(Puma::HttpParser) && Puma::HttpParser.respond_to?(:closed_socket?)
+        def closed_socket?(socket)
+          return false unless @precheck_closing
 
-        begin
-          tcp_info = skt.getsockopt(Socket::IPPROTO_TCP, Socket::TCP_INFO)
+          if socket.instance_of?(::TCPSocket)
+            skt = socket
+          else
+            skt = socket.to_io
+            return false unless skt.is_a?(::TCPSocket)
+          end
+
+          res = Puma::HttpParser.closed_socket?(skt)
+          if res.nil?
+            @precheck_closing = false
+            false
+          else
+            res
+          end
         rescue IOError, SystemCallError
           @precheck_closing = false
           false
-        else
-          state = tcp_info.unpack(UNPACK_TCP_STATE_FROM_TCP_INFO)[0]
-          # TIME_WAIT: 6, CLOSE: 7, CLOSE_WAIT: 8, LAST_ACK: 9, CLOSING: 11
-          (state >= 6 && state <= 9) || state == 11
+        end
+      else
+        def closed_socket?(socket)
+          skt = socket.to_io
+          return false unless skt.kind_of?(TCPSocket) && @precheck_closing
+
+          begin
+            tcp_info = skt.getsockopt(Socket::IPPROTO_TCP, Socket::TCP_INFO)
+          rescue IOError, SystemCallError
+            @precheck_closing = false
+            false
+          else
+            state = tcp_info.unpack(UNPACK_TCP_STATE_FROM_TCP_INFO)[0]
+            # TIME_WAIT: 6, CLOSE: 7, CLOSE_WAIT: 8, LAST_ACK: 9, CLOSING: 11
+            (state >= 6 && state <= 9) || state == 11
+          end
         end
       end
     else

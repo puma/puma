@@ -23,6 +23,9 @@
 #ifdef HAVE_NETINET_IN_H
 #include <netinet/in.h>
 #endif
+#ifdef HAVE_NETINET_TCP_H
+#include <netinet/tcp.h>
+#endif
 #ifdef HAVE_ARPA_INET_H
 #include <arpa/inet.h>
 #endif
@@ -1376,6 +1379,40 @@ static VALUE HttpParser_s_peerip(VALUE klass, VALUE io)
   return Qnil;
 }
 
+#if defined(__linux__) && defined(HAVE_SYS_SOCKET_H) && defined(HAVE_NETINET_IN_H) && \
+    defined(HAVE_NETINET_TCP_H) && defined(TCP_INFO)
+/*
+ * Zero-allocation Linux TCP_INFO check returning true when the TCP connection
+ * is in TIME_WAIT (6), CLOSE (7), CLOSE_WAIT (8), LAST_ACK (9), or CLOSING (11),
+ * false when open, or nil if the socket is closed/invalid or TCP_INFO fails.
+ */
+static VALUE HttpParser_s_closed_socket_p(VALUE klass, VALUE io)
+{
+  (void)klass;
+  if (!RB_TYPE_P(io, T_FILE)) return Qnil;
+
+  int fd = get_io_fd(io);
+  if (fd < 0) return Qnil;
+
+  uint8_t state = 0;
+  socklen_t len = (socklen_t)sizeof(state);
+  if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &state, &len) != 0) {
+    if (errno != EINVAL) return Qnil;
+    struct tcp_info info;
+    len = (socklen_t)sizeof(info);
+    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &len) != 0 || len < 1) {
+      return Qnil;
+    }
+    state = info.tcpi_state;
+  } else if (len < 1) {
+    return Qnil;
+  }
+
+  /* Linux TCP states: TIME_WAIT=6, CLOSE=7, CLOSE_WAIT=8, LAST_ACK=9, CLOSING=11 */
+  return ((state >= 6 && state <= 9) || state == 11) ? Qtrue : Qfalse;
+}
+#endif
+
 static VALUE Puma_enable_child_subreaper(VALUE self)
 {
   (void)self;
@@ -1463,6 +1500,10 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
 
   rb_define_singleton_method(cHttpParser, "dup_env", HttpParser_s_dup_env, 1);
   rb_define_singleton_method(cHttpParser, "peerip", HttpParser_s_peerip, 1);
+#if defined(__linux__) && defined(HAVE_SYS_SOCKET_H) && defined(HAVE_NETINET_IN_H) && \
+    defined(HAVE_NETINET_TCP_H) && defined(TCP_INFO)
+  rb_define_singleton_method(cHttpParser, "closed_socket?", HttpParser_s_closed_socket_p, 1);
+#endif
 
   rb_define_alloc_func(cHttpParser, HttpParser_alloc);
   rb_define_method(cHttpParser, "initialize", HttpParser_init, 0);

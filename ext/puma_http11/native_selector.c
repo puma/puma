@@ -1,9 +1,11 @@
 /**
- * Native ONESHOT kqueue (macOS/BSD) / epoll (Linux) selector for Puma::Reactor.
+ * Native kqueue (macOS/BSD) / epoll (Linux) selector for Puma::Reactor.
  *
- * Allows worker threads to arm fds directly via EV_ONESHOT / EPOLLONESHOT
- * without wakeup-pipe writes, deregister syscalls, or per-registration monitor
- * allocations. Only defined when kqueue or epoll_create1 is available.
+ * On macOS/BSD, uses batched EV_ONESHOT kqueue changelists.
+ * On Linux, uses lazy-disarm level-triggered epoll with last_io fd-reuse
+ * detection, 32-bit generation tags, and coalesced eventfd wakeups so
+ * steady-state keep-alive re-arms require zero epoll_ctl syscalls.
+ * Only defined when kqueue or epoll_create1 is available.
  */
 
 #include "ruby.h"
@@ -35,8 +37,9 @@
 #define NS_MAX_EVENTS  128
 #define NS_FILTER_READ  1
 #define NS_FILTER_WRITE 2
-#define NS_EPOLL_ADDED  4
+#ifdef PUMA_USE_KQUEUE
 #define NS_PENDING      8
+#endif
 
 typedef struct {
   int fd;          /* kqueue fd or epoll fd (-1 when closed) */
@@ -52,10 +55,17 @@ typedef struct {
   uintptr_t *gens; /* per-fd generation tag matching kevent.udata */
   uintptr_t next_gen;
 #elif defined(PUMA_USE_EPOLL)
-  int evfd;        /* eventfd for wakeup (-1 when closed) */
+  int evfd;              /* eventfd for wakeup (-1 when closed) */
+  int wakeup_pending;    /* atomic coalescing flag for eventfd */
+  VALUE *last_io;        /* last IO object registered in kernel epfd for fd */
+  uint8_t *kernel_events;/* 0, NS_FILTER_READ, or NS_FILTER_WRITE in kernel epfd */
+  uint32_t *gens;        /* per-fd 32-bit generation tag packed in ev.data.u64 */
+  uint32_t next_gen;
+  int pending_disarm[NS_MAX_EVENTS]; /* fds fired in last wait, lazily disarmed before next wait */
+  size_t disarm_count;
 #endif
   VALUE *clients;  /* indexed by fd; Qnil when slot is unarmed */
-  uint8_t *filters;/* bit 0=read, bit 1=write, bit 2=epoll_added, bit 3=pending */
+  uint8_t *filters;/* bit 0=read, bit 1=write, (kqueue: bit 3=pending) */
   size_t cap;
   size_t max_fd;   /* upper bound + 1 of ever-armed fds for fast mark/drain */
 } puma_native_selector;
@@ -76,12 +86,20 @@ static inline void ns_ensure_cap(puma_native_selector *ns, int fd)
   ns->filters = (uint8_t *)xrealloc(ns->filters, new_cap * sizeof(uint8_t));
 #ifdef PUMA_USE_KQUEUE
   ns->gens = (uintptr_t *)xrealloc(ns->gens, new_cap * sizeof(uintptr_t));
+#elif defined(PUMA_USE_EPOLL)
+  ns->last_io = (VALUE *)xrealloc(ns->last_io, new_cap * sizeof(VALUE));
+  ns->kernel_events = (uint8_t *)xrealloc(ns->kernel_events, new_cap * sizeof(uint8_t));
+  ns->gens = (uint32_t *)xrealloc(ns->gens, new_cap * sizeof(uint32_t));
 #endif
 
   for (size_t i = old_cap; i < new_cap; i++) {
     ns->clients[i] = Qnil;
     ns->filters[i] = 0;
 #ifdef PUMA_USE_KQUEUE
+    ns->gens[i] = 0;
+#elif defined(PUMA_USE_EPOLL)
+    ns->last_io[i] = Qnil;
+    ns->kernel_events[i] = 0;
     ns->gens[i] = 0;
 #endif
   }
@@ -129,10 +147,10 @@ static void ns_ubf(void *arg)
   ns_wakeup_raw(ns);
 }
 
+#ifdef PUMA_USE_KQUEUE
 static void ns_disarm_fd_kernel(puma_native_selector *ns, int fd, uint8_t filter_bits)
 {
   if (ns->fd < 0 || fd < 0) return;
-#ifdef PUMA_USE_KQUEUE
   struct kevent ev;
   if (filter_bits & NS_FILTER_READ) {
     EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
@@ -142,12 +160,8 @@ static void ns_disarm_fd_kernel(puma_native_selector *ns, int fd, uint8_t filter
     EV_SET(&ev, (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
     kevent(ns->fd, &ev, 1, NULL, 0, NULL);
   }
-#elif defined(PUMA_USE_EPOLL)
-  if (filter_bits & NS_EPOLL_ADDED) {
-    epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
-  }
-#endif
 }
+#endif
 
 static void ns_close_fds(puma_native_selector *ns)
 {
@@ -160,6 +174,7 @@ static void ns_close_fds(puma_native_selector *ns)
     close(ns->evfd);
     ns->evfd = -1;
   }
+  __atomic_store_n(&ns->wakeup_pending, 0, __ATOMIC_SEQ_CST);
 #endif
 }
 
@@ -170,6 +185,11 @@ static void ns_mark(void *ptr)
     if (!NIL_P(ns->clients[i])) {
       rb_gc_mark_movable(ns->clients[i]);
     }
+#ifdef PUMA_USE_EPOLL
+    if (!NIL_P(ns->last_io[i])) {
+      rb_gc_mark_movable(ns->last_io[i]);
+    }
+#endif
   }
 }
 
@@ -180,6 +200,11 @@ static void ns_compact(void *ptr)
     if (!NIL_P(ns->clients[i])) {
       ns->clients[i] = rb_gc_location(ns->clients[i]);
     }
+#ifdef PUMA_USE_EPOLL
+    if (!NIL_P(ns->last_io[i])) {
+      ns->last_io[i] = rb_gc_location(ns->last_io[i]);
+    }
+#endif
   }
 }
 
@@ -212,6 +237,19 @@ static void ns_free(void *ptr)
     pthread_mutex_destroy(&ns->lock);
     ns->lock_init = 0;
   }
+#elif defined(PUMA_USE_EPOLL)
+  if (ns->last_io) {
+    xfree(ns->last_io);
+    ns->last_io = NULL;
+  }
+  if (ns->kernel_events) {
+    xfree(ns->kernel_events);
+    ns->kernel_events = NULL;
+  }
+  if (ns->gens) {
+    xfree(ns->gens);
+    ns->gens = NULL;
+  }
 #endif
   xfree(ns);
 }
@@ -223,6 +261,8 @@ static size_t ns_memsize(const void *ptr)
 #ifdef PUMA_USE_KQUEUE
   sz += ns->cap * sizeof(uintptr_t);
   sz += (ns->pending_cap + ns->submit_cap) * sizeof(struct kevent);
+#elif defined(PUMA_USE_EPOLL)
+  sz += ns->cap * (sizeof(VALUE) + sizeof(uint8_t) + sizeof(uint32_t));
 #endif
   return sz;
 }
@@ -257,6 +297,7 @@ static VALUE ns_alloc(VALUE klass)
   ns->next_gen = 1;
 #elif defined(PUMA_USE_EPOLL)
   ns->evfd = -1;
+  ns->next_gen = 1;
 #endif
   return TypedData_Wrap_Struct(klass, &NativeSelector_data_type, ns);
 }
@@ -266,6 +307,26 @@ static VALUE ns_init(VALUE self)
   puma_native_selector *ns = ns_unwrap(self);
   if (ns->fd >= 0) {
     ns_close_fds(ns);
+    for (size_t i = 0; i < ns->max_fd; i++) {
+      ns->clients[i] = Qnil;
+      ns->filters[i] = 0;
+#ifdef PUMA_USE_KQUEUE
+      ns->gens[i]++;
+#elif defined(PUMA_USE_EPOLL)
+      ns->last_io[i] = Qnil;
+      ns->kernel_events[i] = 0;
+      ns->gens[i]++;
+      if (ns->gens[i] == 0) ns->gens[i]++;
+#endif
+    }
+    ns->max_fd = 0;
+#ifdef PUMA_USE_KQUEUE
+    pthread_mutex_lock(&ns->lock);
+    ns->pending_count = 0;
+    pthread_mutex_unlock(&ns->lock);
+#elif defined(PUMA_USE_EPOLL)
+    ns->disarm_count = 0;
+#endif
   }
 #ifdef PUMA_USE_KQUEUE
   int kq = kqueue();
@@ -297,7 +358,7 @@ static VALUE ns_init(VALUE self)
   }
   struct epoll_event ev;
   ev.events = EPOLLIN;
-  ev.data.fd = evfd;
+  ev.data.u64 = (uint64_t)(uint32_t)evfd; /* gen == 0 sentinel for eventfd */
   if (epoll_ctl(epfd, EPOLL_CTL_ADD, evfd, &ev) < 0) {
     int err = errno;
     close(evfd);
@@ -307,6 +368,8 @@ static VALUE ns_init(VALUE self)
   }
   ns->fd = epfd;
   ns->evfd = evfd;
+  ns->disarm_count = 0;
+  __atomic_store_n(&ns->wakeup_pending, 0, __ATOMIC_SEQ_CST);
 #endif
   return self;
 }
@@ -408,21 +471,41 @@ static VALUE ns_arm(int argc, VALUE *argv, VALUE self)
     ns->gens[fd] = gen;
   }
 #elif defined(PUMA_USE_EPOLL)
-  struct epoll_event ev;
-  ev.events = (uint32_t)(want_write ? EPOLLOUT : EPOLLIN) | EPOLLONESHOT;
-  ev.data.fd = fd;
-  int op = (ns->filters[fd] & NS_EPOLL_ADDED) ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
-  int rc = epoll_ctl(ns->fd, op, fd, &ev);
-  if (rc < 0 && errno == ENOENT && op == EPOLL_CTL_MOD) {
-    rc = epoll_ctl(ns->fd, EPOLL_CTL_ADD, fd, &ev);
-  } else if (rc < 0 && errno == EEXIST && op == EPOLL_CTL_ADD) {
-    rc = epoll_ctl(ns->fd, EPOLL_CTL_MOD, fd, &ev);
+  uint8_t want_bits = (uint8_t)(want_write ? NS_FILTER_WRITE : NS_FILTER_READ);
+  if (ns->kernel_events[fd] == want_bits && ns->last_io[fd] == io) {
+    /* Zero-syscall keep-alive fast path: fd is already registered in kernel epfd
+     * with the exact same interest and same Ruby IO object. */
+    ns->clients[fd] = client;
+    ns->filters[fd] = want_bits;
+  } else {
+    uint32_t gen = ++ns->next_gen;
+    if (gen == 0) gen = ++ns->next_gen;
+
+    struct epoll_event ev;
+    ev.events = (uint32_t)(want_write ? EPOLLOUT : EPOLLIN);
+    ev.data.u64 = ((uint64_t)gen << 32) | (uint32_t)fd;
+
+    int op = (ns->kernel_events[fd] == 0 || ns->last_io[fd] != io)
+               ? EPOLL_CTL_ADD : EPOLL_CTL_MOD;
+    int rc = epoll_ctl(ns->fd, op, fd, &ev);
+    if (rc < 0 && errno == EEXIST && op == EPOLL_CTL_ADD) {
+      rc = epoll_ctl(ns->fd, EPOLL_CTL_MOD, fd, &ev);
+    } else if (rc < 0 && errno == ENOENT && op == EPOLL_CTL_MOD) {
+      rc = epoll_ctl(ns->fd, EPOLL_CTL_ADD, fd, &ev);
+    }
+    if (rc < 0) {
+      if (errno == EBADF || errno == ENOENT) {
+        ns->kernel_events[fd] = 0;
+        ns->last_io[fd] = Qnil;
+      }
+      return Qfalse;
+    }
+    ns->clients[fd] = client;
+    ns->last_io[fd] = io;
+    ns->filters[fd] = want_bits;
+    ns->kernel_events[fd] = want_bits;
+    ns->gens[fd] = gen;
   }
-  if (rc < 0) {
-    return Qfalse;
-  }
-  ns->clients[fd] = client;
-  ns->filters[fd] = (uint8_t)((want_write ? NS_FILTER_WRITE : NS_FILTER_READ) | NS_EPOLL_ADDED);
 #endif
 
   if ((size_t)fd + 1 > ns->max_fd) {
@@ -443,10 +526,10 @@ static VALUE ns_disarm(VALUE self, VALUE io)
   int fd = fast_get_fd(io);
   if (fd < 0 || (size_t)fd >= ns->cap) return Qfalse;
 
-  uint8_t fbits = ns->filters[fd];
   int was_armed = !NIL_P(ns->clients[fd]);
 
 #ifdef PUMA_USE_KQUEUE
+  uint8_t fbits = ns->filters[fd];
   int removed_pending = 0;
   pthread_mutex_lock(&ns->lock);
   if (ns->pending_count > 0) {
@@ -470,9 +553,17 @@ static VALUE ns_disarm(VALUE self, VALUE io)
     ns_disarm_fd_kernel(ns, fd, fbits);
   }
 #elif defined(PUMA_USE_EPOLL)
-  ns_disarm_fd_kernel(ns, fd, fbits);
-  ns->clients[fd] = Qnil;
-  ns->filters[fd] = 0;
+  if (was_armed || ns->last_io[fd] == io) {
+    if (ns->kernel_events[fd] != 0) {
+      epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
+      ns->kernel_events[fd] = 0;
+    }
+    ns->clients[fd] = Qnil;
+    ns->last_io[fd] = Qnil;
+    ns->filters[fd] = 0;
+    ns->gens[fd]++;
+    if (ns->gens[fd] == 0) ns->gens[fd]++;
+  }
 #endif
 
   return was_armed ? Qtrue : Qfalse;
@@ -582,6 +673,20 @@ retry_kevent:
     }
   }
 #elif defined(PUMA_USE_EPOLL)
+  /* Lazily disarm any previously-fired fds that workers have not re-armed */
+  if (ns->disarm_count > 0) {
+    for (size_t i = 0; i < ns->disarm_count; i++) {
+      int dfd = ns->pending_disarm[i];
+      if (dfd >= 0 && (size_t)dfd < ns->cap &&
+          NIL_P(ns->clients[dfd]) && ns->kernel_events[dfd] != 0) {
+        epoll_ctl(ns->fd, EPOLL_CTL_DEL, dfd, NULL);
+        ns->kernel_events[dfd] = 0;
+        ns->last_io[dfd] = Qnil;
+      }
+    }
+    ns->disarm_count = 0;
+  }
+
   if (NIL_P(timeout_val)) {
     wa.timeout_ms = -1;
   } else {
@@ -646,22 +751,32 @@ retry_kevent:
       }
     }
 #elif defined(PUMA_USE_EPOLL)
-    int fd = wa.events[i].data.fd;
-    if (fd == ns->evfd) {
+    uint64_t tag = wa.events[i].data.u64;
+    uint32_t gen = (uint32_t)(tag >> 32);
+    int fd = (int)(uint32_t)tag;
+    if (gen == 0) {
+      /* eventfd wakeup sentinel */
       uint64_t val;
       ssize_t r;
       do {
         r = read(ns->evfd, &val, sizeof(val));
       } while (r < 0 && errno == EINTR);
       (void)r;
+      __atomic_store_n(&ns->wakeup_pending, 0, __ATOMIC_SEQ_CST);
       continue;
     }
     if (fd >= 0 && (size_t)fd < ns->cap) {
       VALUE client = ns->clients[fd];
-      if (!NIL_P(client)) {
+      if (!NIL_P(client) && ns->gens[fd] == gen) {
         ns->clients[fd] = Qnil;
-        /* Keep NS_EPOLL_ADDED bit since EPOLLONESHOT leaves fd in epoll set */
-        ns->filters[fd] &= NS_EPOLL_ADDED;
+        ns->filters[fd] = 0;
+        if (ns->disarm_count < NS_MAX_EVENTS) {
+          ns->pending_disarm[ns->disarm_count++] = fd;
+        } else {
+          epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
+          ns->kernel_events[fd] = 0;
+          ns->last_io[fd] = Qnil;
+        }
         rb_ary_push(out_array, client);
         count++;
       }
@@ -684,7 +799,14 @@ retry_kevent:
 static VALUE ns_wakeup(VALUE self)
 {
   puma_native_selector *ns = ns_unwrap(self);
+#ifdef PUMA_USE_EPOLL
+  if (ns->fd >= 0 && ns->evfd >= 0 &&
+      __atomic_exchange_n(&ns->wakeup_pending, 1, __ATOMIC_SEQ_CST) == 0) {
+    ns_wakeup_raw(ns);
+  }
+#else
   ns_wakeup_raw(ns);
+#endif
   return Qnil;
 }
 
@@ -697,6 +819,8 @@ static VALUE ns_drain_all(VALUE self)
   pthread_mutex_lock(&ns->lock);
   ns->pending_count = 0;
   pthread_mutex_unlock(&ns->lock);
+#elif defined(PUMA_USE_EPOLL)
+  ns->disarm_count = 0;
 #endif
 
   for (size_t fd = 0; fd < ns->max_fd; fd++) {
@@ -708,12 +832,23 @@ static VALUE ns_drain_all(VALUE self)
         ns_disarm_fd_kernel(ns, (int)fd, ns->filters[fd]);
       }
       ns->gens[fd]++;
-#else
-      ns_disarm_fd_kernel(ns, (int)fd, ns->filters[fd]);
 #endif
       ns->clients[fd] = Qnil;
       ns->filters[fd] = 0;
     }
+#ifdef PUMA_USE_EPOLL
+    if (ns->kernel_events[fd] != 0) {
+      if (ns->fd >= 0) {
+        epoll_ctl(ns->fd, EPOLL_CTL_DEL, (int)fd, NULL);
+      }
+      ns->kernel_events[fd] = 0;
+    }
+    if (!NIL_P(ns->last_io[fd])) {
+      ns->last_io[fd] = Qnil;
+    }
+    ns->gens[fd]++;
+    if (ns->gens[fd] == 0) ns->gens[fd]++;
+#endif
   }
   ns->max_fd = 0;
   return ary;
@@ -726,6 +861,8 @@ static VALUE ns_close(VALUE self)
   pthread_mutex_lock(&ns->lock);
   ns->pending_count = 0;
   pthread_mutex_unlock(&ns->lock);
+#elif defined(PUMA_USE_EPOLL)
+  ns->disarm_count = 0;
 #endif
   ns_close_fds(ns);
   for (size_t i = 0; i < ns->max_fd; i++) {
@@ -733,6 +870,11 @@ static VALUE ns_close(VALUE self)
     ns->filters[i] = 0;
 #ifdef PUMA_USE_KQUEUE
     ns->gens[i]++;
+#elif defined(PUMA_USE_EPOLL)
+    ns->last_io[i] = Qnil;
+    ns->kernel_events[i] = 0;
+    ns->gens[i]++;
+    if (ns->gens[i] == 0) ns->gens[i]++;
 #endif
   }
   ns->max_fd = 0;
