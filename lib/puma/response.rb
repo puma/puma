@@ -37,8 +37,10 @@ module Puma
 
     HAS_C_FLUSH_SOCKET = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:flush_to_socket)
     NEVER_CLOSED_PROC = -> { false }.freeze
+    NIL_MARK_AS_IO_BOUND_PROC = -> { nil.mark_as_io_thread! }.freeze
     NOOP_EARLY_HINTS = ->(_headers){}
-    private_constant :HAS_C_FLUSH_SOCKET, :NEVER_CLOSED_PROC, :NOOP_EARLY_HINTS
+    private_constant :HAS_C_FLUSH_SOCKET, :NEVER_CLOSED_PROC,
+                     :NIL_MARK_AS_IO_BOUND_PROC, :NOOP_EARLY_HINTS
 
     include Puma::Const
 
@@ -88,9 +90,10 @@ module Puma
 
       env[PUMA_MARK_AS_IO_BOUND] = if processor.respond_to?(:mark_as_io_bound_proc)
         processor.mark_as_io_bound_proc
+      elsif processor.nil?
+        NIL_MARK_AS_IO_BOUND_PROC
       else
-        processor.instance_variable_get(:@mark_as_io_bound_proc) ||
-          processor.instance_variable_set(:@mark_as_io_bound_proc, -> { processor.mark_as_io_thread! })
+        -> { processor.mark_as_io_thread! }
       end
       env[PUMA_CONNECTION_CLOSED] = @can_check_closed_socket ? client.connection_closed_proc(self) : NEVER_CLOSED_PROC
 

@@ -149,6 +149,28 @@ class TestPumaServer < PumaTest
     reactor.verify
   end
 
+  def test_process_client_with_nil_processor
+    @server = Puma::Server.new(
+      ->(_env) { [200, { "content-type" => "text/plain" }, ["Hello World"]] },
+      @events,
+      min_threads: 1, max_threads: 1, log_writer: @log_writer
+    )
+    @server.run
+
+    listener = TCPServer.new(@host, 0)
+    socket = TCPSocket.new(@host, listener.addr[1])
+    socket.write("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+
+    assert @server.process_client(nil, @server.new_client(listener.accept, nil))
+
+    response = socket.read
+    assert_includes response, "HTTP/1.1 200 OK\r\n"
+    assert_includes response, "Hello World"
+  ensure
+    socket&.close unless socket&.closed?
+    listener&.close unless listener&.closed?
+  end
+
   def test_http10_req_to_http10_resp
     server_run do |env|
       [200, {}, [env["SERVER_PROTOCOL"]]]

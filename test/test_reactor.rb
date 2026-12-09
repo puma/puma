@@ -317,6 +317,106 @@ class TestReactor < PumaTest
 
     assert_includes err, "boom"
   end
+
+  def test_replacing_selector_on_auto_reactor_uses_replaced_selector
+    woken = []
+    reactor = Puma::Reactor.new(:auto) do |client|
+      woken << client
+      true
+    end
+
+    monitor_class = Struct.new(:io, :interests, :value)
+    stub_selector = Class.new do
+      attr_reader :closed, :registered
+
+      def initialize(monitor_class)
+        @monitor_class = monitor_class
+        @monitors = {}.compare_by_identity
+        @registered = []
+        @closed = false
+        @woken = false
+      end
+
+      def register(io, interests)
+        @registered << io
+        @monitors[io] = @monitor_class.new(io, interests, nil)
+      end
+
+      def deregister(io)
+        @monitors.delete(io)
+      end
+
+      def wakeup
+        @woken = true
+      end
+
+      def close
+        @closed = true
+        @monitors.clear
+      end
+
+      def select(_timeout)
+        if (monitor = @monitors.values.first)
+          yield monitor
+        elsif @woken
+          @woken = false
+        else
+          throw :stub_done
+        end
+      end
+    end.new(monitor_class)
+
+    original = reactor.instance_variable_get(:@selector)
+    refute_nil original
+    original.close
+    reactor.instance_variable_set(:@selector, stub_selector)
+
+    c = client(60)
+    assert reactor.add(c)
+    catch(:stub_done) { reactor.run(false) }
+
+    assert_equal [c.to_io], stub_selector.registered
+    assert_equal [c], woken
+    assert_equal 0, reactor.reactor_size
+
+    reactor.shutdown
+    reactor.run(false)
+    assert stub_selector.closed
+  end
+
+  def test_native_arm_failure_returns_false_and_duplicate_returns_true
+    skip "requires Puma::NativeSelector" unless defined?(Puma::NativeSelector)
+
+    native = @reactor.instance_variable_get(:@native_selector)
+    c = client(60)
+
+    native.stub(:arm, false) do
+      refute @reactor.add(c)
+    end
+    assert_equal 0, @reactor.reactor_size
+
+    native.stub(:arm, :duplicate) do
+      assert @reactor.add(c)
+    end
+    assert_equal 0, @reactor.reactor_size
+  end
+
+  def test_closed_io_timeout_disarm_frees_native_slot
+    skip "requires Puma::NativeSelector" unless defined?(Puma::NativeSelector)
+
+    c1 = client(0.05)
+    add c1
+    poll_until("c1 registered") { @reactor.reactor_size == 1 }
+
+    # Close the socket while armed so fast_get_fd returns -1 during timeout disarm
+    c1.to_io.close
+    wait_for_wakes(c1)
+
+    c2 = client(60)
+    add c2
+    c2.peer.write "x"
+    wait_for_wakes(c2)
+  end
 end
 
 class TestReactorTimeoutQueue < PumaTest

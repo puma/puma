@@ -25,42 +25,46 @@ module Puma
     # The provided block will be invoked when an IO has data available to read,
     # its timeout elapses, or when the Reactor shuts down.
     def initialize(backend, on_batch_done: nil, &block)
-      # The hashes preserve deadline order and release clients on deletion.
-      @timeouts = {}.compare_by_identity
-      @early_timeouts = {}.compare_by_identity
-      @earliest = nil
-      @early_earliest = nil
-      @last_timeout_at = 0.0
-      @early_last_timeout_at = 0.0
-      @needs_early_sort = false
-      @block = block
-      @on_batch_done = on_batch_done
-      @reactor_size = 0
-      @reactor_max = 0
-
       # Keep nio4r loaded lazily inside worker processes (preserving worker gem
       # independence on phased restarts) even when NativeSelector is selected.
       require 'nio'
 
       if backend == :auto && defined?(Puma::NativeSelector)
-        @native_selector = Puma::NativeSelector.new
-        @selector = nil
-        @input = nil
-        @mutex = Mutex.new
-        @shutdown = false
-        @sleeping = false
-        @next_wakeup_at = nil
+        native_selector = Puma::NativeSelector.new
+        @selector = native_selector
+        @input = Queue.new
       else
-        require 'nio'
         valid_backends = [:auto, *::NIO::Selector.backends]
         unless valid_backends.include?(backend)
           raise ArgumentError.new("unsupported IO selector backend: #{backend} (available backends: #{valid_backends.join(', ')})")
         end
 
-        @native_selector = nil
+        native_selector = false
         @selector = ::NIO::Selector.new(NIO::Selector.backends.delete(backend))
         @input = Queue.new
-        @wakeup_pending = false
+      end
+
+      # The hashes preserve deadline order and release clients on deletion.
+      @timeouts = {}.compare_by_identity
+      @early_timeouts = {}.compare_by_identity
+      @earliest = nil
+      @earliest_timeout_at = nil
+      @early_earliest = nil
+      @early_earliest_timeout_at = nil
+      @last_timeout_at = 0.0
+      @early_last_timeout_at = 0.0
+      @needs_early_sort = false
+      @block = block
+      @reactor_size = 0
+      @reactor_max = 0
+      @on_batch_done = on_batch_done
+      @native_selector = native_selector
+
+      if native_selector
+        @mutex = Mutex.new
+        @shutdown = false
+        @sleeping = false
+        @next_wakeup_at = nil
       end
     end
 
@@ -80,17 +84,10 @@ module Puma
     # The object must respond to #timeout and #timeout_at.
     # Returns false if the reactor is already shut down.
     def add(client)
-      return add_native(client) if @native_selector
+      return add_native(client) if @selector.equal?(@native_selector)
 
       @input << client
-      if Puma::IS_MRI
-        unless @wakeup_pending
-          @wakeup_pending = true
-          @selector.wakeup
-        end
-      else
-        @selector.wakeup
-      end
+      @selector.wakeup
       true
     rescue ClosedQueueError, IOError # Ignore if selector is already closed
       false
@@ -98,7 +95,7 @@ module Puma
 
     # Shutdown the reactor, blocking until the background thread is finished.
     def shutdown
-      if @native_selector
+      if @selector.equal?(@native_selector)
         @mutex.synchronize do
           return if @shutdown
           @shutdown = true
@@ -127,7 +124,8 @@ module Puma
         return true unless client.io_ok?
 
         res = @native_selector.arm(client, client.to_io, client.write_pending?)
-        return true unless res == true
+        return true if res == :duplicate
+        return false unless res == true
 
         t_at = client.timeout_at
         insert_timeout_at(client, t_at)
@@ -146,9 +144,83 @@ module Puma
     end
 
     def select_loop
-      return select_loop_native if @native_selector
+      return select_loop_native if @selector.equal?(@native_selector)
 
-      select_loop_nio
+      begin
+        until @input.closed? && @input.empty?
+          unless @earliest || @timeouts.empty?
+            @timeouts.each { |k, v| @earliest = k; @earliest_timeout_at = v; break }
+          end
+          unless @early_earliest || @early_timeouts.empty?
+            @early_timeouts.each { |k, v| @early_earliest = k; @early_earliest_timeout_at = v; break }
+          end
+
+          if @needs_early_sort ||
+             (@earliest && @earliest_timeout_at < @earliest.timeout_at) ||
+             (@early_earliest && @early_earliest_timeout_at < @early_earliest.timeout_at)
+            if !@needs_early_sort && @early_earliest.nil? && @timeouts.size == 1
+              @timeouts[@earliest] = @last_timeout_at = @earliest_timeout_at = @earliest.timeout_at
+            else
+              requeue_moved_timeouts
+              unless @earliest || @timeouts.empty?
+                @timeouts.each { |k, v| @earliest = k; @earliest_timeout_at = v; break }
+              end
+              unless @early_earliest || @early_timeouts.empty?
+                @early_timeouts.each { |k, v| @early_earliest = k; @early_earliest_timeout_at = v; break }
+              end
+            end
+          end
+
+          # Wakeup any registered object that receives incoming data.
+          # Block until the earliest timeout or Selector#wakeup is called.
+          timeout = if @early_earliest
+            t1 = @earliest&.timeout
+            t2 = @early_earliest.timeout
+            t1 && t1 < t2 ? t1 : t2
+          else
+            @earliest&.timeout
+          end
+
+          @selector.select(timeout) do |monitor|
+            monitor.interests = interests(monitor.value) unless wakeup!(monitor.value)
+          end
+
+          # Wakeup all objects that timed out.
+          unless @early_timeouts.empty?
+            unless @early_earliest
+              @early_timeouts.each { |k, v| @early_earliest = k; @early_earliest_timeout_at = v; break }
+            end
+            expire_timeouts(@early_timeouts) if @early_earliest.timeout == 0
+          end
+          unless @timeouts.empty?
+            unless @earliest
+              @timeouts.each { |k, v| @earliest = k; @earliest_timeout_at = v; break }
+            end
+            expire_timeouts(@timeouts) if @earliest.timeout == 0
+          end
+
+          @on_batch_done&.call
+
+          unless @input.empty?
+            begin
+              client = @input.pop
+              register(client) if client.io_ok?
+            end until @input.empty?
+            sort_early_timeouts! if @needs_early_sort
+          end
+        end
+      rescue StandardError => e
+        STDERR.puts "Error in reactor loop escaped: #{e.message} (#{e.class})"
+        STDERR.puts e.backtrace
+
+        retry
+      end
+
+      # Wakeup all remaining objects on shutdown.
+      @early_timeouts.each_key(&@block)
+      @timeouts.each_key(&@block)
+      @on_batch_done&.call
+      @selector.close
     end
 
     def select_loop_native
@@ -198,7 +270,7 @@ module Puma
 
             unless timed_out.empty?
               timed_out.each do |client|
-                @native_selector.disarm(client.to_io)
+                @native_selector.disarm(client.to_io, client)
                 @reactor_size -= 1
               end
             end
@@ -251,7 +323,9 @@ module Puma
         @early_timeouts.clear
         @timeouts.clear
         @earliest = nil
+        @earliest_timeout_at = nil
         @early_earliest = nil
+        @early_earliest_timeout_at = nil
         @last_timeout_at = 0.0
         @early_last_timeout_at = 0.0
         @needs_early_sort = false
@@ -276,10 +350,10 @@ module Puma
       early_earliest = first_early_timeout
 
       if @needs_early_sort ||
-         (earliest && @timeouts[earliest] < earliest.timeout_at) ||
-         (early_earliest && @early_timeouts[early_earliest] < early_earliest.timeout_at)
+         (earliest && @earliest_timeout_at < earliest.timeout_at) ||
+         (early_earliest && @early_earliest_timeout_at < early_earliest.timeout_at)
         if !@needs_early_sort && early_earliest.nil? && @timeouts.size == 1
-          @timeouts[earliest] = @last_timeout_at = earliest.timeout_at
+          @timeouts[earliest] = @last_timeout_at = @earliest_timeout_at = earliest.timeout_at
         else
           requeue_moved_timeouts
           earliest = first_timeout
@@ -306,9 +380,11 @@ module Puma
       return unless earliest && earliest.timeout_at <= now
 
       next_earliest = nil
-      map.each_key do |client|
+      next_earliest_at = nil
+      map.each do |client, t_at|
         if client.timeout_at > now
           next_earliest = client
+          next_earliest_at = t_at
           break
         end
 
@@ -318,98 +394,81 @@ module Puma
 
       if is_main
         @earliest = next_earliest
+        @earliest_timeout_at = next_earliest_at
         @last_timeout_at = 0.0 if map.empty?
       else
         @early_earliest = next_earliest
+        @early_earliest_timeout_at = next_earliest_at
         @early_last_timeout_at = 0.0 if map.empty?
       end
     end
 
     def first_timeout
       return @earliest if @earliest
+      return if @timeouts.empty?
 
-      @earliest = @timeouts.each_key { |client| break client } unless @timeouts.empty?
+      @timeouts.each do |client, t_at|
+        @earliest = client
+        @earliest_timeout_at = t_at
+        break client
+      end
     end
 
     def first_early_timeout
       return @early_earliest if @early_earliest
+      return if @early_timeouts.empty?
 
-      @early_earliest = @early_timeouts.each_key { |client| break client } unless @early_timeouts.empty?
-    end
-
-    def select_loop_nio
-      timed_out = []
-      begin
-        until @input.closed? && @input.empty?
-          loop do
-            @wakeup_pending = false
-            break if @input.empty?
-            until @input.empty?
-              client = @input.pop
-              register(client) if client.io_ok?
-            end
-            sort_early_timeouts! if @needs_early_sort
-          end
-
-          break if @input.closed?
-
-          # Wakeup any registered object that receives incoming data.
-          # Block until the earliest timeout or Selector#wakeup is called.
-          timeout = if (next_at = next_deadline)
-            now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            rem = next_at - now
-            rem > 0 ? rem : 0.0
-          end
-
-          @selector.select(timeout) do |monitor|
-            monitor.interests = interests(monitor.value) unless wakeup!(monitor.value)
-          end
-
-          # Wakeup all objects that timed out.
-          if !@early_timeouts.empty? || !@timeouts.empty?
-            now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            unless @early_timeouts.empty?
-              e = first_early_timeout
-              expire_timeouts(@early_timeouts, now, timed_out) if e && e.timeout_at <= now
-            end
-            unless @timeouts.empty?
-              e = first_timeout
-              expire_timeouts(@timeouts, now, timed_out) if e && e.timeout_at <= now
-            end
-          end
-
-          @on_batch_done&.call
-        end
-      rescue StandardError => e
-        STDERR.puts "Error in reactor loop escaped: #{e.message} (#{e.class})"
-        STDERR.puts e.backtrace
-
-        retry
+      @early_timeouts.each do |client, t_at|
+        @early_earliest = client
+        @early_earliest_timeout_at = t_at
+        break client
       end
-
-      # Wakeup all remaining objects on shutdown.
-      @early_timeouts.each_key(&@block)
-      @timeouts.each_key(&@block)
-      @on_batch_done&.call
-      @selector.close
     end
 
-    def expire_timeouts(map, now, timed_out)
-      timed_out.clear
+    def expire_timeouts(map)
+      timed_out = []
       map.each_key do |client|
-        break if client.timeout_at > now
-
+        break unless client.timeout == 0
         timed_out << client
       end
       timed_out.each { |client| wakeup!(client) }
+      if map.equal?(@timeouts)
+        @earliest = nil
+        @earliest_timeout_at = nil
+        @timeouts.each { |k, v| @earliest = k; @earliest_timeout_at = v; break } unless @timeouts.empty?
+      else
+        @early_earliest = nil
+        @early_earliest_timeout_at = nil
+        @early_timeouts.each { |k, v| @early_earliest = k; @early_earliest_timeout_at = v; break } unless @early_timeouts.empty?
+      end
     end
 
     # Start monitoring the object.
     def register(client)
-      @selector.register(client.to_io, interests(client)).value = client
+      @selector.register(client.to_io, client.write_pending? ? :w : :r).value = client
       @reactor_size += 1
       @reactor_max = @reactor_size if @reactor_max < @reactor_size
-      insert_timeout(client)
+      t_at = client.timeout_at
+      main_empty = @timeouts.empty?
+      if main_empty || t_at >= @last_timeout_at
+        if main_empty
+          @earliest = client
+          @earliest_timeout_at = t_at
+        end
+        @last_timeout_at = t_at
+        @timeouts[client] = t_at
+      else
+        if @early_timeouts.empty?
+          @early_earliest = client
+          @early_earliest_timeout_at = t_at
+          @early_last_timeout_at = t_at
+        elsif t_at < @early_last_timeout_at
+          @needs_early_sort = true
+        else
+          @early_last_timeout_at = t_at
+        end
+        @early_timeouts[client] = t_at
+      end
     rescue ArgumentError
       # unreadable clients raise error when processed by NIO
     end
@@ -421,12 +480,16 @@ module Puma
     def insert_timeout_at(client, t_at)
       main_empty = @timeouts.empty?
       if main_empty || t_at >= @last_timeout_at
-        @earliest = client if main_empty
+        if main_empty
+          @earliest = client
+          @earliest_timeout_at = t_at
+        end
         @last_timeout_at = t_at
         @timeouts[client] = t_at
       else
         if @early_timeouts.empty?
           @early_earliest = client
+          @early_earliest_timeout_at = t_at
           @early_last_timeout_at = t_at
         elsif t_at < @early_last_timeout_at
           @needs_early_sort = true
@@ -441,12 +504,14 @@ module Puma
       if @timeouts.delete(client)
         if !@earliest || @earliest.equal?(client)
           @earliest = nil
+          @earliest_timeout_at = nil
           @last_timeout_at = 0.0 if @timeouts.empty?
         end
         true
       elsif @early_timeouts.delete(client)
         if !@early_earliest || @early_earliest.equal?(client)
           @early_earliest = nil
+          @early_earliest_timeout_at = nil
           @early_last_timeout_at = 0.0 if @early_timeouts.empty?
         end
         true
@@ -459,7 +524,9 @@ module Puma
       sorted = @early_timeouts.sort_by { |_client, t_at| t_at }
       @early_timeouts.clear
       sorted.each { |client, t_at| @early_timeouts[client] = t_at }
-      @early_earliest = sorted.first&.first
+      first = sorted.first
+      @early_earliest = first&.first
+      @early_earliest_timeout_at = first&.last
       @early_last_timeout_at = sorted.last&.last || 0.0
       @needs_early_sort = false
     end
@@ -474,7 +541,13 @@ module Puma
       if @block.call client
         @selector.deregister client.to_io
         @reactor_size -= 1
-        delete_timeout(client)
+        if @timeouts.delete(client)
+          @earliest = nil if @earliest.equal?(client)
+          @last_timeout_at = 0.0 if @timeouts.empty?
+        elsif @early_timeouts.delete(client)
+          @early_earliest = nil if @early_earliest.equal?(client)
+          @early_last_timeout_at = 0.0 if @early_timeouts.empty?
+        end
         true
       else
         queued_at = @timeouts[client] || @early_timeouts[client]
@@ -494,7 +567,7 @@ module Puma
       sort_early_timeouts! if @needs_early_sort
 
       unless @timeouts.empty?
-        while (client = first_timeout) && @timeouts[client] < client.timeout_at
+        while (client = first_timeout) && @earliest_timeout_at < client.timeout_at
           delete_timeout(client)
           insert_timeout(client)
           break if @timeouts.empty?
@@ -502,7 +575,7 @@ module Puma
       end
 
       unless @early_timeouts.empty?
-        while (client = first_early_timeout) && @early_timeouts[client] < client.timeout_at
+        while (client = first_early_timeout) && @early_earliest_timeout_at < client.timeout_at
           delete_timeout(client)
           insert_timeout(client)
           break if @early_timeouts.empty?
