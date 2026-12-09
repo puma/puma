@@ -58,11 +58,12 @@ module Puma
     CHUNK_EXT_QUOTED = /"(?:[\t \x21\x23-\x5B\x5D-\x7E\x80-\xFF]|\\[\t \x21-\x7E\x80-\xFF])*"/n.freeze
     CHUNK_EXT_VALID = /\A(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}(?:[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))?)+\z/n.freeze
     TRANSFER_CODING_VALID = /\A#{CHUNK_EXT_TOKEN}(?:[ \t]*;[ \t]*#{CHUNK_EXT_TOKEN}[ \t]*=[ \t]*(?:#{CHUNK_EXT_TOKEN}|#{CHUNK_EXT_QUOTED}))*\z/n.freeze
+    TRAILER_FIELD_LINE = /\A#{CHUNK_EXT_TOKEN}:[\t \x21-\x7E\x80-\xFF]*\z/n.freeze
     CHUNK_VALID_ENDING = Const::LINE_END
     CHUNK_VALID_ENDING_SIZE = CHUNK_VALID_ENDING.bytesize
     BARE_LF = /(?<!\r)\n/.freeze
     private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID,
-                     :TRANSFER_CODING_VALID, :BARE_LF
+                     :TRAILER_FIELD_LINE, :TRANSFER_CODING_VALID, :BARE_LF
 
     # The maximum number of bytes we'll buffer looking for a valid
     # chunk header, and the maximum size of a trailer section.
@@ -926,11 +927,22 @@ module Puma
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid chunk trailer: bare LF"
       elsif idx = rest.index(CHUNK_VALID_ENDING * 2)
-        if BARE_LF.match?(rest.byteslice(0, idx))
+        trailer_end = idx + CHUNK_VALID_ENDING_SIZE * 2
+        if trailer_end > MAX_CHUNK_HEADER_SIZE
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "maximum size of chunk trailer exceeded"
+        end
+        trailer_section = rest.byteslice(0, idx)
+        if BARE_LF.match?(trailer_section)
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "Invalid chunk trailer: bare LF"
         end
-        trailer_end = idx + CHUNK_VALID_ENDING_SIZE * 2
+        trailer_section.split(CHUNK_VALID_ENDING, -1).each do |line|
+          unless TRAILER_FIELD_LINE.match?(line)
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "Invalid chunk trailer"
+          end
+        end
       elsif BARE_LF.match?(rest)
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid chunk trailer: bare LF"
