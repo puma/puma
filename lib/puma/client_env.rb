@@ -47,6 +47,28 @@ module Puma
     # and fixup keys to comply with Rack's env guidelines.
     #
     def normalize_env
+      unless @env[REQUEST_PATH]
+        # it might be a dumbass full host request header
+        uri = begin
+          URI::Generic.new(*URI.split(@env[REQUEST_URI]))
+        rescue URI::InvalidURIError
+          raise Puma::HttpParserError
+        end
+
+        # RFC 9112 §3.2.2: when an origin server receives an absolute-form
+        # request-target, it MUST ignore the received Host header field and
+        # instead use the host information of the request-target.
+        if uri.scheme && uri.host && !uri.host.empty?
+          @env[HTTP_HOST] = uri.port ? "#{uri.host}:#{uri.port}" : uri.host
+        end
+
+        @env[REQUEST_PATH] = uri.path
+
+        # A nil env value will cause a LintError (and fatal errors elsewhere),
+        # so only set the env value if there actually is a value.
+        @env[QUERY_STRING] = uri.query if uri.query
+      end
+
       if host = @env[HTTP_HOST]
         # host can be a hostname, ipv4 or bracketed ipv6. Followed by an optional port.
         if colon = host.rindex("]:") # IPV6 with port
@@ -62,20 +84,6 @@ module Puma
       else
         @env[SERVER_NAME] = LOCALHOST
         @env[SERVER_PORT] = default_server_port
-      end
-
-      unless @env[REQUEST_PATH]
-        # it might be a dumbass full host request header
-        uri = begin
-          URI::Generic.new(*URI.split(@env[REQUEST_URI]))
-        rescue URI::InvalidURIError
-          raise Puma::HttpParserError
-        end
-        @env[REQUEST_PATH] = uri.path
-
-        # A nil env value will cause a LintError (and fatal errors elsewhere),
-        # so only set the env value if there actually is a value.
-        @env[QUERY_STRING] = uri.query if uri.query
       end
 
       @env[PATH_INFO] = @env[REQUEST_PATH].to_s # #to_s in case it's nil

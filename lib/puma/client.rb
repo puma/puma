@@ -556,14 +556,21 @@ module Puma
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "#{TE_ERR_MSG}, cannot be combined with Content-Length"
         end
-        if te.empty?
+        te_lwr = te.downcase
+        if te.include? ','
+          te_ary = te_lwr.split(',').each { |e| e.gsub!(STRIP_OWS, "") }
+          te_ary.reject!(&:empty?)
+        else
+          te_ary = te_lwr.empty? ? [] : [te_lwr]
+        end
+
+        if te_ary.empty?
           @error_status_code = 400
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "#{TE_ERR_MSG}, empty value"
         end
-        te_lwr = te.downcase
-        if te.include? ','
-          te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
+
+        if te_ary.length > 1
           te_count = te_ary.count CHUNKED
           te_valid = te_ary[0..-2].all? { |e| ALLOWED_TRANSFER_ENCODING.include? e }
           if te_count > 1
@@ -573,8 +580,8 @@ module Puma
           elsif !te_valid
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
-        elsif te_lwr != CHUNKED
-          if ALLOWED_TRANSFER_ENCODING.include? te_lwr
+        elsif te_ary[0] != CHUNKED
+          if ALLOWED_TRANSFER_ENCODING.include? te_ary[0]
             raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
           else
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
