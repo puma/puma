@@ -167,18 +167,96 @@ public class Http11 extends RubyObject {
         }
     }
 
+    private static boolean validateIPv4(byte[] buffer, int start, int length) {
+        int i = 0;
+        int octets = 0;
+
+        while (i < length && octets < 4) {
+            if (octets > 0) {
+                if (buffer[start + i] != '.') return false;
+                i++;
+                if (i >= length) return false;
+            }
+            int segStart = i;
+            int val = 0;
+            while (i < length) {
+                int c = buffer[start + i] & 0xFF;
+                if (c < '0' || c > '9') break;
+                if (i - segStart >= 3) return false;
+                val = val * 10 + (c - '0');
+                i++;
+            }
+            int digits = i - segStart;
+            if (digits == 0 || val > 255) return false;
+            if (digits > 1 && buffer[start + segStart] == '0') return false;
+            octets++;
+        }
+        return octets == 4 && i == length;
+    }
+
+    private static boolean validateIPv6(byte[] buffer, int start, int length) {
+        int i = 0;
+        int groups = 0;
+        boolean seenElision = false;
+
+        if (length == 0) return false;
+
+        if (buffer[start] == ':') {
+            if (length < 2 || buffer[start + 1] != ':') return false;
+            seenElision = true;
+            i = 2;
+            if (i == length) return true;
+        }
+
+        while (i < length) {
+            int j = i;
+            boolean hasDot = false;
+            while (j < length && buffer[start + j] != ':') {
+                if (buffer[start + j] == '.') {
+                    hasDot = true;
+                    break;
+                }
+                j++;
+            }
+            if (hasDot) {
+                if (!validateIPv4(buffer, start + i, length - i)) return false;
+                groups += 2;
+                break;
+            }
+
+            int segStart = i;
+            while (i < length && isHexDigit(buffer[start + i] & 0xFF)) {
+                i++;
+            }
+            int digits = i - segStart;
+            if (digits == 0 || digits > 4) return false;
+            groups++;
+
+            if (i == length) break;
+            if (buffer[start + i] != ':') return false;
+            i++;
+            if (i == length) return false;
+            if (buffer[start + i] == ':') {
+                if (seenElision) return false;
+                seenElision = true;
+                i++;
+                if (i == length) break;
+                if (buffer[start + i] == ':') return false;
+            }
+        }
+
+        return seenElision ? (groups <= 7) : (groups == 8);
+    }
+
     private static void validateHost(Ruby runtime, byte[] buffer, int start, int length) {
         int i = 0;
         if (buffer[start] == '[') {
             i = 1;
             while (i < length && buffer[start + i] != ']') {
-                int c = buffer[start + i] & 0xFF;
-                if (!isHexDigit(c) && c != ':' && c != '.') {
-                    throw newHTTPParserError(runtime, "Invalid Host header");
-                }
                 i++;
             }
-            if (i == 1 || i >= length || buffer[start + i] != ']') {
+            if (i == 1 || i >= length || buffer[start + i] != ']' ||
+                !validateIPv6(buffer, start + 1, i - 1)) {
                 throw newHTTPParserError(runtime, "Invalid Host header");
             }
             i++;
