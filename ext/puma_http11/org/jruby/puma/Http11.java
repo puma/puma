@@ -249,6 +249,18 @@ public class Http11 extends RubyObject {
         return seenElision ? (groups <= 7) : (groups == 8);
     }
 
+    private static boolean validateIPLiteral(byte[] buffer, int start, int length) {
+        if (length == 0 || (buffer[start] != 'v' && buffer[start] != 'V')) return validateIPv6(buffer, start, length);
+        int i = 1;
+        while (i < length && isHexDigit(buffer[start + i])) i++;
+        if (i == 1 || i >= length || buffer[start + i++] != '.' || i == length) return false;
+        for (; i < length; i++) {
+            int c = buffer[start + i];
+            if (!isHostChar(c) && "!$&'()*+,;=:".indexOf(c) < 0) return false;
+        }
+        return true;
+    }
+
     private static void validateHost(Ruby runtime, byte[] buffer, int start, int length) {
         int i = 0;
         if (buffer[start] == '[') {
@@ -257,7 +269,7 @@ public class Http11 extends RubyObject {
                 i++;
             }
             if (i == 1 || i >= length || buffer[start + i] != ']' ||
-                !validateIPv6(buffer, start + 1, i - 1)) {
+                !validateIPLiteral(buffer, start + 1, i - 1)) {
                 throw newHTTPParserError(runtime, "Invalid Host header");
             }
             i++;

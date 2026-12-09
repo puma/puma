@@ -23,7 +23,6 @@ RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application
 RACK-BODY-EACH-ONCE # rack | Rack SPEC (rack 3.2.9), Enumerable Body
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
 RACK-RESPONSE-DELIVERED # rack | Rack SPEC (rack 3.2.9), The Response; RFC 3875 §6.4
-RACK-RESPONSE-FINISHED-ERROR # rack | Rack SPEC (rack 3.2.9), rack.response_finished
 SEC-ABSOLUTE-URI-HOST-MISMATCH # security | Rack Proof Security Policy (provisional) §12; cf. RFC 9112 §3.2.2
 SEC-BODY-ERROR-NOT-COMPLETED # security | Rack Proof Security Policy (provisional) §21; cf. RFC 9112 §6.3; Rack SPEC (rack 3.2.9), rack.response_finished
 SEC-CONTENT-LENGTH-LEADING-ZERO # security | Rack Proof Security Policy (provisional) §11; cf. RFC 9110 §8.6
