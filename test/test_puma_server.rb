@@ -451,19 +451,37 @@ class TestPumaServer < PumaTest
     end
 
     # two requests must be read
-    response = send_http_read_all "HEAD / HTTP/1.0\r\n\r\n"
+    response = send_http_read_all "HEAD / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
 
     expected_resp = <<~EOF.gsub("\n", "\r\n") + "\r\n"
       HTTP/1.1 103 Early Hints
       Link: </style.css>; rel=preload; as=style
       Link: </script.js>; rel=preload
 
+      HTTP/1.1 200 OK
+      x-hello: World
+      connection: close
+      content-length: 12
+    EOF
+
+    assert_equal true, @server.early_hints
+    assert_equal expected_resp, response
+  end
+
+  def test_early_hints_not_sent_for_http_10
+    server_run(early_hints: true) do |env|
+      env['rack.early_hints'].call("Link" => "</style.css>; rel=preload; as=style")
+      [200, { "X-Hello" => "World" }, ["Hello world!"]]
+    end
+
+    response = send_http_read_all "HEAD / HTTP/1.0\r\n\r\n"
+
+    expected_resp = <<~EOF.gsub("\n", "\r\n") + "\r\n"
       HTTP/1.0 200 OK
       x-hello: World
       content-length: 12
     EOF
 
-    assert_equal true, @server.early_hints
     assert_equal expected_resp, response
   end
 
@@ -474,12 +492,12 @@ class TestPumaServer < PumaTest
       [200, { "X-Hello" => "World" }, ["Hello world!"]]
     end
 
-    def @server.fast_write(*args)
+    def @server.fast_write_str(*args)
       raise Puma::ConnectionError
     end
 
     # This request will cause the server to try and send early hints
-    _ = send_http "HEAD / HTTP/1.0\r\n\r\n"
+    _ = send_http "HEAD / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
 
     # Give the server some time to try to write (and fail)
     sleep 0.1
@@ -2122,7 +2140,7 @@ class TestPumaServer < PumaTest
       [200, {}, ["Hello world!"]]
     end
 
-    response = send_http_read_response "HEAD / HTTP/1.0\r\n\r\n"
+    response = send_http_read_all "HEAD / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
 
     assert_match "X-header: first line\r\nX-header: second line\r\n", response
   end
@@ -3698,5 +3716,14 @@ class TestPumaServer < PumaTest
     assert_equal "HTTP/1.0 200 OK\r\nconnection: keep-alive\r\ncontent-length: 5\r\n\r\nhello", socket.read_response
     assert_equal "HTTP/1.0 200 OK\r\nconnection: keep-alive\r\ncontent-length: 5\r\n\r\nhello",
       socket.req_write("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n").read_response
+  end
+
+  def test_invalid_response_status_returns_500
+    [99, 1000].each do |bad_status|
+      server_run { |_env| [bad_status, { "content-type" => "text/plain" }, ["ok"]] }
+      res = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+      assert_match(/\AHTTP\/1\.1 500 Internal Server Error\r\n/, res)
+      @server.stop(true)
+    end
   end
 end
