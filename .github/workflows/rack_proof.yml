@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nateberkopec/rack-proof
-          ref: 9d4a5344a0d2d2c051de9856c3104007adf289f4
+          ref: b047973f1387b4e4062700c9bd6706f902f3bc01
           path: tmp/rack-proof
           persist-credentials: false
 

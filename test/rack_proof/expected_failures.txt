@@ -16,18 +16,13 @@ HTTP-DATE-ORIGIN # http | RFC 9110 §6.6.1; RFC 9110 §15.3.7; RFC 1945 §10.6
 HTTP-NO-CONTENT-STATUS # http | RFC 9112 §6.3; RFC 9110 §8.6; RFC 9112 §6.1; RFC 1945 §7.2
 HTTP-PIPELINE-ORDER # http | RFC 9112 §9.3.2; RFC 9112 §9.5; RFC 2119 §5
 HTTP-RESPONSE-SYNTAX # http | RFC 9110 §2.2; RFC 9110 §5.6.3; RFC 9112 §2.2; RFC 9112 §4; RFC 9112 §5.2; RFC 1945 §2.2; RFC 1945 §3.6; RFC 1945 §3.6.1
-HTTP-RESPONSE-TE-NEGOTIATED # http | RFC 9110 §10.1.4; RFC 9112 §7.4
-HTTP-RESPONSE-TRANSFER-CODING-FINAL # http | RFC 9112 §6.1
 HTTP-RESPONSE-VERSION-CONFORMANT # http | RFC 9110 §6.2; RFC 1945 §3.1
+HTTP-TARGET-TOO-LONG # http | RFC 9112 §3
 RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application
-RACK-BODY-EACH-ONCE # rack | Rack SPEC (rack 3.2.9), Enumerable Body
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
+RACK-ENV-PATH-INFO # rack | Rack SPEC (rack 3.2.9), PATH_INFO; RFC 3875 §4.1.5
+RACK-ENV-RACK-PREFIX-RESERVED # rack | Rack SPEC (rack 3.2.9), CGI Variables; Rack SPEC (rack 3.2.9), Rack-Specific Variables
 RACK-RESPONSE-DELIVERED # rack | Rack SPEC (rack 3.2.9), The Response; RFC 3875 §6.4
-SEC-ABSOLUTE-URI-HOST-MISMATCH # security | Rack Proof Security Policy (provisional) §12; cf. RFC 9112 §3.2.2
 SEC-BODY-ERROR-NOT-COMPLETED # security | Rack Proof Security Policy (provisional) §21; cf. RFC 9112 §6.3; Rack SPEC (rack 3.2.9), rack.response_finished
-SEC-CONTENT-LENGTH-LEADING-ZERO # security | Rack Proof Security Policy (provisional) §11; cf. RFC 9110 §8.6
-SEC-METHOD-CONTENT # security | Rack Proof Security Policy (provisional) §13; cf. RFC 9110 §9.3.1; RFC 9110 §9.3.8
-SEC-OVERSIZED-REQUEST # security | Rack Proof Security Policy (provisional) §15; cf. RFC 9110 §5.4
 SEC-REQUEST-STREAMING-NOT-BUFFERED # security | Rack Proof Security Policy (provisional) §23; cf. Rack SPEC (rack 3.2.9), The Input Stream; RFC 9112 §9.6
 SEC-RESPONSE-LENGTH-MISMATCH # security | Rack Proof Security Policy (provisional) §20; cf. RFC 9112 §6.3
-SEC-TRAILER-FORBIDDEN # security | Rack Proof Security Policy (provisional) §14; cf. RFC 9110 §6.5.1
