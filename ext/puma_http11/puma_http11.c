@@ -264,6 +264,19 @@ static int validate_ipv6(const char *s, size_t len)
   return seen_elision ? (groups <= 7) : (groups == 8);
 }
 
+static int validate_ip_literal(const char *s, size_t len)
+{
+  if (len == 0 || (s[0] != 'v' && s[0] != 'V')) return validate_ipv6(s, len);
+  size_t i = 1;
+  while (i < len && (host_char_table[(unsigned char)s[i]] & 2)) i++;
+  if (i == 1 || i >= len || s[i++] != '.' || i == len) return 0;
+  for (; i < len; i++) {
+    if (!(host_char_table[(unsigned char)s[i]] & 1) &&
+        (!s[i] || !strchr("!$&'()*+,;=:", s[i]))) return 0;
+  }
+  return 1;
+}
+
 static void validate_host(const char *s, size_t len)
 {
   size_t i = 0;
@@ -272,7 +285,7 @@ static void validate_host(const char *s, size_t len)
     while (i < len && s[i] != ']') {
       i++;
     }
-    if (i == 1 || i >= len || s[i] != ']' || !validate_ipv6(s + 1, i - 1)) {
+    if (i == 1 || i >= len || s[i] != ']' || !validate_ip_literal(s + 1, i - 1)) {
       rb_raise(eHttpParserError, "Invalid Host header");
     }
     i++;
