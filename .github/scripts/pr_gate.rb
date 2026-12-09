@@ -9,6 +9,8 @@ module PrGate
   TRUSTED_BOTS = Set.new(%w[dependabot[bot] renovate[bot] github-actions[bot]]).freeze
   WRITE_PERMISSIONS = %w[admin maintain write].freeze
   READY_LABEL = "ready"
+  CANCELLABLE_RUN_STATUSES = Set.new(%w[queued in_progress waiting requested pending]).freeze
+  CLOSED_RESULTS = Set.new(%i[closed_unapproved closed_no_issue]).freeze
 
   module_function
 
@@ -51,12 +53,13 @@ module PrGate
       @out = out
     end
 
-    def check(pr_number:, state: nil, author: nil, body: nil)
+    def check(pr_number:, state: nil, author: nil, body: nil, head_sha: nil, exclude_run_id: nil)
       if state.nil? || author.nil?
         pr = @client.pull_request(pr_number)
         state ||= pr["state"]
         author ||= pr.dig("user", "login")
         body = pr["body"] if body.nil?
+        head_sha ||= pr.dig("head", "sha")
       end
 
       return :not_open unless state == "open"
@@ -70,7 +73,7 @@ module PrGate
 
       unless PrGate.read_username_list(@approved_path).include?(author.downcase)
         @out.puts "Closing PR ##{pr_number}: #{author} is not in APPROVED_CONTRIBUTORS"
-        comment_and_close(pr_number, unapproved_comment(author))
+        comment_and_close(pr_number, unapproved_comment(author), head_sha: head_sha, exclude_run_id: exclude_run_id)
         return :closed_unapproved
       end
 
@@ -79,7 +82,7 @@ module PrGate
       end
 
       @out.puts "Closing PR ##{pr_number}: no linked #{READY_LABEL} issue found"
-      comment_and_close(pr_number, missing_issue_comment(author))
+      comment_and_close(pr_number, missing_issue_comment(author), head_sha: head_sha, exclude_run_id: exclude_run_id)
       :closed_no_issue
     end
 
@@ -123,15 +126,36 @@ module PrGate
       end
     end
 
-    def comment_and_close(pr_number, comment_body)
+    def comment_and_close(pr_number, comment_body, head_sha: nil, exclude_run_id: nil)
       if @dry_run
         @out.puts "[dry-run] Would comment on PR ##{pr_number}:\n#{comment_body}"
         @out.puts "[dry-run] Would close PR ##{pr_number}"
+        @out.puts "[dry-run] Would cancel workflow runs for #{head_sha}" if head_sha && !head_sha.empty?
         return
       end
 
       @client.create_comment(pr_number, comment_body)
       @client.close_pull_request(pr_number)
+      cancel_workflow_runs(head_sha, exclude_run_id: exclude_run_id)
+    end
+
+    def cancel_workflow_runs(head_sha, exclude_run_id: nil)
+      return if head_sha.nil? || head_sha.empty?
+
+      @client.workflow_runs_for_sha(head_sha).each do |run|
+        run_id = run["id"]
+        next if exclude_run_id && run_id == exclude_run_id
+        next unless CANCELLABLE_RUN_STATUSES.include?(run["status"])
+
+        begin
+          @client.cancel_workflow_run(run_id)
+          @out.puts "Cancelled workflow run #{run_id} (#{run["name"]})"
+        rescue StandardError => err
+          @out.puts "Failed to cancel workflow run #{run_id}: #{err.message}"
+        end
+      end
+    rescue StandardError => err
+      @out.puts "Workflow run lookup failed for #{head_sha}: #{err.message}"
     end
 
     def unapproved_comment(author)
@@ -173,6 +197,8 @@ module PrGate
       opts.on("--state STATE", "Pull request state (fetched via API if omitted)") { |v| options[:state] = v }
       opts.on("--author LOGIN", "Pull request author login (fetched via API if omitted)") { |v| options[:author] = v }
       opts.on("--body TEXT", "Pull request body (fetched via API if omitted)") { |v| options[:body] = v }
+      opts.on("--head-sha SHA", "Pull request head commit SHA for cancelling CI runs on close") { |v| options[:head_sha] = v }
+      opts.on("--exclude-run-id ID", Integer, "Workflow run ID to skip when cancelling CI runs") { |v| options[:exclude_run_id] = v }
       opts.on("--maintainers PATH", "Path to MAINTAINERS file") { |v| options[:maintainers_path] = v }
       opts.on("--approved-contributors PATH", "Path to APPROVED_CONTRIBUTORS file") { |v| options[:approved_path] = v }
       opts.on("--dry-run", "Log actions without commenting or closing the PR") { options[:dry_run] = true }
@@ -192,7 +218,7 @@ module PrGate
       api_url: env.fetch("GITHUB_API_URL", PumaGitHub::Client::DEFAULT_API_URL)
     )
 
-    Checker.new(
+    result = Checker.new(
       client: client,
       repo: options[:repo],
       maintainers_path: options[:maintainers_path],
@@ -203,8 +229,15 @@ module PrGate
       pr_number: options[:pr_number],
       state: options[:state],
       author: options[:author],
-      body: options[:body]
+      body: options[:body],
+      head_sha: options[:head_sha],
+      exclude_run_id: options[:exclude_run_id]
     )
+
+    if (output_path = env["GITHUB_OUTPUT"]) && !output_path.empty?
+      File.open(output_path, "a") { |f| f.puts("closed=#{CLOSED_RESULTS.include?(result)}") }
+    end
+
     0
   rescue OptionParser::ParseError => e
     err.puts(e.message)
