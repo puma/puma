@@ -61,9 +61,12 @@ module Puma
     TRAILER_FIELD_LINE = /\A#{CHUNK_EXT_TOKEN}:[\t \x21-\x7E\x80-\xFF]*\z/n.freeze
     CHUNK_VALID_ENDING = Const::LINE_END
     CHUNK_VALID_ENDING_SIZE = CHUNK_VALID_ENDING.bytesize
+    CHUNK_TRAILER_END = "\r\n\r\n"
+    EMPTY_BINARY = "".b.freeze
     BARE_LF = /(?<!\r)\n/.freeze
     private_constant :CHUNK_EXT_TCHAR, :CHUNK_EXT_TOKEN, :CHUNK_EXT_QUOTED, :CHUNK_EXT_VALID,
-                     :TRAILER_FIELD_LINE, :TRANSFER_CODING_VALID, :BARE_LF
+                     :TRAILER_FIELD_LINE, :TRANSFER_CODING_VALID, :BARE_LF,
+                     :CHUNK_TRAILER_END, :EMPTY_BINARY
 
     # The maximum number of bytes we'll buffer looking for a valid
     # chunk header, and the maximum size of a trailer section.
@@ -533,7 +536,7 @@ module Puma
     private :validate_protocol_and_method
 
     def read_nonblock_header
-      buf = (@read_buffer ||= String.new(encoding: Encoding::BINARY, capacity: CHUNK_SIZE))
+      buf = (@read_buffer ||= +EMPTY_BINARY)
       @io.read_nonblock(CHUNK_SIZE, buf, exception: false)
     rescue IO::WaitReadable
       :wait_readable
@@ -708,7 +711,7 @@ module Puma
     # their IPv4 form. These addresses appear when IPv4 clients connect to
     # a dual-stack IPv6 socket.
     def unmap_ipv6(addr)
-      addr.delete_prefix(IPV4_MAPPED_IPV6_PREFIX)
+      addr.start_with?(IPV4_MAPPED_IPV6_PREFIX) ? addr.delete_prefix(IPV4_MAPPED_IPV6_PREFIX) : addr
     end
 
     # Checks the request `Transfer-Encoding` and/or `Content-Length` to see if
@@ -737,41 +740,43 @@ module Puma
           @env[HTTP_CONNECTION] = CLOSE
           raise HttpParserError, "#{TE_ERR_MSG}, cannot be combined with Content-Length"
         end
-        te_lwr = te.downcase
-        if te.include? ','
-          te_ary = te_lwr.split(',').each { |e| e.gsub!(STRIP_OWS, "") }
-          te_ary.reject!(&:empty?)
-        else
-          te_ary = te_lwr.empty? ? [] : [te_lwr]
-        end
-
-        if te_ary.empty?
-          @error_status_code = 400
-          @env[HTTP_CONNECTION] = CLOSE
-          raise HttpParserError, "#{TE_ERR_MSG}, empty value"
-        end
-
-        unless te_ary.all? { |coding| TRANSFER_CODING_VALID.match?(coding) }
-          @error_status_code = 400
-          @env[HTTP_CONNECTION] = CLOSE
-          raise HttpParserError, "#{TE_ERR_MSG}, invalid syntax: '#{te}'"
-        end
-
-        if te_ary.length > 1
-          te_count = te_ary.count CHUNKED
-          te_valid = te_ary[0..-2].all? { |e| ALLOWED_TRANSFER_ENCODING.include? e }
-          if te_count > 1
-            raise HttpParserError   , "#{TE_ERR_MSG}, multiple chunked: '#{te}'"
-          elsif te_ary.last != CHUNKED
-            raise HttpParserError   , "#{TE_ERR_MSG}, last value must be chunked: '#{te}'"
-          elsif !te_valid
-            raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
-          end
-        elsif te_ary[0] != CHUNKED
-          if ALLOWED_TRANSFER_ENCODING.include? te_ary[0]
-            raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
+        unless te == CHUNKED || te.casecmp?(CHUNKED)
+          te_lwr = te.downcase
+          if te.include? ','
+            te_ary = te_lwr.split(',').each { |e| e.gsub!(STRIP_OWS, "") }
+            te_ary.reject!(&:empty?)
           else
-            raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
+            te_ary = te_lwr.empty? ? [] : [te_lwr]
+          end
+
+          if te_ary.empty?
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "#{TE_ERR_MSG}, empty value"
+          end
+
+          unless te_ary.all? { |coding| TRANSFER_CODING_VALID.match?(coding) }
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "#{TE_ERR_MSG}, invalid syntax: '#{te}'"
+          end
+
+          if te_ary.length > 1
+            te_count = te_ary.count CHUNKED
+            te_valid = te_ary[0..-2].all? { |e| ALLOWED_TRANSFER_ENCODING.include? e }
+            if te_count > 1
+              raise HttpParserError   , "#{TE_ERR_MSG}, multiple chunked: '#{te}'"
+            elsif te_ary.last != CHUNKED
+              raise HttpParserError   , "#{TE_ERR_MSG}, last value must be chunked: '#{te}'"
+            elsif !te_valid
+              raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
+            end
+          elsif te_ary[0] != CHUNKED
+            if ALLOWED_TRANSFER_ENCODING.include? te_ary[0]
+              raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
+            else
+              raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
+            end
           end
         end
       elsif cl && (CONTENT_LENGTH_VALUE_INVALID.match?(cl) || cl.empty?)
@@ -872,7 +877,7 @@ module Puma
 
       # don't bother with reading zero bytes
       unless remain.zero?
-        buf = (@read_buffer ||= String.new(encoding: Encoding::BINARY, capacity: CHUNK_SIZE))
+        buf = (@read_buffer ||= +EMPTY_BINARY)
         begin
           chunk = @io.read_nonblock(remain.clamp(0, CHUNK_SIZE), buf, exception: false)
           return false if chunk == :wait_readable
@@ -908,7 +913,7 @@ module Puma
     end
 
     def read_chunked_body
-      buf = (@read_buffer ||= String.new(encoding: Encoding::BINARY, capacity: CHUNK_SIZE))
+      buf = (@read_buffer ||= +EMPTY_BINARY)
       has_deadline = block_given?
       while true
         begin
@@ -1002,43 +1007,89 @@ module Puma
     end
 
     def decode_chunk(chunk)
-      return finish_last_chunk(@prev_chunk + chunk) if @in_last_chunk
+      return finish_last_chunk(@prev_chunk.empty? ? chunk : @prev_chunk + chunk) if @in_last_chunk
+
+      chunk = chunk.b unless chunk.encoding == Encoding::BINARY
 
       if @partial_part_left > 0
         check_chunk_ending(chunk, @partial_part_left)
-        if @partial_part_left <= chunk.size
+        chunk_size = chunk.bytesize
+        if @partial_part_left <= chunk_size
           if @partial_part_left > 2
-            write_chunk(chunk[0..(@partial_part_left-3)]) # skip the \r\n
+            write_chunk(chunk.byteslice(0, @partial_part_left - 2)) # skip the \r\n
           end
-          chunk = chunk[@partial_part_left..-1]
+          pos = @partial_part_left
           @partial_part_left = 0
         else
           if @partial_part_left > 2
-            if @partial_part_left == chunk.size + 1
+            if @partial_part_left == chunk_size + 1
               # Don't include the last \r
-              write_chunk(chunk[0..(@partial_part_left-3)])
+              write_chunk(chunk.byteslice(0, @partial_part_left - 2))
             else
               # don't include the last \r\n
               write_chunk(chunk)
             end
           end
-          @partial_part_left -= chunk.size
+          @partial_part_left -= chunk_size
           return false
         end
+      else
+        pos = 0
       end
 
       if @prev_chunk.empty?
-        io = StringIO.new(chunk)
+        buf = chunk
       else
-        io = StringIO.new(@prev_chunk+chunk)
+        buf = @prev_chunk.b + chunk
         @prev_chunk = ""
+        pos = 0
       end
+      buf_size = buf.bytesize
 
-      while !io.eof?
-        line = io.gets
-        if line.end_with?(CHUNK_VALID_ENDING)
-          header = line.b.byteslice(0, line.bytesize - CHUNK_VALID_ENDING_SIZE)
-          if semi = header.index(';')
+      while pos < buf_size
+        lf = buf.index("\n", pos)
+        unless lf
+          rem = buf_size - pos
+          if @prev_chunk.bytesize + rem >= MAX_CHUNK_HEADER_SIZE
+            raise HttpParserError, "maximum size of chunk header exceeded"
+          end
+
+          @prev_chunk = buf.byteslice(pos, rem)
+          return false
+        end
+
+        if lf == pos || buf.getbyte(lf - 1) != 13
+          raise HttpParserError, "Invalid chunk header: bare LF"
+        end
+
+        header_end = lf - 1
+        header_len = header_end - pos
+        line_len = lf - pos + 1
+
+        # Fast path: pure ASCII hex digits with no chunk extension
+        len = 0
+        hex_ok = header_len > 0
+        i = pos
+        while i < header_end
+          b = buf.getbyte(i)
+          if b >= 48 && b <= 57
+            len = (len << 4) | (b - 48)
+          elsif b >= 97 && b <= 102
+            len = (len << 4) | (b - 87)
+          elsif b >= 65 && b <= 70
+            len = (len << 4) | (b - 55)
+          else
+            hex_ok = false
+            break
+          end
+          i += 1
+        end
+
+        if hex_ok
+          chunk_hex_len = header_len
+        else
+          header = buf.byteslice(pos, header_len)
+          if (semi = header.index(';'))
             chunk_hex = header.byteslice(0, semi).sub(/[ \t]+\z/, '')
             chunk_ext = header.byteslice(semi, header.bytesize - semi)
             unless CHUNK_EXT_VALID.match?(chunk_ext)
@@ -1056,62 +1107,62 @@ module Puma
           end
 
           len = chunk_hex.to_i(16)
-          if len == 0
-            @in_last_chunk = true
-            @body.rewind
-            return finish_last_chunk(io.read)
+          chunk_hex_len = chunk_hex.bytesize
+        end
+
+        pos = lf + 1
+
+        if len == 0
+          @in_last_chunk = true
+          @body.rewind
+          if pos + 2 == buf_size && buf.getbyte(pos) == 13 && buf.getbyte(pos + 1) == 10
+            @prev_chunk = ""
+            @buffer = nil
+            set_ready
+            return true
           end
+          return finish_last_chunk(pos < buf_size ? buf.byteslice(pos, buf_size - pos) : EMPTY_BINARY)
+        end
 
-          # Track the excess as a function of the size of the
-          # header vs the size of the actual data. Excess can
-          # go negative (and is expected to) when the body is
-          # significant.
-          # The additional of chunk_hex.size and 2 compensates
-          # for a client sending 1 byte in a chunked body over
-          # a long period of time, making sure that that client
-          # isn't accidentally eventually punished.
-          @excess_cr += (line.size - len - chunk_hex.size - 2)
+        # Track the excess as a function of the size of the
+        # header vs the size of the actual data. Excess can
+        # go negative (and is expected to) when the body is
+        # significant.
+        # The additional of chunk_hex_len and 2 compensates
+        # for a client sending 1 byte in a chunked body over
+        # a long period of time, making sure that that client
+        # isn't accidentally eventually punished.
+        @excess_cr += (line_len - len - chunk_hex_len - 2)
 
-          if @excess_cr >= MAX_CHUNK_EXCESS
-            raise HttpParserError, "Maximum chunk excess detected"
+        if @excess_cr >= MAX_CHUNK_EXCESS
+          raise HttpParserError, "Maximum chunk excess detected"
+        end
+
+        need = len + 2
+        avail = buf_size - pos
+
+        if avail == 0
+          @partial_part_left = need
+          next
+        end
+
+        if avail >= need
+          if buf.getbyte(pos + len) == 13 && buf.getbyte(pos + len + 1) == 10
+            write_chunk(buf.byteslice(pos, len))
+            pos += need
+          else
+            raise HttpParserError, "Chunk size mismatch"
           end
-
-          len += 2
-
-          # StringIO#read takes a C long, so don't ask for more than is buffered
-          part = io.read([len, io.size].min)
-
-          unless part
-            @partial_part_left = len
-            next
+        elsif avail <= len
+          write_chunk(pos == 0 ? buf : buf.byteslice(pos, avail))
+          @partial_part_left = need - avail
+          return false
+        else # avail == len + 1: edge where we get just \r (or bad byte) without \n
+          if buf.getbyte(pos + len) != 13
+            raise HttpParserError, "Chunk size mismatch"
           end
-
-          got = part.size
-
-          case
-          when got == len
-            # proper chunked segment must end with "\r\n"
-            if part.end_with? CHUNK_VALID_ENDING
-              write_chunk(part[0..-3]) # to skip the ending \r\n
-            else
-              raise HttpParserError, "Chunk size mismatch"
-            end
-          when got <= len - 2
-            write_chunk(part)
-            @partial_part_left = len - part.size
-          when got == len - 1 # edge where we get just \r but not \n
-            check_chunk_ending(part, len)
-            write_chunk(part[0..-2])
-            @partial_part_left = len - part.size
-          end
-        elsif line.end_with?("\n")
-          raise HttpParserError, "Invalid chunk header: bare LF"
-        else
-          if @prev_chunk.size + line.size >= MAX_CHUNK_HEADER_SIZE
-            raise HttpParserError, "maximum size of chunk header exceeded"
-          end
-
-          @prev_chunk = line
+          write_chunk(buf.byteslice(pos, len))
+          @partial_part_left = 1
           return false
         end
       end
@@ -1124,13 +1175,13 @@ module Puma
     # CRLF*2. Puma does not surface trailers, so we skip past them. Bytes
     # past the terminator belong to the next pipelined request.
     def finish_last_chunk(rest)
-      rest = rest.b
+      rest = rest.b unless rest.encoding == Encoding::BINARY
       if rest.start_with?(CHUNK_VALID_ENDING)
         trailer_end = CHUNK_VALID_ENDING_SIZE
       elsif rest.start_with?("\n")
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid chunk trailer: bare LF"
-      elsif idx = rest.index(CHUNK_VALID_ENDING * 2)
+      elsif idx = rest.index(CHUNK_TRAILER_END)
         trailer_end = idx + CHUNK_VALID_ENDING_SIZE * 2
         if trailer_end > MAX_CHUNK_HEADER_SIZE
           @env[HTTP_CONNECTION] = CLOSE
@@ -1151,7 +1202,7 @@ module Puma
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid chunk trailer: bare LF"
       elsif rest.bytesize < MAX_CHUNK_HEADER_SIZE
-        @prev_chunk = rest
+        @prev_chunk = rest.dup
         return false
       end
 
@@ -1161,8 +1212,11 @@ module Puma
       end
 
       @prev_chunk = ""
-      @buffer = rest[trailer_end..-1]
-      @buffer = nil if @buffer.empty?
+      if trailer_end < rest.bytesize
+        @buffer = rest.byteslice(trailer_end, rest.bytesize - trailer_end)
+      else
+        @buffer = nil
+      end
       set_ready
       true
     end

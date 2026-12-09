@@ -36,11 +36,13 @@ module Puma
     CUSTOM_STAT = 'CUSTOM'
 
     HAS_C_FLUSH_SOCKET = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:flush_to_socket)
+    HAS_C_RESPONSE_HELPERS = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:write_array)
+    RESP_SPECIAL_MASK = Const::RESP_HAS_CL | Const::RESP_HAS_TE | Const::RESP_HAS_HIJACK
     NEVER_CLOSED_PROC = -> { false }.freeze
     NIL_MARK_AS_IO_BOUND_PROC = -> { nil.mark_as_io_thread! }.freeze
     NOOP_EARLY_HINTS = ->(_headers){}
-    private_constant :HAS_C_FLUSH_SOCKET, :NEVER_CLOSED_PROC,
-                     :NIL_MARK_AS_IO_BOUND_PROC, :NOOP_EARLY_HINTS
+    private_constant :HAS_C_FLUSH_SOCKET, :HAS_C_RESPONSE_HELPERS, :RESP_SPECIAL_MASK,
+                     :NEVER_CLOSED_PROC, :NIL_MARK_AS_IO_BOUND_PROC, :NOOP_EARLY_HINTS
 
     include Puma::Const
 
@@ -206,7 +208,7 @@ module Puma
           keep_alive = false
         else
           conn = env[HTTP_CONNECTION]
-          keep_alive = conn ? conn.casecmp?(KEEP_ALIVE) : false
+          keep_alive = conn ? (conn == KEEP_ALIVE || conn == "Keep-Alive" || conn.casecmp?(KEEP_ALIVE)) : false
         end
       end
 
@@ -218,13 +220,19 @@ module Puma
       end
 
       if resp_flags
-        content_length = (resp_flags & RESP_HAS_CL) != 0 ? io_buffer.last_content_length : nil
-        has_transfer_encoding = (resp_flags & RESP_HAS_TE) != 0
-        if has_transfer_encoding
-          allow_chunked = false
+        if (resp_flags & RESP_SPECIAL_MASK) == 0
           content_length = nil
+          has_transfer_encoding = false
+          response_hijack_hdr = nil
+        else
+          content_length = (resp_flags & RESP_HAS_CL) != 0 ? io_buffer.last_content_length : nil
+          has_transfer_encoding = (resp_flags & RESP_HAS_TE) != 0
+          if has_transfer_encoding
+            allow_chunked = false
+            content_length = nil
+          end
+          response_hijack_hdr = (resp_flags & RESP_HAS_HIJACK) != 0 ? io_buffer.last_hijack : nil
         end
-        response_hijack_hdr = (resp_flags & RESP_HAS_HIJACK) != 0 ? io_buffer.last_hijack : nil
       else
         io_buffer.reset if client.c_io_buffer && !io_buffer.empty?
         special = write_headers_ruby(status, headers, io_buffer, http_11)
@@ -246,6 +254,9 @@ module Puma
           if res_body.length == 1 && (first = res_body[0]).instance_of?(::String)
             body = res_body
             content_length = first.bytesize
+          elsif client.c_io_buffer && HAS_C_RESPONSE_HELPERS && (cl = io_buffer.array_body_bytesize(res_body))
+            body = res_body
+            content_length = cl
           else
             body = res_body.compact
             content_length = body.sum(&:bytesize)
@@ -391,11 +402,33 @@ module Puma
     # @raise [ConnectionError]
     #
     def fast_write_str(socket, str)
-      n = 0
       byte_size = str.bytesize
+      return if byte_size == 0
+
+      begin
+        written = socket.write_nonblock(str, exception: false)
+        return if written == byte_size
+
+        if written == :wait_writable
+          unless socket.wait_writable WRITE_TIMEOUT
+            raise ConnectionError, SOCKET_WRITE_ERR_MSG
+          end
+          n = 0
+        else
+          n = written
+        end
+      rescue Errno::EAGAIN, Errno::EWOULDBLOCK
+        unless socket.wait_writable WRITE_TIMEOUT
+          raise ConnectionError, SOCKET_WRITE_ERR_MSG
+        end
+        n = 0
+      rescue Errno::EPIPE, SystemCallError, IOError
+        raise ConnectionError, SOCKET_WRITE_ERR_MSG
+      end
+
       while n < byte_size
         begin
-          written = socket.write_nonblock(n.zero? ? str : str.byteslice(n..-1), exception: false)
+          written = socket.write_nonblock(n == 0 ? str : str.byteslice(n, byte_size - n), exception: false)
           if written == :wait_writable
             unless socket.wait_writable WRITE_TIMEOUT
               raise ConnectionError, SOCKET_WRITE_ERR_MSG
@@ -436,12 +469,16 @@ module Puma
         body_first = body[0]
         if body_first.is_a?(::String)
           if body_first.bytesize < BODY_LEN_MAX
-            if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
-                (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
-              return if flush_response_buffer(socket, io_buffer, body_first)
+            if HAS_C_RESPONSE_HELPERS && io_buffer.instance_of?(::Puma::IOBuffer)
+              if HAS_C_FLUSH_SOCKET &&
+                  (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
+                return if flush_response_buffer(socket, io_buffer, body_first)
+              end
+              fast_write_str socket, io_buffer.read_and_reset_with(body_first)
+            else
+              io_buffer.write body_first
+              fast_write_str socket, io_buffer.read_and_reset
             end
-            io_buffer.write body_first
-            fast_write_str socket, io_buffer.read_and_reset
           else
             cork_socket socket
             fast_write_str socket, io_buffer.read_and_reset
@@ -457,12 +494,16 @@ module Puma
       if body.is_a?(::File) && content_length && body.respond_to?(:read)
         if content_length <= IO_BODY_MAX
           file_data = body.read(content_length)
-          if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
-              (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
-            return if flush_response_buffer(socket, io_buffer, file_data)
+          if HAS_C_RESPONSE_HELPERS && io_buffer.instance_of?(::Puma::IOBuffer)
+            if HAS_C_FLUSH_SOCKET &&
+                (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
+              return if flush_response_buffer(socket, io_buffer, file_data)
+            end
+            fast_write_str socket, io_buffer.read_and_reset_with(file_data)
+          else
+            io_buffer.write file_data
+            fast_write_str socket, io_buffer.read_and_reset
           end
-          io_buffer.write file_data
-          fast_write_str socket, io_buffer.read_and_reset
         else
           cork_socket socket
           corked = true
@@ -493,18 +534,63 @@ module Puma
         # for array bodies, flush io_buffer to socket when size is greater than
         # IO_BUFFER_LEN_MAX
         if chunked
-          body.each do |part|
-            next if (byte_size = part.bytesize).zero?
-            io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
-            if io_buffer.length > IO_BUFFER_LEN_MAX
-              unless corked
-                cork_socket socket
-                corked = true
+          if HAS_C_RESPONSE_HELPERS && io_buffer.instance_of?(::Puma::IOBuffer)
+            body.each do |part|
+              next unless io_buffer.write_chunked(part)
+              if io_buffer.length > IO_BUFFER_LEN_MAX
+                unless corked
+                  cork_socket socket
+                  corked = true
+                end
+                fast_write_str socket, io_buffer.read_and_reset
               end
-              fast_write_str socket, io_buffer.read_and_reset
+            end
+          else
+            body.each do |part|
+              next if (byte_size = part.bytesize).zero?
+              io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
+              if io_buffer.length > IO_BUFFER_LEN_MAX
+                unless corked
+                  cork_socket socket
+                  corked = true
+                end
+                fast_write_str socket, io_buffer.read_and_reset
+              end
             end
           end
           io_buffer.write CLOSE_CHUNKED
+        elsif HAS_C_RESPONSE_HELPERS && body.instance_of?(::Array) && io_buffer.instance_of?(::Puma::IOBuffer)
+          idx = 0
+          len = body.length
+          while idx < len
+            res = io_buffer.write_array(body, idx, IO_BUFFER_LEN_MAX)
+            break if res == true
+            if res
+              idx = res
+              if io_buffer.length > IO_BUFFER_LEN_MAX
+                unless corked
+                  cork_socket socket
+                  corked = true
+                end
+                fast_write_str socket, io_buffer.read_and_reset
+              end
+            else
+              while idx < len
+                part = body[idx]
+                idx += 1
+                next if part.bytesize.zero?
+                io_buffer.write part
+                if io_buffer.length > IO_BUFFER_LEN_MAX
+                  unless corked
+                    cork_socket socket
+                    corked = true
+                  end
+                  fast_write_str socket, io_buffer.read_and_reset
+                end
+              end
+              break
+            end
+          end
         else
           body.each do |part|
             next if part.bytesize.zero?
@@ -532,11 +618,35 @@ module Puma
         corked = true
         if chunked
           empty_body = true
-          body.each do |part|
-            next if part.nil? || (byte_size = part.bytesize).zero?
-            empty_body = false
-            io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
-            fast_write_str socket, io_buffer.read_and_reset
+          if HAS_C_RESPONSE_HELPERS && io_buffer.instance_of?(::Puma::IOBuffer)
+            if HAS_C_FLUSH_SOCKET &&
+                (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
+              body.each do |part|
+                next if part.nil? || (byte_size = part.bytesize).zero?
+                empty_body = false
+                if byte_size < BODY_LEN_MAX
+                  io_buffer.write_chunked(part)
+                  unless flush_response_buffer(socket, io_buffer)
+                    fast_write_str socket, io_buffer.read_and_reset
+                  end
+                else
+                  fast_write_str socket, io_buffer.read_chunked_and_reset(part)
+                end
+              end
+            else
+              body.each do |part|
+                next unless (chunk = io_buffer.read_chunked_and_reset(part))
+                empty_body = false
+                fast_write_str socket, chunk
+              end
+            end
+          else
+            body.each do |part|
+              next if part.nil? || (byte_size = part.bytesize).zero?
+              empty_body = false
+              io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
+              fast_write_str socket, io_buffer.read_and_reset
+            end
           end
           if empty_body
             io_buffer << CLOSE_CHUNKED

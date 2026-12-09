@@ -38,6 +38,87 @@ class TestIOBuffer < PumaTest
     assert_equal "", iobuf.to_s
   end
 
+  def test_read_and_reset_with
+    skip "native IOBuffer helper only" unless iobuf.respond_to?(:read_and_reset_with)
+
+    iobuf << "HTTP/1.1 200 OK\r\n\r\n"
+    body = +"hello world"
+    out = iobuf.read_and_reset_with(body)
+    assert_equal "HTTP/1.1 200 OK\r\n\r\nhello world", out
+    assert_equal Encoding::BINARY, out.encoding
+    assert_equal "hello world", body
+    assert iobuf.empty?
+
+    assert_equal "only body", iobuf.read_and_reset_with("only body")
+    iobuf << "only head"
+    assert_equal "only head", iobuf.read_and_reset_with("")
+    assert iobuf.empty?
+  end
+
+  def test_array_body_bytesize
+    skip "native IOBuffer helper only" unless iobuf.respond_to?(:array_body_bytesize)
+
+    assert_equal 0, iobuf.array_body_bytesize([])
+    assert_equal 11, iobuf.array_body_bytesize(["hello", "", " world"])
+    assert_nil iobuf.array_body_bytesize(["hello", nil, "world"])
+    assert_nil iobuf.array_body_bytesize(["hello", 123])
+
+    custom_str = Class.new(String) { def bytesize; 999; end }.new("hi")
+    assert_nil iobuf.array_body_bytesize([custom_str])
+  end
+
+  def test_write_array
+    skip "native IOBuffer helper only" unless iobuf.respond_to?(:write_array)
+
+    iobuf << "H:"
+    assert_equal true, iobuf.write_array(["a", "", "bc", "def"], 0, 1024)
+    assert_equal "H:abcdef", iobuf.read_and_reset
+
+    parts = ["aaaa", "bbbb", "cccc", "dddd"]
+    chunks = []
+    idx = 0
+    while idx < parts.length
+      res = iobuf.write_array(parts, idx, 6)
+      break if res == true
+      assert_kind_of Integer, res
+      idx = res
+      chunks << iobuf.read_and_reset
+    end
+    chunks << iobuf.read_and_reset unless iobuf.empty?
+    assert_equal ["aaaabbbb", "ccccdddd"], chunks
+
+    custom_str = Class.new(String).new("x")
+    res = iobuf.write_array(["ok", custom_str, "tail"], 0, 1024)
+    assert_equal 1, res
+    assert_equal "ok", iobuf.read_and_reset
+    assert_nil iobuf.write_array(["ok", custom_str, "tail"], 1, 1024)
+  end
+
+  def test_write_chunked_and_read_chunked_and_reset
+    skip "native IOBuffer helper only" unless iobuf.respond_to?(:write_chunked)
+
+    assert_equal false, iobuf.write_chunked(nil)
+    assert_equal false, iobuf.write_chunked("")
+    assert iobuf.empty?
+
+    assert_equal true, iobuf.write_chunked("hello")
+    assert_equal true, iobuf.write_chunked("a" * 1024)
+    assert_equal "5\r\nhello\r\n400\r\n#{'a' * 1024}\r\n", iobuf.read_and_reset
+
+    iobuf << "HTTP/1.1 200 OK\r\n\r\n"
+    assert_nil iobuf.read_chunked_and_reset(nil)
+    assert_nil iobuf.read_chunked_and_reset("")
+    assert_equal "HTTP/1.1 200 OK\r\n\r\n", iobuf.to_s
+
+    first = iobuf.read_chunked_and_reset("hello")
+    assert_equal "HTTP/1.1 200 OK\r\n\r\n5\r\nhello\r\n", first
+    assert iobuf.empty?
+
+    second = iobuf.read_chunked_and_reset("world!")
+    assert_equal "6\r\nworld!\r\n", second
+    assert iobuf.empty?
+  end
+
   def test_native_cursor_completes_after_a_short_header_write
     with_native_socket_pair do |writer, reader, capacity|
       headers = Random.new(42).bytes(capacity * 4)

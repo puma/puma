@@ -7,6 +7,7 @@
 #include "ruby/encoding.h"
 #include "ruby/io.h"
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
@@ -579,11 +580,52 @@ static VALUE IOBuffer_lshift(VALUE self, VALUE str)
   return self;
 }
 
+static inline char *format_hex_size(char *buf_end, size_t n)
+{
+  static const char hex_digits[] = "0123456789abcdef";
+  char *p = buf_end;
+  do {
+    *--p = hex_digits[n & 0xF];
+    n >>= 4;
+  } while (n != 0);
+  return p;
+}
+
 static VALUE IOBuffer_write(int argc, VALUE *argv, VALUE self)
 {
   puma_iobuf *ib = IOBuffer_unwrap(self);
-  size_t total = 0;
+  if (argc > 1) {
+    size_t total = 0;
+    int all_str = 1;
+    for (int i = 0; i < argc; i++) {
+      if (!RB_TYPE_P(argv[i], T_STRING)) {
+        all_str = 0;
+        break;
+      }
+      size_t n = (size_t)RSTRING_LEN(argv[i]);
+      if (n > SIZE_MAX - total) {
+        rb_raise(rb_eArgError, "IOBuffer size overflow");
+      }
+      total += n;
+    }
+    if (all_str) {
+      if (total > 0) {
+        iobuf_reserve(ib, total);
+        char *dst = ib->buf + ib->len;
+        for (int i = 0; i < argc; i++) {
+          size_t n = (size_t)RSTRING_LEN(argv[i]);
+          if (n > 0) {
+            memcpy(dst, RSTRING_PTR(argv[i]), n);
+            dst += n;
+          }
+        }
+        ib->len += total;
+      }
+      return SIZET2NUM(total);
+    }
+  }
 
+  size_t total = 0;
   for (int i = 0; i < argc; i++) {
     VALUE s = RB_TYPE_P(argv[i], T_STRING) ? argv[i] : rb_obj_as_string(argv[i]);
     size_t n = (size_t)RSTRING_LEN(s);
@@ -625,6 +667,189 @@ static VALUE IOBuffer_read_and_reset(VALUE self)
   VALUE str = rb_str_new(ib->buf ? ib->buf : "", (long)ib->len);
   iobuf_reset_internal(ib);
   return str;
+}
+
+static VALUE IOBuffer_read_and_reset_with(VALUE self, VALUE extra)
+{
+  puma_iobuf *ib = IOBuffer_unwrap(self);
+  VALUE s = RB_TYPE_P(extra, T_STRING) ? extra : rb_obj_as_string(extra);
+  size_t hlen = ib->len;
+  size_t elen = (size_t)RSTRING_LEN(s);
+  if (elen > SIZE_MAX - hlen || hlen + elen > (size_t)LONG_MAX) {
+    rb_raise(rb_eArgError, "IOBuffer size overflow");
+  }
+  size_t total = hlen + elen;
+  VALUE str = rb_str_buf_new((long)total);
+  char *dst = RSTRING_PTR(str);
+  if (hlen > 0) {
+    memcpy(dst, ib->buf, hlen);
+  }
+  if (elen > 0) {
+    memcpy(dst + hlen, RSTRING_PTR(s), elen);
+  }
+  rb_str_set_len(str, (long)total);
+  iobuf_reset_internal(ib);
+  RB_GC_GUARD(s);
+  RB_GC_GUARD(self);
+  return str;
+}
+
+static VALUE IOBuffer_array_body_bytesize(VALUE self, VALUE ary)
+{
+  (void)self;
+  if (!RB_TYPE_P(ary, T_ARRAY)) return Qnil;
+
+  long alen = RARRAY_LEN(ary);
+  const VALUE *ptr = RARRAY_CONST_PTR(ary);
+  size_t total = 0;
+
+  for (long i = 0; i < alen; i++) {
+    VALUE el = ptr[i];
+    if (!RB_TYPE_P(el, T_STRING) || CLASS_OF(el) != rb_cString) {
+      return Qnil;
+    }
+    size_t slen = (size_t)RSTRING_LEN(el);
+    if (slen > SIZE_MAX - total) return Qnil;
+    total += slen;
+  }
+
+  return SIZET2NUM(total);
+}
+
+static VALUE IOBuffer_write_array(VALUE self, VALUE ary, VALUE start_idx, VALUE max_len_v)
+{
+  if (!RB_TYPE_P(ary, T_ARRAY)) return Qnil;
+
+  puma_iobuf *ib = IOBuffer_unwrap(self);
+  long idx = NUM2LONG(start_idx);
+  long alen = RARRAY_LEN(ary);
+  size_t max_len = NUM2SIZET(max_len_v);
+
+  if (idx < 0 || idx >= alen) {
+    return Qtrue;
+  }
+
+  const VALUE *ptr = RARRAY_CONST_PTR(ary);
+  size_t cur_len = ib->len;
+  size_t add_len = 0;
+  long end = idx;
+  int hit_non_string = 0;
+
+  while (end < alen) {
+    VALUE el = ptr[end];
+    if (!RB_TYPE_P(el, T_STRING) || CLASS_OF(el) != rb_cString) {
+      hit_non_string = 1;
+      break;
+    }
+    size_t slen = (size_t)RSTRING_LEN(el);
+    if (slen > SIZE_MAX - add_len || add_len + slen > SIZE_MAX - cur_len) {
+      rb_raise(rb_eArgError, "IOBuffer size overflow");
+    }
+    add_len += slen;
+    end++;
+    if (slen > 0 && cur_len + add_len > max_len) break;
+  }
+
+  if (end == idx) {
+    return Qnil;
+  }
+
+  if (add_len > 0) {
+    iobuf_reserve(ib, add_len);
+    ptr = RARRAY_CONST_PTR(ary);
+    char *dst = ib->buf + ib->len;
+    for (long i = idx; i < end; i++) {
+      VALUE el = ptr[i];
+      size_t slen = (size_t)RSTRING_LEN(el);
+      if (slen > 0) {
+        memcpy(dst, RSTRING_PTR(el), slen);
+        dst += slen;
+      }
+    }
+    ib->len += add_len;
+  }
+
+  RB_GC_GUARD(ary);
+  RB_GC_GUARD(self);
+
+  if (!hit_non_string && end == alen && ib->len <= max_len) {
+    return Qtrue;
+  }
+  return LONG2NUM(end);
+}
+
+static VALUE IOBuffer_write_chunked(VALUE self, VALUE str)
+{
+  if (NIL_P(str)) return Qfalse;
+  puma_iobuf *ib = IOBuffer_unwrap(self);
+  VALUE s = RB_TYPE_P(str, T_STRING) ? str : rb_obj_as_string(str);
+  size_t slen = (size_t)RSTRING_LEN(s);
+  if (slen == 0) return Qfalse;
+
+  char hex[20];
+  char *hp = format_hex_size(hex + sizeof(hex), slen);
+  size_t hex_len = (size_t)((hex + sizeof(hex)) - hp);
+  size_t overhead = hex_len + 4;
+  if (slen > SIZE_MAX - overhead) {
+    rb_raise(rb_eArgError, "IOBuffer size overflow");
+  }
+
+  size_t total = overhead + slen;
+  iobuf_reserve(ib, total);
+  char *dst = ib->buf + ib->len;
+  memcpy(dst, hp, hex_len);
+  dst += hex_len;
+  *dst++ = '\r';
+  *dst++ = '\n';
+  memcpy(dst, RSTRING_PTR(s), slen);
+  dst += slen;
+  *dst++ = '\r';
+  *dst++ = '\n';
+  ib->len += total;
+  RB_GC_GUARD(s);
+  RB_GC_GUARD(self);
+  return Qtrue;
+}
+
+static VALUE IOBuffer_read_chunked_and_reset(VALUE self, VALUE str)
+{
+  if (NIL_P(str)) return Qnil;
+  puma_iobuf *ib = IOBuffer_unwrap(self);
+  VALUE s = RB_TYPE_P(str, T_STRING) ? str : rb_obj_as_string(str);
+  size_t slen = (size_t)RSTRING_LEN(s);
+  if (slen == 0) return Qnil;
+
+  char hex[20];
+  char *hp = format_hex_size(hex + sizeof(hex), slen);
+  size_t hex_len = (size_t)((hex + sizeof(hex)) - hp);
+  size_t hlen = ib->len;
+  size_t overhead = hex_len + 4;
+  if (slen > SIZE_MAX - overhead ||
+      slen + overhead > SIZE_MAX - hlen ||
+      hlen + slen + overhead > (size_t)LONG_MAX) {
+    rb_raise(rb_eArgError, "IOBuffer size overflow");
+  }
+
+  size_t total = hlen + overhead + slen;
+  VALUE out = rb_str_buf_new((long)total);
+  char *dst = RSTRING_PTR(out);
+  if (hlen > 0) {
+    memcpy(dst, ib->buf, hlen);
+    dst += hlen;
+  }
+  memcpy(dst, hp, hex_len);
+  dst += hex_len;
+  *dst++ = '\r';
+  *dst++ = '\n';
+  memcpy(dst, RSTRING_PTR(s), slen);
+  dst += slen;
+  *dst++ = '\r';
+  *dst++ = '\n';
+  rb_str_set_len(out, (long)total);
+  iobuf_reset_internal(ib);
+  RB_GC_GUARD(s);
+  RB_GC_GUARD(self);
+  return out;
 }
 
 /*
@@ -721,24 +946,51 @@ static VALUE IOBuffer_finish_headers(VALUE self, VALUE content_length, VALUE kee
   puma_iobuf *ib = IOBuffer_unwrap(self);
   int http11 = RTEST(is_http11);
   int ka = RTEST(keep_alive);
+  int has_cl = !NIL_P(content_length);
+  long long cl_val = has_cl ? NUM2LL(content_length) : 0;
 
   iobuf_reserve(ib, 80);
+  char *p = ib->buf + ib->len;
 
   if (http11 && !ka) {
-    iobuf_append_bytes(ib, "connection: close\r\n", 19);
+    memcpy(p, "connection: close\r\n", 19);
+    p += 19;
   } else if (!http11 && ka) {
-    iobuf_append_bytes(ib, "connection: keep-alive\r\n", 24);
+    memcpy(p, "connection: keep-alive\r\n", 24);
+    p += 24;
   }
 
-  if (!NIL_P(content_length)) {
-    iobuf_append_bytes(ib, "content-length: ", 16);
-    iobuf_append_uint(ib, NUM2LL(content_length));
-    iobuf_append_bytes(ib, "\r\n", 2);
+  if (has_cl) {
+    memcpy(p, "content-length: ", 16);
+    p += 16;
+    char tmp[32];
+    char *tp = tmp + sizeof(tmp);
+    unsigned long long u;
+    int neg = 0;
+    if (cl_val < 0) {
+      neg = 1;
+      u = (unsigned long long)(-(cl_val + 1)) + 1ULL;
+    } else {
+      u = (unsigned long long)cl_val;
+    }
+    do {
+      *--tp = (char)('0' + (u % 10));
+      u /= 10;
+    } while (u != 0);
+    if (neg) *--tp = '-';
+    size_t nlen = (size_t)((tmp + sizeof(tmp)) - tp);
+    memcpy(p, tp, nlen);
+    p += nlen;
+    *p++ = '\r';
+    *p++ = '\n';
   } else if (RTEST(chunked)) {
-    iobuf_append_bytes(ib, "transfer-encoding: chunked\r\n", 28);
+    memcpy(p, "transfer-encoding: chunked\r\n", 28);
+    p += 28;
   }
 
-  iobuf_append_bytes(ib, "\r\n", 2);
+  *p++ = '\r';
+  *p++ = '\n';
+  ib->len = (size_t)(p - ib->buf);
   return self;
 }
 
@@ -1003,6 +1255,11 @@ void Init_response_io(VALUE mPuma)
   rb_define_method(cIOBuffer, "clear", IOBuffer_reset, 0);
   rb_define_method(cIOBuffer, "to_s", IOBuffer_to_s, 0);
   rb_define_method(cIOBuffer, "read_and_reset", IOBuffer_read_and_reset, 0);
+  rb_define_method(cIOBuffer, "read_and_reset_with", IOBuffer_read_and_reset_with, 1);
+  rb_define_method(cIOBuffer, "array_body_bytesize", IOBuffer_array_body_bytesize, 1);
+  rb_define_method(cIOBuffer, "write_array", IOBuffer_write_array, 3);
+  rb_define_method(cIOBuffer, "write_chunked", IOBuffer_write_chunked, 1);
+  rb_define_method(cIOBuffer, "read_chunked_and_reset", IOBuffer_read_chunked_and_reset, 1);
 
   rb_define_method(cIOBuffer, "write_response_headers", IOBuffer_write_response_headers, 6);
   rb_define_method(cIOBuffer, "last_content_length", IOBuffer_last_content_length, 0);

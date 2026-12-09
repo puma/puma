@@ -229,4 +229,41 @@ class TestResponseHeader < PumaTest
     assert_includes data, "x-custom-multi: val1\r\nx-custom-multi: val2\r\n"
     assert_includes data, "x-custom-empty: \r\n"
   end
+
+  def test_multipart_array_body_with_nils
+    server_run app: ->(_env) { [200, { 'content-type' => 'text/plain' }, ['hello', nil, ' ', '', 'world']] }
+    data = send_http("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n").read
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 11\r\n\r\nhello world", data
+  end
+
+  def test_large_multipart_array_body_exceeding_io_buffer_len_max
+    part = 'x' * (Puma::Response::IO_BUFFER_LEN_MAX / 4)
+    parts = Array.new(6) { part }
+    expected_len = part.bytesize * 6
+    server_run app: ->(_env) { [200, { 'content-type' => 'text/plain' }, parts] }
+    data = send_http("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n").read
+
+    head, body = data.split("\r\n\r\n", 2)
+    assert_includes head, "content-length: #{expected_len}"
+    assert_equal expected_len, body.bytesize
+    assert_equal part * 6, body
+  end
+
+  def test_streamed_chunked_body_skips_nil_and_empty_parts
+    stream = Object.new
+    stream.define_singleton_method(:each) do |&blk|
+      blk.call(nil)
+      blk.call("")
+      blk.call("hello")
+      blk.call("")
+      blk.call("world!")
+    end
+    server_run app: ->(_env) { [200, { 'content-type' => 'text/plain' }, stream] }
+    data = send_http("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n").read
+
+    expected = "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n" \
+               "5\r\nhello\r\n6\r\nworld!\r\n0\r\n\r\n"
+    assert_equal expected, data
+  end
 end
