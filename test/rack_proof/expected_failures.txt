@@ -39,5 +39,4 @@ SEC-METHOD-CONTENT # security | Rack Proof Security Policy (provisional) §13; c
 SEC-OVERSIZED-REQUEST # security | Rack Proof Security Policy (provisional) §15; cf. RFC 9110 §5.4
 SEC-REQUEST-STREAMING-NOT-BUFFERED # security | Rack Proof Security Policy (provisional) §23; cf. Rack SPEC (rack 3.2.9), The Input Stream; RFC 9112 §9.6
 SEC-RESPONSE-LENGTH-MISMATCH # security | Rack Proof Security Policy (provisional) §20; cf. RFC 9112 §6.3
-SEC-RESPONSE-STATUS-INVALID # security | Rack Proof Security Policy (provisional) §19; cf. RFC 9110 §2.2
 SEC-TRAILER-FORBIDDEN # security | Rack Proof Security Policy (provisional) §14; cf. RFC 9110 §6.5.1

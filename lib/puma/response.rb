@@ -106,6 +106,10 @@ module Puma
 
           return :async
         end
+
+        unless status.between?(100, 999)
+          raise "Invalid response status: #{status}"
+        end
       rescue ThreadPool::ForceShutdown => error
         @log_writer.unknown_error error, client, "Rack app"
         @log_writer.log "Detected force shutdown of a thread"
