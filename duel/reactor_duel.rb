@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "nio"
 require_relative "duel_helper"
 
 # Puma::Reactor tracks open keep-alive and slow-client sockets and wakes
@@ -7,9 +8,12 @@ require_relative "duel_helper"
 # connections sitting in the reactor (as happens behind nginx/ALB/Envoy),
 # every active request cycle registers, wakes, and checks timeouts.
 #
-# StubSelector drives Reactor#select_loop in memory with zero syscalls so
-# Duel can measure the exact Ruby CPU and allocation cost of one wakeup +
-# re-register cycle at N=0 and N=600 idle connections.
+# StubSelector drives the nio4r reactor in memory without selector syscalls.
+# It parks the reactor's fiber between cycles so each measurement uses a
+# running reactor with 0 or 600 idle connections.
+
+# Keep idle clients registered throughout the run while preserving deadline order.
+IDLE_DEADLINE_OFFSET = 3600.0
 
 class FakeReactorClient
   attr_accessor :timeout_at
@@ -31,7 +35,7 @@ class FakeReactorClient
   end
 
   def timeout
-    60.0
+    [@timeout_at - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max
   end
 end
 
@@ -47,9 +51,23 @@ end
 class StubSelector
   attr_accessor :ready_client
 
-  def initialize
+  def initialize(reactor)
+    @reactor = reactor
+    @fiber = Fiber.new { reactor.run(false) }
     @monitors = {}.compare_by_identity
     @ready_client = nil
+    @wakeup_pending = false
+  end
+
+  def advance
+    @fiber.resume
+  end
+
+  def stop
+    return unless @fiber.alive?
+
+    @reactor.shutdown
+    advance
   end
 
   def register(io, interests)
@@ -60,26 +78,31 @@ class StubSelector
     @monitors.delete(io)
   end
 
-  def wakeup; end
+  def wakeup
+    @wakeup_pending = true
+  end
 
   def close
     @monitors.clear
   end
 
   def select(_timeout)
-    if (client = @ready_client)
+    monitor = nil
+    until (@ready_client && (monitor = @monitors[@ready_client.to_io])) || @wakeup_pending
+      Fiber.yield
+    end
+
+    @wakeup_pending = false
+    if monitor
       @ready_client = nil
-      monitor = @monitors[client.to_io]
-      yield monitor if monitor
-    else
-      throw :duel_reactor_tick
+      yield monitor
     end
   end
 end
 
 def stub_reactor
-  reactor = Puma::Reactor.new(:auto) { |_client| true }
-  selector = StubSelector.new
+  reactor = Puma::Reactor.new(NIO::Selector.backends.first) { |_client| true }
+  selector = StubSelector.new(reactor)
   reactor.instance_variable_get(:@selector).close
   reactor.instance_variable_set(:@selector, selector)
   [reactor, selector]
@@ -88,16 +111,15 @@ end
 def build_reactor(idle_count)
   reactor, selector = stub_reactor
 
-  base = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 65.0
+  base = Process.clock_gettime(Process::CLOCK_MONOTONIC) + IDLE_DEADLINE_OFFSET
   idle_count.times do |i|
     reactor.add(FakeReactorClient.new(base + (i * 0.001)))
   end
 
   active = FakeReactorClient.new(base + 10.0)
-  reactor.add(active)
 
   # Drain initial registrations into the reactor.
-  catch(:duel_reactor_tick) { reactor.run(false) }
+  selector.advance
 
   [reactor, selector, active, base + 20.0]
 end
@@ -105,7 +127,7 @@ end
 def build_mixed_timeout_reactor(idle_count)
   reactor, selector = stub_reactor
 
-  now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  now = Process.clock_gettime(Process::CLOCK_MONOTONIC) + IDLE_DEADLINE_OFFSET
   idle_count.times do |i|
     added_at = now + (i * 0.001)
     reactor.add(FakeReactorClient.new(added_at + ((i % 10).zero? ? 30.0 : 65.0)))
@@ -113,9 +135,8 @@ def build_mixed_timeout_reactor(idle_count)
   reactor.add(FakeReactorClient.new(now + (idle_count * 0.001) + 65.0 - 0.002))
 
   active = FakeReactorClient.new(now + 31.0)
-  reactor.add(active)
 
-  catch(:duel_reactor_tick) { reactor.run(false) }
+  selector.advance
 
   [reactor, selector, active, now + 31.0]
 end
@@ -124,10 +145,10 @@ def run_reactor_cycle(reactor, selector, active, next_timeout)
   active.timeout_at = next_timeout
   selector.ready_client = active
   reactor.add(active)
-  catch(:duel_reactor_tick) { reactor.run(false) }
+  selector.advance
 end
 
-duel "reactor: wakeup + re-register with 0 idle clients" do
+duel "reactor: wakeup + re-register with 0 idle clients", teardown: -> { @selector&.stop } do
   once do
     @reactor, @selector, @active, @ts = build_reactor(0)
   end
@@ -135,7 +156,7 @@ duel "reactor: wakeup + re-register with 0 idle clients" do
   run_reactor_cycle(@reactor, @selector, @active, @ts)
 end
 
-duel "reactor: wakeup + re-register with 600 idle clients" do
+duel "reactor: wakeup + re-register with 600 idle clients", teardown: -> { @selector&.stop } do
   once do
     @reactor, @selector, @active, @ts = build_reactor(600)
   end
@@ -143,7 +164,8 @@ duel "reactor: wakeup + re-register with 600 idle clients" do
   run_reactor_cycle(@reactor, @selector, @active, @ts)
 end
 
-duel "reactor: wakeup + re-register among 600 idle clients on mixed timeouts" do
+duel "reactor: wakeup + re-register among 600 idle clients on mixed timeouts",
+     teardown: -> { @selector&.stop } do
   once do
     @reactor, @selector, @active, @ts = build_mixed_timeout_reactor(600)
   end

@@ -18,17 +18,26 @@ ECHO_APP = lambda do |env|
 end
 
 def start_server(app)
-  @server = Puma::Server.new(app, nil, server_options)
+  # Let Duel report a fixture failure instead of timing a 500 response.
+  options = server_options.merge(lowlevel_error_handler: ->(error) { raise error })
+  @server = Puma::Server.new(app, nil, options)
   @server.run
+  @processor = Puma::ThreadPool::ProcessorThread.new(@server.instance_variable_get(:@thread_pool))
 end
 
 def stop_server
   @server.stop(true)
 end
 
+def stop_loopback_server
+  @listener&.close
+ensure
+  stop_server
+end
+
 # Serves the request on a new connection, from memory.
 def serve(socket)
-  @server.process_client(nil, @server.new_client(socket.rewind, nil))
+  @server.process_client(@processor, @server.new_client(socket.rewind, nil))
 end
 
 duel "server: a GET on a new connection",
@@ -68,15 +77,15 @@ end
 # served from the benchmark's own thread. System calls time too
 # unsteadily, so this is judged on its counts alone.
 duel "server: a GET over a loopback TCP connection", judge: :counted,
-     setup: -> { start_server(HELLO_APP) }, teardown: -> { @listener.close && stop_server } do
+     setup: -> { start_server(HELLO_APP) }, teardown: -> { stop_loopback_server } do
   once do
     @listener = TCPServer.new("127.0.0.1", 0)
     @port = @listener.addr[1]
     @request = http_request("GET", "/", headers: curl_headers.merge("Connection" => "close"))
   end
-  socket = TCPSocket.new("127.0.0.1", @port)
-  socket.write(@request)
-  @server.process_client(nil, @server.new_client(@listener.accept, nil))
-  socket.read
-  socket.close
+  TCPSocket.open("127.0.0.1", @port) do |socket|
+    socket.write(@request)
+    @server.process_client(@processor, @server.new_client(@listener.accept, nil))
+    socket.read
+  end
 end
