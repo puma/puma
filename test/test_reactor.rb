@@ -303,3 +303,37 @@ class TestReactor < PumaTest
     assert_includes err, "boom"
   end
 end
+
+class TestReactorTimeoutQueue < PumaTest
+  def test_removed_clients_leave_the_timeout_queues
+    reactor = Puma::Reactor.new(:auto) { true }
+    timeout_entry = Struct.new(:timeout_at)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 60
+    reactor.send(:insert_timeout, timeout_entry.new(deadline))
+    reactor.send(:insert_timeout, timeout_entry.new(deadline - 2))
+
+    { :@timeout_queue => deadline + 1, :@early_queue => deadline - 1 }.each do |queue_name, later|
+      queue = reactor.instance_variable_get(queue_name)
+      completed = timeout_entry.new(later)
+      reactor.send(:insert_timeout, completed)
+      assert reactor.send(:delete_timeout, completed)
+      refute queue.any? { |entry| entry.equal?(completed) }
+
+      still_waiting = timeout_entry.new(later)
+      reactor.send(:insert_timeout, still_waiting)
+      600.times do
+        reactor.send(:insert_timeout, completed)
+        reactor.send(:delete_timeout, completed)
+      end
+
+      assert_operator queue.size, :<, 1200
+      assert reactor.send(:delete_timeout, still_waiting)
+      refute queue.any? { |entry| entry.equal?(still_waiting) }
+    end
+  ensure
+    if reactor
+      reactor.run
+      reactor.shutdown
+    end
+  end
+end

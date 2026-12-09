@@ -56,7 +56,6 @@ typedef struct {
   VALUE host_port;
   VALUE cached_host_name;
   VALUE cached_host_port;
-  VALUE cached_host_val;
   VALUE last_read_buf;
   VALUE last_path_val;
   const char *last_path_ptr;
@@ -81,24 +80,7 @@ static VALUE global_request_path;
 static VALUE global_http_host;
 static VALUE global_http_cookie;
 
-/* Interned common methods, protocols, and empty strings */
-static VALUE global_method_get;
-static VALUE global_method_post;
-static VALUE global_method_put;
-static VALUE global_method_delete;
-static VALUE global_method_head;
-static VALUE global_method_options;
-static VALUE global_method_patch;
-static VALUE global_method_trace;
-static VALUE global_method_query;
-
-static VALUE global_proto_http11;
-static VALUE global_proto_http10;
-
 static VALUE global_empty_bin_str;
-static VALUE global_empty_utf8_str;
-static VALUE global_ip_loopback_v4;
-static VALUE global_ip_loopback_v6;
 
 /* Symbols for read_and_parse return values */
 static VALUE sym_fallback;
@@ -611,21 +593,19 @@ static void inspect_connection_value(puma_http_parser *wrapper, const char *val,
   }
 }
 
-static VALUE update_host_cache(puma_http_parser *wrapper, const char *value, size_t vlen)
+static void update_host_cache(puma_http_parser *wrapper, const char *value, size_t vlen)
 {
   if (vlen == 0) {
-    wrapper->host_name = global_empty_utf8_str;
+    wrapper->host_name = global_empty_bin_str;
     wrapper->host_port = Qnil;
-    return global_empty_bin_str;
+    return;
   }
 
   if (wrapper->host_cache && vlen == wrapper->host_cache_len &&
-      !NIL_P(wrapper->cached_host_name) &&
-      !NIL_P(wrapper->cached_host_val) &&
       memcmp(value, wrapper->host_cache, vlen) == 0) {
     wrapper->host_name = wrapper->cached_host_name;
     wrapper->host_port = wrapper->cached_host_port;
-    return wrapper->cached_host_val;
+    return;
   }
 
   size_t name_len = 0, port_off = 0, port_len = 0;
@@ -634,10 +614,10 @@ static VALUE update_host_cache(puma_http_parser *wrapper, const char *value, siz
     rb_raise(eHttpParserError, "Invalid Host header");
   }
 
-  VALUE hname = rb_obj_freeze(rb_utf8_str_new(value, (long)name_len));
+  VALUE hname = rb_obj_freeze(rb_str_new(value, (long)name_len));
   VALUE hport = Qnil;
   if (has_colon) {
-    hport = port_len == 0 ? global_empty_utf8_str : rb_obj_freeze(rb_utf8_str_new(value + port_off, (long)port_len));
+    hport = port_len == 0 ? global_empty_bin_str : rb_obj_freeze(rb_str_new(value + port_off, (long)port_len));
   }
 
   wrapper->host_name = hname;
@@ -650,16 +630,11 @@ static VALUE update_host_cache(puma_http_parser *wrapper, const char *value, siz
       wrapper->host_cache = (char *)xrealloc(wrapper->host_cache, new_cap);
       wrapper->host_cache_cap = new_cap;
     }
-    VALUE hval = rb_obj_freeze(rb_str_new(value, (long)vlen));
     memcpy(wrapper->host_cache, value, vlen);
     wrapper->host_cache_len = vlen;
     wrapper->cached_host_name = wrapper->host_name;
     wrapper->cached_host_port = wrapper->host_port;
-    wrapper->cached_host_val = hval;
-    return hval;
   }
-
-  return rb_str_new(value, (long)vlen);
 }
 
 static void http_field(puma_parser *hp, const char *field, size_t flen,
@@ -709,8 +684,8 @@ static void http_field(puma_parser *hp, const char *field, size_t flen,
     if (v != Qundef) {
       rb_raise(eHttpParserError, "Invalid Host header");
     }
-    VALUE hval = update_host_cache(wrapper, value, vlen);
-    rb_hash_aset(hp->request, f, hval);
+    update_host_cache(wrapper, value, vlen);
+    rb_hash_aset(hp->request, f, rb_str_new(value, (long)vlen));
     return;
   } else if (flag_bit == PUMA_FLAG_HAS_CONNECTION) {
     inspect_connection_value(wrapper, value, vlen, v != Qundef);
@@ -728,39 +703,10 @@ static void http_field(puma_parser *hp, const char *field, size_t flen,
 static void request_method(puma_parser *hp, const char *at, size_t length)
 {
   puma_http_parser *wrapper = (puma_http_parser *)hp;
-  VALUE val = Qnil;
-
-  switch (length) {
-    case 3:
-      if (memcmp(at, "GET", 3) == 0) val = global_method_get;
-      else if (memcmp(at, "PUT", 3) == 0) val = global_method_put;
-      break;
-    case 4:
-      if (memcmp(at, "POST", 4) == 0) val = global_method_post;
-      else if (memcmp(at, "HEAD", 4) == 0) {
-        val = global_method_head;
-        wrapper->flags |= PUMA_FLAG_IS_HEAD;
-      }
-      break;
-    case 5:
-      if (memcmp(at, "PATCH", 5) == 0) val = global_method_patch;
-      else if (memcmp(at, "TRACE", 5) == 0) val = global_method_trace;
-      else if (memcmp(at, "QUERY", 5) == 0) val = global_method_query;
-      break;
-    case 6:
-      if (memcmp(at, "DELETE", 6) == 0) val = global_method_delete;
-      break;
-    case 7:
-      if (memcmp(at, "OPTIONS", 7) == 0) val = global_method_options;
-      break;
-    default:
-      break;
+  if (length == 4 && memcmp(at, "HEAD", 4) == 0) {
+    wrapper->flags |= PUMA_FLAG_IS_HEAD;
   }
-
-  if (NIL_P(val)) {
-    val = rb_str_new(at, (long)length);
-  }
-  rb_hash_aset(hp->request, global_request_method, val);
+  rb_hash_aset(hp->request, global_request_method, rb_str_new(at, (long)length));
 }
 
 static void request_uri(puma_parser *hp, const char *at, size_t length)
@@ -807,22 +753,15 @@ static void query_string(puma_parser *hp, const char *at, size_t length)
 static void server_protocol(puma_parser *hp, const char *at, size_t length)
 {
   puma_http_parser *wrapper = (puma_http_parser *)hp;
-  VALUE val;
 
   if (length == 8 && memcmp(at, "HTTP/1.", 7) == 0) {
     if (at[7] == '1') {
       wrapper->flags |= PUMA_FLAG_IS_HTTP_11;
-      val = global_proto_http11;
     } else if (at[7] == '0') {
       wrapper->flags |= PUMA_FLAG_IS_HTTP_10;
-      val = global_proto_http10;
-    } else {
-      val = rb_str_new(at, (long)length);
     }
-  } else {
-    val = rb_str_new(at, (long)length);
   }
-  rb_hash_aset(hp->request, global_server_protocol, val);
+  rb_hash_aset(hp->request, global_server_protocol, rb_str_new(at, (long)length));
 }
 
 static void header_done(puma_parser *hp, const char *at, size_t length)
@@ -1087,7 +1026,6 @@ static void HttpParser_mark(void *ptr)
   rb_gc_mark_movable(wrapper->host_port);
   rb_gc_mark_movable(wrapper->cached_host_name);
   rb_gc_mark_movable(wrapper->cached_host_port);
-  rb_gc_mark_movable(wrapper->cached_host_val);
   rb_gc_mark_movable(wrapper->last_read_buf);
   rb_gc_mark_movable(wrapper->last_path_val);
 }
@@ -1121,7 +1059,6 @@ static void HttpParser_compact(void *ptr)
   wrapper->host_port = rb_gc_location(wrapper->host_port);
   wrapper->cached_host_name = rb_gc_location(wrapper->cached_host_name);
   wrapper->cached_host_port = rb_gc_location(wrapper->cached_host_port);
-  wrapper->cached_host_val = rb_gc_location(wrapper->cached_host_val);
   wrapper->last_read_buf = rb_gc_location(wrapper->last_read_buf);
   wrapper->last_path_val = rb_gc_location(wrapper->last_path_val);
 }
@@ -1165,7 +1102,6 @@ static VALUE HttpParser_alloc(VALUE klass)
   wrapper->parser.header_done = header_done;
   wrapper->cached_host_name = Qnil;
   wrapper->cached_host_port = Qnil;
-  wrapper->cached_host_val = Qnil;
 
   reset_wrapper_state(wrapper);
 
@@ -1441,28 +1377,28 @@ static VALUE HttpParser_s_peerip(VALUE klass, VALUE io)
   if (ss.ss_family == AF_INET) {
     struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
     if (sin->sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
-      return global_ip_loopback_v4;
+      return rb_str_new_cstr("127.0.0.1");
     }
     if (inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf)) != NULL) {
-      return rb_utf8_str_new_cstr(buf);
+      return rb_str_new_cstr(buf);
     }
   } else if (ss.ss_family == AF_INET6) {
     struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
     if (IN6_IS_ADDR_LOOPBACK(&sin6->sin6_addr)) {
-      return global_ip_loopback_v6;
+      return rb_str_new_cstr("::1");
     }
     if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
       uint32_t v4addr;
       memcpy(&v4addr, &sin6->sin6_addr.s6_addr[12], 4);
       if (v4addr == htonl(INADDR_LOOPBACK)) {
-        return global_ip_loopback_v4;
+        return rb_str_new_cstr("127.0.0.1");
       }
       if (inet_ntop(AF_INET, &sin6->sin6_addr.s6_addr[12], buf, sizeof(buf)) != NULL) {
-        return rb_utf8_str_new_cstr(buf);
+        return rb_str_new_cstr(buf);
       }
     } else {
       if (inet_ntop(AF_INET6, &sin6->sin6_addr, buf, sizeof(buf)) != NULL) {
-        return rb_utf8_str_new_cstr(buf);
+        return rb_str_new_cstr(buf);
       }
     }
   }
@@ -1540,24 +1476,8 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   DEF_GLOBAL(&global_server_protocol, "SERVER_PROTOCOL");
   DEF_GLOBAL(&global_request_path, "REQUEST_PATH");
 
-  DEF_GLOBAL(&global_method_get, "GET");
-  DEF_GLOBAL(&global_method_post, "POST");
-  DEF_GLOBAL(&global_method_put, "PUT");
-  DEF_GLOBAL(&global_method_delete, "DELETE");
-  DEF_GLOBAL(&global_method_head, "HEAD");
-  DEF_GLOBAL(&global_method_options, "OPTIONS");
-  DEF_GLOBAL(&global_method_patch, "PATCH");
-  DEF_GLOBAL(&global_method_trace, "TRACE");
-  DEF_GLOBAL(&global_method_query, "QUERY");
-
-  DEF_GLOBAL(&global_proto_http11, "HTTP/1.1");
-  DEF_GLOBAL(&global_proto_http10, "HTTP/1.0");
-
   global_empty_bin_str = rb_obj_freeze(rb_str_new("", 0));
   rb_gc_register_mark_object(global_empty_bin_str);
-  DEF_GLOBAL(&global_empty_utf8_str, "");
-  DEF_GLOBAL(&global_ip_loopback_v4, "127.0.0.1");
-  DEF_GLOBAL(&global_ip_loopback_v6, "::1");
 
   sym_fallback      = ID2SYM(rb_intern("fallback"));
 #if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)

@@ -118,20 +118,14 @@ RequestFinishes(t) ==
 MarkAsIOThread(t) ==
   /\ pc[t] = "app"
   /\ ~io[t]
-  /\ io' = [io EXCEPT ![t] = TRUE]
-  /\ pc' = [pc EXCEPT ![t] = "marking"]
-  /\ UNCHANGED <<todo, spawned, waiting, trimRequested, max, acceptLoop,
-                 probe, probePos>>
-
-SpawnThreadIfNeeded(t) ==
-  /\ pc[t] = "marking"
-  /\ IF waiting < todo /\ CanSpawnProcessor
-       THEN LET n == NewId
-            IN /\ pc' = [pc EXCEPT ![t] = "app", ![n] = "top"]
-               /\ io' = [io EXCEPT ![n] = FALSE]
-               /\ spawned' = spawned + 1
-       ELSE /\ pc' = [pc EXCEPT ![t] = "app"]
-            /\ UNCHANGED <<io, spawned>>
+  /\ LET markedIO == [io EXCEPT ![t] = TRUE]
+     IN /\ IF waiting < todo /\ NormalProcessorsDelta(markedIO, spawned, max) < 0
+              THEN LET n == NewId
+                   IN /\ pc' = [pc EXCEPT ![n] = "top"]
+                      /\ io' = [markedIO EXCEPT ![n] = FALSE]
+                      /\ spawned' = spawned + 1
+              ELSE /\ io' = markedIO
+                   /\ UNCHANGED <<pc, spawned>>
   /\ SignalNotFull
   /\ UNCHANGED <<todo, waiting, trimRequested, max, probe, probePos>>
 
@@ -197,7 +191,6 @@ Next ==
        \/ ThreadWakes(t)
        \/ RequestFinishes(t)
        \/ MarkAsIOThread(t)
-       \/ SpawnThreadIfNeeded(t)
        \/ SpuriousThreadWakeup(t)
   \/ WaitUntilNotFull
   \/ AcceptAndPush
@@ -208,7 +201,6 @@ Next ==
 Fairness ==
   /\ \A t \in Tid : /\ WF_vars(ThreadLoopTop(t))
                     /\ WF_vars(ThreadWakes(t))
-                    /\ WF_vars(SpawnThreadIfNeeded(t))
   /\ WF_vars(WaitUntilNotFull)
   /\ WF_vars(AcceptAndPush)
 
@@ -221,7 +213,7 @@ IdleThreadsAreNotIO ==
   \A t \in Tid : pc[t] \in {"idle", "woken", "none"} => ~io[t]
 ThreadsWithinLimit == spawned <= MaxMax + MaxIOThreads
 RequestsInFlight ==
-  todo + Cardinality({t \in Tid : pc[t] \in {"app", "marking"}})
+  todo + Cardinality({t \in Tid : pc[t] = "app"})
 RequestsWithinLimit == RequestsInFlight <= MaxMax + MaxIOThreads
 
 AcceptLoopWakesWithRoom ==

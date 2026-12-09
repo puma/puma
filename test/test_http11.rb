@@ -35,6 +35,25 @@ class Http11ParserTest < TestIntegration
     assert parser.nread == 0, "Number read after reset should be 0"
   end
 
+  def test_request_values_are_mutable_across_parser_reuse
+    parser = Puma::HttpParser.new
+    request = "GET / HTTP/1.1\r\nHost: example.com:456\r\n\r\n"
+    expected = {
+      'REQUEST_METHOD' => 'GET',
+      'SERVER_PROTOCOL' => 'HTTP/1.1',
+      'HTTP_HOST' => 'example.com:456',
+    }
+
+    2.times do
+      env = {}
+      parser.execute(env, request, 0)
+      assert_equal expected, env.slice(*expected.keys)
+
+      expected.each_key { |key| env[key].replace('changed') }
+      parser.reset
+    end
+  end
+
   def test_parse_escaping_in_query
     parser = Puma::HttpParser.new
     req = {}

@@ -521,27 +521,7 @@ module Puma
                 end
 
                 if !shutting_down? && @queue_requests && !@cluster_accept_loop_delay.on? && fast_accept_sockets[sock]
-                  accept_batch.clear
-                  64.times do
-                    begin
-                      io = sock.accept_nonblock(exception: false)
-                    rescue Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM => e
-                      accept_resource_error e
-                      break
-                    end
-                    break if io == :wait_readable
-
-                    client = new_client(io, sock)
-                    client.send(addr_send_name, addr_value) if addr_value
-                    accept_batch << client
-                  end
-                  unless accept_batch.empty?
-                    if accept_batch.size == 1
-                      pool << accept_batch[0]
-                    else
-                      pool.add_batch(accept_batch)
-                    end
-                  end
+                  accept_clients(sock, pool, accept_batch, addr_send_name, addr_value)
                 else
                   io = begin
                     sock.accept_nonblock
@@ -553,9 +533,7 @@ module Puma
                   end
                   drain += 1 if shutting_down?
 
-                  client = new_client(io, sock)
-                  client.send(addr_send_name, addr_value) if addr_value
-                  pool << client
+                  pool << build_accepted_client(io, sock, addr_send_name, addr_value)
                 end
               end
             end
@@ -601,6 +579,40 @@ module Puma
 
       @events.fire :state, :done
     end
+
+    def accept_clients(listener, pool, batch, addr_send_name, addr_value)
+      64.times do
+        begin
+          io = listener.accept_nonblock(exception: false)
+        rescue Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM => e
+          accept_resource_error e
+          break
+        end
+        break if io == :wait_readable
+
+        batch << build_accepted_client(io, listener, addr_send_name, addr_value)
+      end
+    ensure
+      begin
+        if batch.size == 1
+          pool << batch.first
+        elsif !batch.empty?
+          pool.add_batch(batch)
+        end
+      ensure
+        batch.clear
+      end
+    end
+
+    def build_accepted_client(io, listener, addr_send_name, addr_value)
+      client = new_client(io, listener)
+      client.send(addr_send_name, addr_value) if addr_value
+      client
+    rescue StandardError
+      io.close rescue nil
+      raise
+    end
+    private :accept_clients, :build_accepted_client
 
     # :nodoc:
     def new_client(io, sock)
@@ -734,9 +746,10 @@ module Puma
         # The ensure tries to close +client+ down
         requests > 0
       ensure
-        client.io_buffer.reset unless client.io_buffer.empty?
-
-        close_client_safely(client) if close_socket
+        if close_socket
+          client.io_buffer.reset unless client.io_buffer.empty?
+          close_client_safely(client)
+        end
       end
     end
 

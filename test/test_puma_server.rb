@@ -115,6 +115,40 @@ class TestPumaServer < PumaTest
     assert_equal "", send_http_read_body(GET_11)
   end
 
+  def test_accept_batch_submits_clients_before_a_parser_factory_error
+    calls = 0
+    parser_factory = -> do
+      calls += 1
+      raise "parser factory failed" if calls == 2
+      MarkingHttpParser.new
+    end
+    @server = Puma::Server.new @app, @events, log_writer: @log_writer, http_parser: parser_factory
+    @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
+    first = send_http GET_11
+    rejected = new_socket
+    third = send_http GET_11
+    @server.run
+
+    assert_equal "http", first.read_body(timeout: 2)
+    assert rejected.wait_readable(2), "socket from failed parser factory was left open"
+    assert_nil rejected.read_nonblock(1, exception: false)
+    assert_equal "http", third.read_body(timeout: 2)
+  end
+
+  def test_process_client_leaves_buffer_alone_after_reactor_handoff
+    client = Minitest::Mock.new
+    client.expect(:reactor_error, nil)
+    client.expect(:eagerly_finish, false)
+    client.expect(:set_read_timeout, nil, [Numeric])
+    reactor = Minitest::Mock.new
+    reactor.expect(:add, true, [client])
+    @server.instance_variable_set(:@reactor, reactor)
+
+    refute @server.process_client(nil, client)
+    client.verify
+    reactor.verify
+  end
+
   def test_http10_req_to_http10_resp
     server_run do |env|
       [200, {}, [env["SERVER_PROTOCOL"]]]

@@ -95,25 +95,16 @@ module Puma
         env[QUERY_STRING] = uri.query if uri.query
       end
 
-      if !host_overridden && @has_parser_flags && (@parser_flags & FLAG_HAS_HOST) != 0
-        if (hname = @parser.host_name)
-          env[SERVER_NAME] = hname
+      if (host = env[HTTP_HOST])
+        if !host_overridden && @has_parser_flags && (@parser_flags & FLAG_HAS_HOST) != 0 &&
+            (hname = @parser.host_name)
           hport = @parser.host_port
           if hport.nil?
+            env[SERVER_NAME] = host
             env[SERVER_PORT] = (cached_default_port = default_server_port)
-          elsif !hport.empty?
-            env[SERVER_PORT] = hport
-          end
-        else
-          cached_default_port = normalize_host_ruby(env, env[HTTP_HOST])
-        end
-      elsif (host = env[HTTP_HOST])
-        if host == @cached_host
-          env[SERVER_NAME] = @cached_server_name
-          if @cached_server_port.nil?
-            env[SERVER_PORT] = (cached_default_port = default_server_port)
-          elsif @cached_server_port
-            env[SERVER_PORT] = @cached_server_port
+          else
+            env[SERVER_NAME] = hname.dup
+            env[SERVER_PORT] = hport.dup unless hport.empty?
           end
         else
           cached_default_port = normalize_host_ruby(env, host)
@@ -256,27 +247,19 @@ module Puma
     end
 
     def normalize_host_ruby(env, host)
-      if colon = host.rindex("]:") # IPV6 with port
-        name = -host.byteslice(0, colon + 1)
-        port = colon + 2 < host.bytesize ? -host.byteslice(colon + 2, host.bytesize) : false
+      if (colon = host.rindex("]:")) # IPv6 with port
+        env[SERVER_NAME] = host[0, colon + 1]
+        port = host[(colon + 2)..]
       elsif !host.start_with?("[") && (colon = host.index(":")) # not hostname or IPV4 with port
-        name = -host.byteslice(0, colon)
-        port = colon + 1 < host.bytesize ? -host.byteslice(colon + 1, host.bytesize) : false
+        env[SERVER_NAME] = host[0, colon]
+        port = host[(colon + 1)..]
       else
-        name = -host
-        port = nil
+        env[SERVER_NAME] = host
+        return env[SERVER_PORT] = default_server_port
       end
 
-      @cached_host = -host
-      @cached_server_name = name
-      @cached_server_port = port
-      env[SERVER_NAME] = name
-      if port.nil?
-        env[SERVER_PORT] = default_server_port
-      elsif port
-        env[SERVER_PORT] = port
-        nil
-      end
+      env[SERVER_PORT] = port unless port.empty?
+      nil
     end
     private :normalize_host_ruby
   end

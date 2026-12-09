@@ -97,11 +97,11 @@
     },
     {
       "file": "lib/puma/thread_pool.rb",
-      "method": "ThreadPool#spawn_thread_if_needed",
+      "method": "ThreadPool#mark_processor_as_io_thread",
       "tla": [
-        "SpawnThreadIfNeeded"
+        "MarkAsIOThread"
       ],
-      "sha256": "15acf5b5e23c1c3b"
+      "sha256": "2bcfa01b98958868"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -274,12 +274,12 @@
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#add_batch",
-      "reason": "batched equivalent of AcceptAndPush under single mutex acquisition"
+      "reason": "used with queue requests on, which is not modeled"
     },
     {
       "file": "lib/puma/thread_pool.rb",
-      "method": "ThreadPool#mark_processor_as_io_thread",
-      "reason": "O(1) counter helper called from modeled MarkAsIOThread"
+      "method": "ThreadPool#spawn_thread_if_needed",
+      "reason": "not called by the modeled operations"
     }
   ]
 }

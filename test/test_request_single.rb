@@ -1058,6 +1058,25 @@ class TestRequestReset < TestRequestBase
     assert_equal '/next', @client.env[REQUEST_PATH]
     assert_nil @client.error_status_code
   end
+
+  def test_normalized_host_values_are_mutable_across_requests
+    targets = ['/', '/', 'http://example.com:456/', 'http://example.com:456/']
+    requests = targets.map { |target| "GET #{target} HTTP/1.1\r\nHost: example.com:456\r\n\r\n" }
+    create_client requests.join
+
+    requests.each_index do |index|
+      if index > 0
+        @client.reset
+        assert @client.process_back_to_back_requests
+      end
+
+      env = @client.env
+      assert_equal 'example.com', env[SERVER_NAME]
+      assert_equal '456', env[SERVER_PORT]
+      env[SERVER_NAME].replace('changed.example')
+      env[SERVER_PORT].replace('789')
+    end
+  end
 end
 
 class TestRequestPeerip < TestRequestBase
@@ -1181,6 +1200,24 @@ class TestRequestWriting < PumaTest
 
     assert finished, "writing the 100 Continue response blocked for more than 2 s " \
       "while the client was not reading, so nothing else on that thread could run"
+  end
+
+  def test_100_continue_callback_can_change_host_and_scheme
+    io, peer = create_socket_pair
+    client = create_client io
+    client.continue_callback = ->(env) do
+      env['HTTP_HOST'] = 'updated.example:8443'
+      env['HTTP_X_FORWARDED_PROTO'] = 'https'
+      false
+    end
+
+    peer.syswrite "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\nx"
+
+    assert client.try_to_finish
+    assert_equal 'updated.example', client.env['SERVER_NAME']
+    assert_equal '8443', client.env['SERVER_PORT']
+    assert_equal 'https', client.env['rack.url_scheme']
+    assert_equal 'x', client.body.read
   end
 
   def test_408_write_does_not_wait_for_a_client_that_is_not_reading

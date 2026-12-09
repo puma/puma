@@ -181,17 +181,10 @@ module Puma
       # Close the connection after a reasonable number of inline requests
       force_keep_alive = @enable_keep_alives && client.requests_served < @max_keep_alive
 
-      use_pflags = client.has_parser_flags
-      pflags = use_pflags ? client.parser_flags : 0
-
-      if use_pflags
-        no_body = (pflags & FLAG_IS_HEAD) != 0
-        http_11 = (pflags & FLAG_IS_HTTP_11) != 0 || status == 505
-      else
-        no_body = env[REQUEST_METHOD] == HEAD
-        proto = env[SERVER_PROTOCOL]
-        http_11 = proto == HTTP_11 || status == 505 || (proto != HTTP_10 && proto&.start_with?('HTTP/1.'))
-      end
+      # Rack middleware may rewrite the request method or protocol.
+      no_body = env[REQUEST_METHOD] == HEAD
+      proto = env[SERVER_PROTOCOL]
+      http_11 = proto == HTTP_11 || status == 505 || (proto != HTTP_10 && proto&.start_with?('HTTP/1.'))
 
       if status != 200
         no_body ||= status < 200 || STATUS_WITH_NO_ENTITY_BODY[status]
@@ -439,17 +432,16 @@ module Puma
       if body.instance_of?(::Array) && body.length == 1
         body_first = body[0]
         if body_first.is_a?(::String)
-          if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
-              (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
-            res = io_buffer.flush_to_socket(socket, body_first)
-            return if res == true
-            if res == :partial
-              fast_write_str socket, io_buffer.read_and_reset
-              return
-            end
-          end
-
           if body_first.bytesize < BODY_LEN_MAX
+            if HAS_C_FLUSH_SOCKET && io_buffer.instance_of?(::Puma::IOBuffer) &&
+                (socket.instance_of?(::TCPSocket) || (HAS_UNIX_SOCKET && socket.instance_of?(::UNIXSocket)))
+              res = io_buffer.flush_to_socket(socket, body_first)
+              return if res == true
+              if res == :partial
+                fast_write_str socket, io_buffer.read_and_reset
+                return
+              end
+            end
             io_buffer.write body_first
             fast_write_str socket, io_buffer.read_and_reset
           else

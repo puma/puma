@@ -15,11 +15,14 @@
 #include <stdint.h>
 #include <string.h>
 
-#if defined(HAVE_KQUEUE)
-#include <fcntl.h>
-#include <pthread.h>
+#ifdef HAVE_KQUEUE
 #include <sys/types.h>
 #include <sys/event.h>
+#endif
+
+#if defined(HAVE_KQUEUE) && defined(EVFILT_USER) && defined(NOTE_TRIGGER)
+#include <fcntl.h>
+#include <pthread.h>
 #include <sys/time.h>
 #include <unistd.h>
 #define PUMA_USE_KQUEUE 1

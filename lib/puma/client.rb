@@ -180,9 +180,6 @@ module Puma
       @listener = nil
       @remote_addr_header = nil
       @expect_proxy_proto = false
-      @cached_host = nil
-      @cached_server_name = nil
-      @cached_server_port = nil
 
       @body_remain = 0
       @bytes_read = 0
@@ -786,8 +783,11 @@ module Puma
       if (flags < 0 || (flags & FLAG_HAS_EXPECT) != 0) &&
           @env[HTTP_EXPECT] == CONTINUE &&
           (flags < 0 ? @env[SERVER_PROTOCOL] != HTTP_10 : (flags & FLAG_IS_HTTP_10) == 0)
-        if @continue_callback && (response = @continue_callback.call(@env))
-          reject_continue response
+        if @continue_callback
+          response = @continue_callback.call(@env)
+          # The callback can change the env before normalization.
+          @has_parser_flags = false
+          reject_continue response if response
         end
         write_interim HTTP_11_100
       end

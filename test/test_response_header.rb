@@ -4,6 +4,7 @@ require_relative "helper"
 require "puma/events"
 require "net/http"
 require "nio"
+require "rack/method_override"
 
 class TestResponseHeader < PumaTest
   parallelize_me!
@@ -44,6 +45,35 @@ class TestResponseHeader < PumaTest
 
   def new_connection
     TCPSocket.new(@host, @port).tap {|sock| @ios << sock}
+  end
+
+  def test_head_method_override_suppresses_response_body
+    app = Rack::MethodOverride.new(->(_) { [200, {}, ['hello']] })
+    server_run app: app
+
+    socket = send_http "POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\nX-HTTP-Method-Override: HEAD\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 5\r\n\r\n", socket.read
+  end
+
+  def test_large_single_string_response_keeps_body_out_of_native_buffer
+    io_buffer = Puma::IOBuffer.new
+    skip 'native response buffer only' unless io_buffer.respond_to?(:flush_to_socket)
+
+    body = 'a' * Puma::Response::BODY_LEN_MAX
+    headers = "HTTP/1.1 200 OK\r\n\r\n"
+    io_buffer << headers
+    writes = []
+    socket = TCPSocket.allocate
+
+    io_buffer.stub(:flush_to_socket, ->(*) { flunk 'large body passed to native response buffer' }) do
+      @server.stub(:fast_write_str, ->(_socket, bytes) { writes << bytes }) do
+        @server.send(:fast_write_response, socket, [body], io_buffer, false, body.bytesize)
+      end
+    end
+
+    assert_equal headers, writes.first
+    assert_same body, writes.last
   end
 
   def test_path_backed_response_file_closed_on_write_error
