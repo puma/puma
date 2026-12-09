@@ -19,17 +19,47 @@ module Puma
         raise HttpParserError, "Invalid request-target '*' for #{@env[REQUEST_METHOD]}"
       end
 
-      if @has_parser_flags
-        return if (@parser_flags & FLAG_IS_HTTP_10) != 0
-        return if (@parser_flags & FLAG_HAS_HOST) != 0
+      missing_host = if @has_parser_flags
+        (@parser_flags & (FLAG_IS_HTTP_10 | FLAG_HAS_HOST)) == 0
       else
-        return if @env[SERVER_PROTOCOL] == HTTP_10
-        return if @env.key?(HTTP_HOST)
+        @env[SERVER_PROTOCOL] != HTTP_10 && !@env.key?(HTTP_HOST)
       end
 
-      @error_status_code = 400
-      @env[HTTP_CONNECTION] = CLOSE
-      raise HttpParserError, "Missing Host header"
+      if missing_host
+        @error_status_code = 400
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "Missing Host header"
+      end
+
+      target = @env[REQUEST_URI]
+      if target.include?('%') && /%(?![0-9a-fA-F]{2})/n.match?(target)
+        @error_status_code = 400
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "Invalid percent encoding in request-target"
+      end
+
+      unless @env[REQUEST_PATH]
+        scheme, _, host, = begin
+          URI.split(target)
+        rescue URI::InvalidURIError
+          raise Puma::HttpParserError
+        end
+
+        if scheme
+          scheme_lwr = scheme.downcase
+          unless scheme_lwr == HTTP || scheme_lwr == HTTPS
+            return if @env[REQUEST_METHOD] == 'CONNECT' && !target.include?('://')
+            @error_status_code = target.include?('://') ? 421 : 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "Unsupported request-target"
+          end
+          if host.nil? || host.empty?
+            @error_status_code = 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "Invalid request-target: empty host"
+          end
+        end
+      end
     end
 
     # Given a Hash +@env+ for the request, add
@@ -38,25 +68,7 @@ module Puma
     def normalize_env
       env = @env
       cached_default_port = nil
-
-      if @has_parser_flags && (@parser_flags & FLAG_HAS_HOST) != 0
-        if (hname = @parser.host_name)
-          env[SERVER_NAME] = hname
-          env[SERVER_PORT] = @parser.host_port || (cached_default_port = default_server_port)
-        else
-          cached_default_port = normalize_host_ruby(env, env[HTTP_HOST])
-        end
-      elsif (host = env[HTTP_HOST])
-        if host == @cached_host
-          env[SERVER_NAME] = @cached_server_name
-          env[SERVER_PORT] = @cached_server_port || (cached_default_port = default_server_port)
-        else
-          cached_default_port = normalize_host_ruby(env, host)
-        end
-      else
-        env[SERVER_NAME] = LOCALHOST
-        env[SERVER_PORT] = (cached_default_port = default_server_port)
-      end
+      host_overridden = false
 
       req_path = env[REQUEST_PATH]
       unless req_path
@@ -66,12 +78,49 @@ module Puma
         rescue URI::InvalidURIError
           raise Puma::HttpParserError
         end
+
+        # RFC 9112 §3.2.2: when an origin server receives an absolute-form
+        # request-target, it MUST ignore the received Host header field and
+        # instead use the host information of the request-target.
+        if uri.scheme && uri.host && !uri.host.empty?
+          env[HTTP_HOST] = uri.port ? "#{uri.host}:#{uri.port}" : uri.host
+          host_overridden = true
+        end
+
         req_path = uri.path
         env[REQUEST_PATH] = req_path
 
         # A nil env value will cause a LintError (and fatal errors elsewhere),
         # so only set the env value if there actually is a value.
         env[QUERY_STRING] = uri.query if uri.query
+      end
+
+      if !host_overridden && @has_parser_flags && (@parser_flags & FLAG_HAS_HOST) != 0
+        if (hname = @parser.host_name)
+          env[SERVER_NAME] = hname
+          hport = @parser.host_port
+          if hport.nil?
+            env[SERVER_PORT] = (cached_default_port = default_server_port)
+          elsif !hport.empty?
+            env[SERVER_PORT] = hport
+          end
+        else
+          cached_default_port = normalize_host_ruby(env, env[HTTP_HOST])
+        end
+      elsif (host = env[HTTP_HOST])
+        if host == @cached_host
+          env[SERVER_NAME] = @cached_server_name
+          if @cached_server_port.nil?
+            env[SERVER_PORT] = (cached_default_port = default_server_port)
+          elsif @cached_server_port
+            env[SERVER_PORT] = @cached_server_port
+          end
+        else
+          cached_default_port = normalize_host_ruby(env, host)
+        end
+      else
+        env[SERVER_NAME] = LOCALHOST
+        env[SERVER_PORT] = (cached_default_port = default_server_port)
       end
 
       env[PATH_INFO] = req_path.is_a?(::String) ? req_path : req_path.to_s # #to_s in case it's nil
@@ -209,10 +258,10 @@ module Puma
     def normalize_host_ruby(env, host)
       if colon = host.rindex("]:") # IPV6 with port
         name = -host.byteslice(0, colon + 1)
-        port = -host.byteslice(colon + 2, host.bytesize)
+        port = colon + 2 < host.bytesize ? -host.byteslice(colon + 2, host.bytesize) : false
       elsif !host.start_with?("[") && (colon = host.index(":")) # not hostname or IPV4 with port
         name = -host.byteslice(0, colon)
-        port = -host.byteslice(colon + 1, host.bytesize)
+        port = colon + 1 < host.bytesize ? -host.byteslice(colon + 1, host.bytesize) : false
       else
         name = -host
         port = nil
@@ -222,11 +271,11 @@ module Puma
       @cached_server_name = name
       @cached_server_port = port
       env[SERVER_NAME] = name
-      if port
+      if port.nil?
+        env[SERVER_PORT] = default_server_port
+      elsif port
         env[SERVER_PORT] = port
         nil
-      else
-        env[SERVER_PORT] = default_server_port
       end
     end
     private :normalize_host_ruby

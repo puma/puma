@@ -79,6 +79,7 @@ static VALUE global_query_string;
 static VALUE global_server_protocol;
 static VALUE global_request_path;
 static VALUE global_http_host;
+static VALUE global_http_cookie;
 
 /* Interned common methods, protocols, and empty strings */
 static VALUE global_method_get;
@@ -327,6 +328,8 @@ static void init_common_fields(void)
       cf->value = rb_enc_interned_str(tmp, HTTP_PREFIX_LEN + cf->len, rb_utf8_encoding());
       if (cf->len == 4 && memcmp(cf->name, "HOST", 4) == 0) {
         global_http_host = cf->value;
+      } else if (cf->len == 6 && memcmp(cf->name, "COOKIE", 6) == 0) {
+        global_http_cookie = cf->value;
       }
     }
     rb_gc_register_mark_object(cf->value);
@@ -365,6 +368,101 @@ static void validate_ascii(const char *at, size_t length)
   }
 }
 
+static int validate_ipv4(const char *s, size_t len)
+{
+  size_t i = 0;
+  int octets = 0;
+
+  while (i < len && octets < 4) {
+    if (octets > 0) {
+      if (s[i] != '.') return 0;
+      i++;
+      if (i >= len) return 0;
+    }
+    size_t start = i;
+    int val = 0;
+    while (i < len && (host_char_table[(unsigned char)s[i]] & 4)) {
+      if (i - start >= 3) return 0;
+      val = val * 10 + (s[i] - '0');
+      i++;
+    }
+    size_t digits = i - start;
+    if (digits == 0 || val > 255) return 0;
+    if (digits > 1 && s[start] == '0') return 0;
+    octets++;
+  }
+  return octets == 4 && i == len;
+}
+
+static int validate_ipv6(const char *s, size_t len)
+{
+  size_t i = 0;
+  int groups = 0;
+  int seen_elision = 0;
+
+  if (len == 0) return 0;
+
+  if (s[0] == ':') {
+    if (len < 2 || s[1] != ':') return 0;
+    seen_elision = 1;
+    i = 2;
+    if (i == len) return 1;
+  }
+
+  while (i < len) {
+    /* Check if this segment contains a '.', which must be a trailing IPv4 address */
+    size_t j = i;
+    int has_dot = 0;
+    while (j < len && s[j] != ':') {
+      if (s[j] == '.') {
+        has_dot = 1;
+        break;
+      }
+      j++;
+    }
+    if (has_dot) {
+      if (!validate_ipv4(s + i, len - i)) return 0;
+      groups += 2;
+      break;
+    }
+
+    size_t start = i;
+    while (i < len && (host_char_table[(unsigned char)s[i]] & 2)) {
+      i++;
+    }
+    size_t digits = i - start;
+    if (digits == 0 || digits > 4) return 0;
+    groups++;
+
+    if (i == len) break;
+    if (s[i] != ':') return 0;
+    i++;
+    if (i == len) return 0;
+    if (s[i] == ':') {
+      if (seen_elision) return 0;
+      seen_elision = 1;
+      i++;
+      if (i == len) break;
+      if (s[i] == ':') return 0;
+    }
+  }
+
+  return seen_elision ? (groups <= 7) : (groups == 8);
+}
+
+static int validate_ip_literal(const char *s, size_t len)
+{
+  if (len == 0 || (s[0] != 'v' && s[0] != 'V')) return validate_ipv6(s, len);
+  size_t i = 1;
+  while (i < len && (host_char_table[(unsigned char)s[i]] & 2)) i++;
+  if (i == 1 || i >= len || s[i++] != '.' || i == len) return 0;
+  for (; i < len; i++) {
+    if (!(host_char_table[(unsigned char)s[i]] & 1) &&
+        (!s[i] || !strchr("!$&'()*+,;=:", s[i]))) return 0;
+  }
+  return 1;
+}
+
 /*
  * Validates Host header value and extracts host_name / host_port spans.
  * Returns 1 if valid, 0 if invalid.
@@ -386,13 +484,9 @@ static int validate_and_split_host(const char *s, size_t len,
   if (s[0] == '[') {
     i = 1;
     while (i < len && s[i] != ']') {
-      unsigned char c = (unsigned char)s[i];
-      if (!(host_char_table[c] & 2) && c != ':' && c != '.') {
-        return 0;
-      }
       i++;
     }
-    if (i == 1 || i >= len || s[i] != ']') {
+    if (i == 1 || i >= len || s[i] != ']' || !validate_ip_literal(s + 1, i - 1)) {
       return 0;
     }
     i++;
@@ -626,8 +720,7 @@ static void http_field(puma_parser *hp, const char *field, size_t flen,
     v = rb_str_new(value, (long)vlen);
     rb_hash_aset(hp->request, f, v);
   } else {
-    /* Duplicate header: normalize to comma-separated values */
-    rb_str_cat2(v, ", ");
+    rb_str_cat(v, f == global_http_cookie ? "; " : ", ", 2);
     rb_str_cat(v, value, (long)vlen);
   }
 }

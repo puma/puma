@@ -37,7 +37,8 @@ module Puma
 
     HAS_C_FLUSH_SOCKET = defined?(Puma::IOBuffer) && Puma::IOBuffer.method_defined?(:flush_to_socket)
     NEVER_CLOSED_PROC = -> { false }.freeze
-    private_constant :HAS_C_FLUSH_SOCKET, :NEVER_CLOSED_PROC
+    NOOP_EARLY_HINTS = ->(_headers){}
+    private_constant :HAS_C_FLUSH_SOCKET, :NEVER_CLOSED_PROC, :NOOP_EARLY_HINTS
 
     include Puma::Const
 
@@ -69,16 +70,20 @@ module Puma
       write_pending_interim socket, client if client.pending_write
 
       if @early_hints
-        env[EARLY_HINTS] = lambda { |headers|
-          begin
-            unless (str = str_early_hints headers).empty?
-              fast_write_str socket, "HTTP/1.1 103 Early Hints\r\n#{str}\r\n"
+        env[EARLY_HINTS] = if env[SERVER_PROTOCOL] == HTTP_10
+          NOOP_EARLY_HINTS
+        else
+          lambda { |headers|
+            begin
+              unless (str = str_early_hints headers).empty?
+                fast_write_str socket, "HTTP/1.1 103 Early Hints\r\n#{str}\r\n"
+              end
+            rescue ConnectionError => e
+              @log_writer.debug_error e
+              # noop, if we lost the socket we just won't send the early hints
             end
-          rescue ConnectionError => e
-            @log_writer.debug_error e
-            # noop, if we lost the socket we just won't send the early hints
-          end
-        }
+          }
+        end
       end
 
       env[PUMA_MARK_AS_IO_BOUND] = if processor.respond_to?(:mark_as_io_bound_proc)
@@ -110,6 +115,10 @@ module Puma
 
           return :async
         end
+
+        unless status.between?(100, 999)
+          raise "Invalid response status: #{status}"
+        end
       rescue ThreadPool::ForceShutdown => error
         @log_writer.unknown_error error, client, "Rack app"
         @log_writer.log "Detected force shutdown of a thread"
@@ -120,7 +129,11 @@ module Puma
 
         status, headers, res_body = lowlevel_error(error, env, 500)
       end
-      prepare_response(status, headers, res_body, requests, client)
+      begin
+        prepare_response(status, headers, res_body, requests, client)
+      rescue Exception => error
+        raise
+      end
     ensure
       io_buffer.reset unless io_buffer.empty?
       app_body.close if app_body.respond_to? :close

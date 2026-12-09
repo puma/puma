@@ -89,7 +89,7 @@ class WebServerTest < PumaTest
   end
 
   def test_supported_http_method
-    socket = do_test("PATCH www.zedshaw.com:443 HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n", 100)
+    socket = do_test("PATCH / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n", 100)
     response = socket.read
     assert_match "hello", response
     socket.close
