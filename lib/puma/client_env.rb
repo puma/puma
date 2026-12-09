@@ -25,6 +25,13 @@ module Puma
         raise HttpParserError, "Missing Host header"
       end
 
+      target = @env[REQUEST_URI]
+      if target.include?('%') && /%(?![0-9a-fA-F]{2})/n.match?(target)
+        @error_status_code = 400
+        @env[HTTP_CONNECTION] = CLOSE
+        raise HttpParserError, "Invalid percent encoding in request-target"
+      end
+
       unless @env[REQUEST_PATH]
         scheme, _, host, = begin
           URI.split(@env[REQUEST_URI])
@@ -34,7 +41,13 @@ module Puma
 
         if scheme
           scheme_lwr = scheme.downcase
-          if (scheme_lwr == HTTP || scheme_lwr == HTTPS) && (host.nil? || host.empty?)
+          unless scheme_lwr == HTTP || scheme_lwr == HTTPS
+            return if @env[REQUEST_METHOD] == 'CONNECT' && !target.include?('://')
+            @error_status_code = target.include?('://') ? 421 : 400
+            @env[HTTP_CONNECTION] = CLOSE
+            raise HttpParserError, "Unsupported request-target"
+          end
+          if host.nil? || host.empty?
             @error_status_code = 400
             @env[HTTP_CONNECTION] = CLOSE
             raise HttpParserError, "Invalid request-target: empty host"
