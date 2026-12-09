@@ -921,6 +921,14 @@ class TestRequestCompliance < TestRequestBase
       "Invalid Host header"
   end
 
+  def test_absolute_form_empty_host_rejected
+    ["GET http://:80/x HTTP/1.1\r\nHost: example.com\r\n\r\n",
+     "GET https:///x HTTP/1.1\r\nHost: example.com\r\n\r\n"].each do |req|
+      assert_invalid req, "Invalid request-target: empty host"
+      assert_equal 400, @client.error_status_code
+    end
+  end
+
   def test_host_with_path_rejected
     assert_invalid "GET / HTTP/1.1\r\nHost: test.com/path\r\n\r\n",
       "Invalid Host header"
