@@ -515,58 +515,143 @@ static VALUE ns_arm(int argc, VALUE *argv, VALUE self)
 
 /*
  * call-seq:
- *   selector.disarm(io) -> true | false
+ *   selector.disarm(io, client = nil) -> true | false
  */
-static VALUE ns_disarm(VALUE self, VALUE io)
+static VALUE ns_disarm(int argc, VALUE *argv, VALUE self)
 {
+  VALUE io, client;
+  rb_scan_args(argc, argv, "11", &io, &client);
+
   puma_native_selector *ns = ns_unwrap(self);
   if (ns->fd < 0) return Qfalse;
 
   int fd = fast_get_fd(io);
-  if (fd < 0 || (size_t)fd >= ns->cap) return Qfalse;
+  if (fd >= 0) {
+    if ((size_t)fd >= ns->cap) return Qfalse;
 
-  int was_armed = !NIL_P(ns->clients[fd]);
+    int was_armed = !NIL_P(ns->clients[fd]);
 
 #ifdef PUMA_USE_KQUEUE
-  uint8_t fbits = ns->filters[fd];
-  int removed_pending = 0;
-  pthread_mutex_lock(&ns->lock);
-  if (ns->pending_count > 0) {
-    size_t i = 0;
-    while (i < ns->pending_count) {
-      if ((int)ns->pending_changes[i].ident == fd) {
-        ns->pending_changes[i] = ns->pending_changes[--ns->pending_count];
-        removed_pending = 1;
-      } else {
-        i++;
+    uint8_t fbits = ns->filters[fd];
+    int removed_pending = 0;
+    pthread_mutex_lock(&ns->lock);
+    if (ns->pending_count > 0) {
+      size_t i = 0;
+      while (i < ns->pending_count) {
+        if ((int)ns->pending_changes[i].ident == fd) {
+          ns->pending_changes[i] = ns->pending_changes[--ns->pending_count];
+          removed_pending = 1;
+        } else {
+          i++;
+        }
+      }
+    }
+    pthread_mutex_unlock(&ns->lock);
+
+    ns->clients[fd] = Qnil;
+    ns->filters[fd] = 0;
+    ns->gens[fd]++;
+
+    if (!removed_pending && !(fbits & NS_PENDING) && (fbits & (NS_FILTER_READ | NS_FILTER_WRITE))) {
+      ns_disarm_fd_kernel(ns, fd, fbits);
+    }
+#elif defined(PUMA_USE_EPOLL)
+    if (was_armed || ns->last_io[fd] == io) {
+      if (ns->kernel_events[fd] != 0) {
+        epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
+        ns->kernel_events[fd] = 0;
+      }
+      ns->clients[fd] = Qnil;
+      ns->last_io[fd] = Qnil;
+      ns->filters[fd] = 0;
+      ns->gens[fd]++;
+      if (ns->gens[fd] == 0) ns->gens[fd]++;
+    }
+#endif
+
+    return was_armed ? Qtrue : Qfalse;
+  }
+
+  /* Closed-IO fallback: scan for client so a closed timed-out socket cannot
+   * leave its former fd slot occupied and cause a false :duplicate on reuse. */
+  if (NIL_P(client)) return Qfalse;
+
+  for (size_t i = 0; i < ns->max_fd; i++) {
+    if (ns->clients[i] == client) {
+#ifdef PUMA_USE_KQUEUE
+      pthread_mutex_lock(&ns->lock);
+      if (ns->pending_count > 0) {
+        size_t j = 0;
+        while (j < ns->pending_count) {
+          if ((size_t)ns->pending_changes[j].ident == i) {
+            ns->pending_changes[j] = ns->pending_changes[--ns->pending_count];
+          } else {
+            j++;
+          }
+        }
+      }
+      pthread_mutex_unlock(&ns->lock);
+
+      ns->clients[i] = Qnil;
+      ns->filters[i] = 0;
+      ns->gens[i]++;
+#elif defined(PUMA_USE_EPOLL)
+      ns->clients[i] = Qnil;
+      ns->filters[i] = 0;
+      ns->kernel_events[i] = 0;
+      ns->last_io[i] = Qnil;
+      ns->gens[i]++;
+      if (ns->gens[i] == 0) ns->gens[i]++;
+#endif
+      return Qtrue;
+    }
+  }
+
+  return Qfalse;
+}
+
+#ifdef PUMA_USE_EPOLL
+/*
+ * Rebuild the epoll instance to purge orphaned dup'd file descriptions that
+ * cannot be removed via EPOLL_CTL_DEL after close + fd reuse.
+ * Returns 0 on success, -1 on error (leaving the existing ns->fd intact).
+ */
+static int ns_epoll_rebuild(puma_native_selector *ns)
+{
+  if (ns->fd < 0 || ns->evfd < 0) return -1;
+
+  int new_epfd = epoll_create1(EPOLL_CLOEXEC);
+  if (new_epfd < 0) return -1;
+
+  struct epoll_event ev;
+  ev.events = EPOLLIN;
+  ev.data.u64 = (uint64_t)(uint32_t)ns->evfd; /* gen == 0 sentinel for eventfd */
+  if (epoll_ctl(new_epfd, EPOLL_CTL_ADD, ns->evfd, &ev) < 0) {
+    close(new_epfd);
+    return -1;
+  }
+
+  for (size_t i = 0; i < ns->max_fd; i++) {
+    ns->kernel_events[i] = 0;
+    ns->last_io[i] = Qnil;
+    if (!NIL_P(ns->clients[i])) {
+      uint32_t new_gen = ++ns->next_gen;
+      if (new_gen == 0) new_gen = ++ns->next_gen;
+      uint8_t fbits = ns->filters[i];
+      ev.events = (uint32_t)((fbits == NS_FILTER_WRITE) ? EPOLLOUT : EPOLLIN);
+      ev.data.u64 = ((uint64_t)new_gen << 32) | (uint32_t)i;
+      if (epoll_ctl(new_epfd, EPOLL_CTL_ADD, (int)i, &ev) == 0) {
+        ns->kernel_events[i] = fbits;
+        ns->gens[i] = new_gen;
       }
     }
   }
-  pthread_mutex_unlock(&ns->lock);
 
-  ns->clients[fd] = Qnil;
-  ns->filters[fd] = 0;
-  ns->gens[fd]++;
-
-  if (!removed_pending && !(fbits & NS_PENDING) && (fbits & (NS_FILTER_READ | NS_FILTER_WRITE))) {
-    ns_disarm_fd_kernel(ns, fd, fbits);
-  }
-#elif defined(PUMA_USE_EPOLL)
-  if (was_armed || ns->last_io[fd] == io) {
-    if (ns->kernel_events[fd] != 0) {
-      epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
-      ns->kernel_events[fd] = 0;
-    }
-    ns->clients[fd] = Qnil;
-    ns->last_io[fd] = Qnil;
-    ns->filters[fd] = 0;
-    ns->gens[fd]++;
-    if (ns->gens[fd] == 0) ns->gens[fd]++;
-  }
-#endif
-
-  return was_armed ? Qtrue : Qfalse;
+  close(ns->fd);
+  ns->fd = new_epfd;
+  return 0;
 }
+#endif
 
 struct wait_args {
   int kfd;
@@ -673,7 +758,7 @@ retry_kevent:
   }
 #elif defined(PUMA_USE_EPOLL)
   int64_t deadline_ns = 0;
-  int retried_del_err = 0;
+  int retried_rebuild = 0;
   if (NIL_P(timeout_val)) {
     wa.timeout_ms = -1;
   } else {
@@ -715,7 +800,7 @@ retry_epoll:
   int saw_wakeup = 0;
 #elif defined(PUMA_USE_EPOLL)
   int saw_spurious = 0;
-  int saw_del_err = 0;
+  int need_rebuild = 0;
   int saw_wakeup = 0;
 #endif
   for (int i = 0; i < wa.nev; i++) {
@@ -781,25 +866,29 @@ retry_epoll:
           }
           rb_ary_push(out_array, client);
           count++;
+        } else {
+          /* Mismatched generation on an active slot: an orphaned dup'd file
+           * description outlived close + fd reuse. Rebuild epfd after the loop. */
+          need_rebuild = 1;
         }
-        /* Else: mismatched generation while a live newer client owns fd; ignore without EPOLL_CTL_DEL. */
       } else {
-        /* Spurious or stale-generation event on an unarmed fd (e.g. slow worker,
-         * pipelined body, or dup'd file description outliving close + fd reuse):
-         * always disarm in kernel now so level-triggered epoll_wait cannot busy-spin. */
+        /* Spurious or stale-generation event on an unarmed fd: disarm in kernel now.
+         * If EPOLL_CTL_DEL fails, an orphaned dup'd file description may still be
+         * attached to epfd; rebuild epfd so level-triggered epoll_wait cannot spin. */
         int rc = epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
         ns->kernel_events[fd] = 0;
         ns->last_io[fd] = Qnil;
-        if (rc == 0 || !retried_del_err) {
+        if (rc == 0) {
           saw_spurious = 1;
-          if (rc < 0) saw_del_err = 1;
+        } else {
+          need_rebuild = 1;
         }
       }
     } else if (fd >= 0) {
-      int rc = epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
-      if (rc == 0 || !retried_del_err) {
+      if (epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL) == 0) {
         saw_spurious = 1;
-        if (rc < 0) saw_del_err = 1;
+      } else {
+        need_rebuild = 1;
       }
     }
 #endif
@@ -813,8 +902,14 @@ retry_epoll:
     goto retry_kevent;
   }
 #elif defined(PUMA_USE_EPOLL)
-  if (count == 0 && saw_spurious && !saw_wakeup) {
-    if (saw_del_err) retried_del_err = 1;
+  int rebuilt = 0;
+  if (need_rebuild && ns_epoll_rebuild(ns) == 0) {
+    wa.kfd = ns->fd;
+    rebuilt = 1;
+  }
+
+  if (count == 0 && !saw_wakeup && (saw_spurious || (rebuilt && !retried_rebuild))) {
+    if (rebuilt) retried_rebuild = 1;
     if (wa.timeout_ms > 0 && deadline_ns > 0) {
       struct timespec now_ts;
       if (clock_gettime(CLOCK_MONOTONIC, &now_ts) == 0) {
@@ -923,7 +1018,7 @@ void Init_native_selector(VALUE mPuma)
   rb_define_alloc_func(cNativeSelector, ns_alloc);
   rb_define_method(cNativeSelector, "initialize", ns_init, 0);
   rb_define_method(cNativeSelector, "arm", ns_arm, -1);
-  rb_define_method(cNativeSelector, "disarm", ns_disarm, 1);
+  rb_define_method(cNativeSelector, "disarm", ns_disarm, -1);
   rb_define_method(cNativeSelector, "select_ready", ns_select_ready, 2);
   rb_define_method(cNativeSelector, "wakeup", ns_wakeup, 0);
   rb_define_method(cNativeSelector, "drain_all", ns_drain_all, 0);
