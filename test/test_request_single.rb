@@ -892,6 +892,14 @@ class TestRequestCompliance < TestRequestBase
       "Invalid Host header"
   end
 
+  def test_absolute_form_empty_host_rejected
+    ["GET http://:80/x HTTP/1.1\r\nHost: example.com\r\n\r\n",
+     "GET https:///x HTTP/1.1\r\nHost: example.com\r\n\r\n"].each do |req|
+      assert_invalid req, "Invalid request-target: empty host"
+      assert_equal 400, @client.error_status_code
+    end
+  end
+
   def test_host_with_path_rejected
     assert_invalid "GET / HTTP/1.1\r\nHost: test.com/path\r\n\r\n",
       "Invalid Host header"
@@ -966,12 +974,38 @@ class TestRequestCompliance < TestRequestBase
     assert_equal "hello", @client.body.read
   end
 
-  def test_absolute_form_empty_host_rejected
-    ["GET http://:80/x HTTP/1.1\r\nHost: example.com\r\n\r\n",
-     "GET https:///x HTTP/1.1\r\nHost: example.com\r\n\r\n"].each do |req|
-      assert_invalid req, "Invalid request-target: empty host"
-      assert_equal 400, @client.error_status_code
+  def test_host_ipv6_validation
+    %w[
+      [::1]
+      [::1]:8080
+      [::]
+      [2001:db8::1]
+      [1:2:3:4:5:6:7:8]
+      [::ffff:127.0.0.1]
+      [1:2:3:4:5:6:127.0.0.1]:443
+    ].each do |host|
+      create_client "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n"
+      assert_equal host, @client.env['HTTP_HOST']
     end
+
+    %w[
+      [1::2::3]
+      [1:2:3:4:5:6:7:8:9]
+      [1:2:3:4:5:6:7:8::]
+      [:::1]
+      [:1]
+      [1:]
+      [12345::1]
+      [::ffff:256.0.0.1]
+      [::ffff:01.0.0.1]
+    ].each do |host|
+      assert_invalid "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n", "Invalid Host header"
+    end
+  end
+
+  def test_chunked_invalid_trailer_rejected
+    req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nnot a field\r\n\r\n"
+    assert_invalid req, "Invalid chunk trailer"
   end
 end
 
