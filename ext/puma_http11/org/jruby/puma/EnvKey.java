@@ -111,7 +111,7 @@ public enum EnvKey {
         return null;
     }
 
-    private static boolean equalsIgnoreCase(byte[] buf, int start, int len, String key) {
+    static boolean equalsIgnoreCase(byte[] buf, int start, int len, String key) {
         int slen = key.length();
         if (len != slen) return false;
         for (int i = 0; i < slen; i++) {

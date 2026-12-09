@@ -104,6 +104,7 @@ public class Http11 extends RubyObject {
 
     public static final byte[] HTTP_PREFIX_BYTELIST = ByteList.plain("HTTP_");
     private static final int HTTP_PREFIX_LENGTH = 5;
+    private static final byte[] SEMICOLON_SPACE = ByteList.plain("; ");
     public static final byte[] COMMA_SPACE_BYTELIST = ByteList.plain(", ");
 
     public static void http_field(Ruby runtime, RubyString[] envStrings, Http11Parser hp, int vlen) {
@@ -145,7 +146,7 @@ public class Http11 extends RubyObject {
             req.fastASet(f, RubyString.newStringShared(runtime, buffer, mark, vlen));
         } else {
             RubyString vs = v.convertToString();
-            vs.cat(COMMA_SPACE_BYTELIST);
+            vs.cat(EnvKey.equalsIgnoreCase(buffer, field_start, field_len, "COOKIE") ? SEMICOLON_SPACE : COMMA_SPACE_BYTELIST);
             vs.cat(buffer, mark, vlen);
         }
     }
