@@ -12,6 +12,7 @@ $defs << '-DNDEBUG' unless ENV["PUMA_DEBUG"]
 
 have_func "prctl(PR_SET_CHILD_SUBREAPER, 1)", "sys/prctl.h"
 have_func "rb_hash_new_capa", "ruby.h"
+have_func "rb_hash_bulk_insert", "ruby.h"
 have_func "rb_io_descriptor", "ruby/io.h"
 have_func "rb_io_closed_p", "ruby/io.h"
 have_func "rb_io_read_pending", "ruby/io.h"

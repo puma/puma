@@ -611,30 +611,7 @@ module Puma
     end
 
     def early_insert(client, t_at)
-      heap = @early_heap
-      times = @early_times
-      seqs = @early_seqs
-      pos = @early_pos
-      seq = (@early_seq += 1)
-      idx = heap.size
-
-      while idx > 0
-        parent = (idx - 1) >> 1
-        pt = times[parent]
-        break unless t_at < pt
-
-        pc = heap[parent]
-        heap[idx] = pc
-        times[idx] = pt
-        seqs[idx] = seqs[parent]
-        pos[pc] = idx
-        idx = parent
-      end
-
-      heap[idx] = client
-      times[idx] = t_at
-      seqs[idx] = seq
-      pos[client] = idx
+      early_decrease_key(@early_heap.size, client, t_at)
     end
 
     def early_decrease_key(idx, client, t_at)
