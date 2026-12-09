@@ -3,6 +3,7 @@
 require_relative "helper"
 require "puma/reactor"
 require "socket"
+require "weakref"
 
 class TestReactor < PumaTest
   WAIT = 10
@@ -185,6 +186,20 @@ class TestReactor < PumaTest
     assert_empty wakes_of(long)
   end
 
+  def test_clients_with_equal_deadlines_wake_in_registration_order
+    anchor = client(60)
+    first = client(60)
+    second = client(60)
+    later = client(60)
+    first.timeout_at = second.timeout_at = now + 0.1
+    later.timeout_at = first.timeout_at + 0.1
+
+    add anchor, first, second, later
+    wait_for_wakes(later)
+
+    assert_equal [first, second, later], @mutex.synchronize { @wakes.map(&:first) }
+  end
+
   def test_client_that_returns_false_stays_in_the_reactor
     c = client(60) { |cl| cl.to_io.read_nonblock(1, exception: false); false }
     add c
@@ -305,35 +320,37 @@ class TestReactor < PumaTest
 end
 
 class TestReactorTimeoutQueue < PumaTest
-  def test_removed_clients_leave_the_timeout_queues
+  TimeoutEntry = Struct.new(:timeout_at)
+
+  def test_completed_clients_can_be_collected_while_other_clients_wait
+    skip "requires synchronous garbage collection" unless Puma::IS_MRI
+
     reactor = Puma::Reactor.new(:auto) { true }
-    timeout_entry = Struct.new(:timeout_at)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 60
-    reactor.send(:insert_timeout, timeout_entry.new(deadline))
-    reactor.send(:insert_timeout, timeout_entry.new(deadline - 2))
+    reactor.send(:insert_timeout, TimeoutEntry.new(deadline))
+    reactor.send(:insert_timeout, TimeoutEntry.new(deadline - 2))
+    # Let the thread holding temporary strong references exit before collecting.
+    main, early = Thread.new do
+      [remove_client(reactor, deadline + 1), remove_client(reactor, deadline - 1)]
+    end.value
 
-    { :@timeout_queue => deadline + 1, :@early_queue => deadline - 1 }.each do |queue_name, later|
-      queue = reactor.instance_variable_get(queue_name)
-      completed = timeout_entry.new(later)
-      reactor.send(:insert_timeout, completed)
-      assert reactor.send(:delete_timeout, completed)
-      refute queue.any? { |entry| entry.equal?(completed) }
+    GC.start
 
-      still_waiting = timeout_entry.new(later)
-      reactor.send(:insert_timeout, still_waiting)
-      600.times do
-        reactor.send(:insert_timeout, completed)
-        reactor.send(:delete_timeout, completed)
-      end
-
-      assert_operator queue.size, :<, 1200
-      assert reactor.send(:delete_timeout, still_waiting)
-      refute queue.any? { |entry| entry.equal?(still_waiting) }
-    end
+    refute main.weakref_alive?
+    refute early.weakref_alive?
   ensure
     if reactor
       reactor.run
       reactor.shutdown
     end
+  end
+
+  private
+
+  def remove_client(reactor, deadline)
+    client = TimeoutEntry.new(deadline)
+    reactor.send(:insert_timeout, client)
+    assert reactor.send(:delete_timeout, client)
+    WeakRef.new(client)
   end
 end

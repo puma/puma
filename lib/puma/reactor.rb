@@ -25,13 +25,11 @@ module Puma
     # The provided block will be invoked when an IO has data available to read,
     # its timeout elapses, or when the Reactor shuts down.
     def initialize(backend, on_batch_done: nil, &block)
-      # Each map indexes live clients into its queue of client/deadline pairs.
+      # The hashes preserve deadline order and release clients on deletion.
       @timeouts = {}.compare_by_identity
-      @timeout_queue = []
-      @timeout_head = 0
       @early_timeouts = {}.compare_by_identity
-      @early_queue = []
-      @early_head = 0
+      @earliest = nil
+      @early_earliest = nil
       @last_timeout_at = 0.0
       @early_last_timeout_at = 0.0
       @needs_early_sort = false
@@ -251,11 +249,9 @@ module Puma
         remaining = @early_timeouts.keys
         remaining.concat(@timeouts.keys)
         @early_timeouts.clear
-        @early_queue.clear
-        @early_head = 0
         @timeouts.clear
-        @timeout_queue.clear
-        @timeout_head = 0
+        @earliest = nil
+        @early_earliest = nil
         @last_timeout_at = 0.0
         @early_last_timeout_at = 0.0
         @needs_early_sort = false
@@ -280,10 +276,10 @@ module Puma
       early_earliest = first_early_timeout
 
       if @needs_early_sort ||
-         (earliest && @timeout_queue[@timeout_head + 1] < earliest.timeout_at) ||
-         (early_earliest && @early_queue[@early_head + 1] < early_earliest.timeout_at)
+         (earliest && @timeouts[earliest] < earliest.timeout_at) ||
+         (early_earliest && @early_timeouts[early_earliest] < early_earliest.timeout_at)
         if !@needs_early_sort && early_earliest.nil? && @timeouts.size == 1
-          @timeout_queue[@timeout_head + 1] = @last_timeout_at = earliest.timeout_at
+          @timeouts[earliest] = @last_timeout_at = earliest.timeout_at
         else
           requeue_moved_timeouts
           earliest = first_timeout
@@ -309,86 +305,36 @@ module Puma
       earliest = is_main ? first_timeout : first_early_timeout
       return unless earliest && earliest.timeout_at <= now
 
-      queue = is_main ? @timeout_queue : @early_queue
-      head = is_main ? @timeout_head : @early_head
-      len = queue.size
-
-      while head < len
-        if (c = queue[head])
-          break if c.timeout_at > now
-
-          map.delete(c)
-          timed_out << c
-          queue[head] = nil
-          queue[head + 1] = nil
+      next_earliest = nil
+      map.each_key do |client|
+        if client.timeout_at > now
+          next_earliest = client
+          break
         end
-        head += 2
-      end
 
-      if map.empty?
-        queue.clear
-        head = 0
-        if is_main
-          @last_timeout_at = 0.0
-        else
-          @early_last_timeout_at = 0.0
-        end
-      elsif compact_queue(queue, head, map)
-        head = 0
+        map.delete(client)
+        timed_out << client
       end
 
       if is_main
-        @timeout_head = head
+        @earliest = next_earliest
+        @last_timeout_at = 0.0 if map.empty?
       else
-        @early_head = head
+        @early_earliest = next_earliest
+        @early_last_timeout_at = 0.0 if map.empty?
       end
     end
 
     def first_timeout
-      queue = @timeout_queue
-      head = @timeout_head
-      c = queue[head]
-      return c if c
+      return @earliest if @earliest
 
-      while head < queue.size
-        head += 2
-        break if (c = queue[head])
-      end
-      @timeout_head = head
-      c
+      @earliest = @timeouts.each_key { |client| break client } unless @timeouts.empty?
     end
 
     def first_early_timeout
-      queue = @early_queue
-      head = @early_head
-      c = queue[head]
-      return c if c
+      return @early_earliest if @early_earliest
 
-      while head < queue.size
-        head += 2
-        break if (c = queue[head])
-      end
-      @early_head = head
-      c
-    end
-
-    def compact_queue(queue, head, timeouts)
-      len = queue.size
-      # Reclaim empty slots even when the first client is still waiting.
-      return false if len < 1024 || len <= timeouts.size * 4
-
-      write_idx = 0
-      while head < len
-        if (c = queue[head])
-          timeouts[c] = write_idx
-          queue[write_idx] = c
-          queue[write_idx + 1] = queue[head + 1]
-          write_idx += 2
-        end
-        head += 2
-      end
-      queue.pop while queue.size > write_idx
-      true
+      @early_earliest = @early_timeouts.each_key { |client| break client } unless @early_timeouts.empty?
     end
 
     def select_loop_nio
@@ -450,19 +396,12 @@ module Puma
 
     def expire_timeouts(map, now, timed_out)
       timed_out.clear
-      is_main = map.equal?(@timeouts)
-      queue = is_main ? @timeout_queue : @early_queue
-      head = is_main ? @timeout_head : @early_head
-      len = queue.size
-      while head < len
-        if (c = queue[head])
-          break if c.timeout_at > now
-          timed_out << c
-        end
-        head += 2
+      map.each_key do |client|
+        break if client.timeout_at > now
+
+        timed_out << client
       end
       timed_out.each { |client| wakeup!(client) }
-      is_main ? first_timeout : first_early_timeout
     end
 
     # Start monitoring the object.
@@ -481,42 +420,30 @@ module Puma
 
     def insert_timeout_at(client, t_at)
       if @timeouts.empty? || t_at >= @last_timeout_at
+        @earliest = client if @timeouts.empty?
         @last_timeout_at = t_at
-        @timeouts[client] = @timeout_queue.size
-        @timeout_queue << client << t_at
+        @timeouts[client] = t_at
       else
         if @early_timeouts.empty?
+          @early_earliest = client
           @early_last_timeout_at = t_at
         elsif t_at < @early_last_timeout_at
           @needs_early_sort = true
         else
           @early_last_timeout_at = t_at
         end
-        @early_timeouts[client] = @early_queue.size
-        @early_queue << client << t_at
+        @early_timeouts[client] = t_at
       end
     end
 
     def delete_timeout(client)
-      if (idx = @timeouts.delete(client))
-        @timeout_queue[idx] = @timeout_queue[idx + 1] = nil
-        if @timeouts.empty?
-          @last_timeout_at = 0.0
-          @timeout_queue.clear
-          @timeout_head = 0
-        elsif compact_queue(@timeout_queue, @timeout_head, @timeouts)
-          @timeout_head = 0
-        end
+      if @timeouts.delete(client)
+        @earliest = nil if @earliest.equal?(client)
+        @last_timeout_at = 0.0 if @timeouts.empty?
         true
-      elsif (idx = @early_timeouts.delete(client))
-        @early_queue[idx] = @early_queue[idx + 1] = nil
-        if @early_timeouts.empty?
-          @early_last_timeout_at = 0.0
-          @early_queue.clear
-          @early_head = 0
-        elsif compact_queue(@early_queue, @early_head, @early_timeouts)
-          @early_head = 0
-        end
+      elsif @early_timeouts.delete(client)
+        @early_earliest = nil if @early_earliest.equal?(client)
+        @early_last_timeout_at = 0.0 if @early_timeouts.empty?
         true
       else
         false
@@ -524,16 +451,11 @@ module Puma
     end
 
     def sort_early_timeouts!
-      sorted = @early_timeouts.sort_by { |_client, idx| @early_queue[idx + 1] }
+      sorted = @early_timeouts.sort_by { |_client, t_at| t_at }
       @early_timeouts.clear
-      queue = []
-      @early_head = 0
-      sorted.each do |c, idx|
-        @early_timeouts[c] = queue.size
-        queue << c << @early_queue[idx + 1]
-      end
-      @early_queue = queue
-      @early_last_timeout_at = queue.last || 0.0
+      sorted.each { |client, t_at| @early_timeouts[client] = t_at }
+      @early_earliest = sorted.first&.first
+      @early_last_timeout_at = sorted.last&.last || 0.0
       @needs_early_sort = false
     end
 
@@ -550,11 +472,7 @@ module Puma
         delete_timeout(client)
         true
       else
-        queued_at = if (idx = @timeouts[client])
-          @timeout_queue[idx + 1]
-        elsif (idx = @early_timeouts[client])
-          @early_queue[idx + 1]
-        end
+        queued_at = @timeouts[client] || @early_timeouts[client]
         if queued_at && client.timeout_at < queued_at
           delete_timeout(client)
           insert_timeout(client)
@@ -571,7 +489,7 @@ module Puma
       sort_early_timeouts! if @needs_early_sort
 
       unless @timeouts.empty?
-        while (client = first_timeout) && @timeout_queue[@timeout_head + 1] < client.timeout_at
+        while (client = first_timeout) && @timeouts[client] < client.timeout_at
           delete_timeout(client)
           insert_timeout(client)
           break if @timeouts.empty?
@@ -579,7 +497,7 @@ module Puma
       end
 
       unless @early_timeouts.empty?
-        while (client = first_early_timeout) && @early_queue[@early_head + 1] < client.timeout_at
+        while (client = first_early_timeout) && @early_timeouts[client] < client.timeout_at
           delete_timeout(client)
           insert_timeout(client)
           break if @early_timeouts.empty?
