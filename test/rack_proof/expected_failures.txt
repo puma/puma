@@ -25,7 +25,6 @@ RACK-ENV-HTTP-FIELDS # rack | Rack SPEC (rack 3.2.9), HTTP_ Headers; RFC 3875 §
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
 RACK-PATH-INFO-FORM # rack | Rack SPEC (rack 3.2.9), PATH_INFO; RFC 3986 §3.4
 RACK-RESPONSE-DELIVERED # rack | Rack SPEC (rack 3.2.9), The Response; RFC 3875 §6.4
-RACK-RESPONSE-FINISHED-ERROR # rack | Rack SPEC (rack 3.2.9), rack.response_finished
 RACK-SERVER-PORT # rack | Rack SPEC (rack 3.2.9), SERVER_PORT; RFC 3875 §4.1.15; Rack SPEC (rack 3.2.9), CGI Variables
 SEC-ABSOLUTE-URI-HOST-MISMATCH # security | Rack Proof Security Policy (provisional) §12; cf. RFC 9112 §3.2.2
 SEC-BODY-ERROR-NOT-COMPLETED # security | Rack Proof Security Policy (provisional) §21; cf. RFC 9112 §6.3; Rack SPEC (rack 3.2.9), rack.response_finished

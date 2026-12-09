@@ -120,7 +120,11 @@ module Puma
 
         status, headers, res_body = lowlevel_error(error, env, 500)
       end
-      prepare_response(status, headers, res_body, requests, client)
+      begin
+        prepare_response(status, headers, res_body, requests, client)
+      rescue Exception => error
+        raise
+      end
     ensure
       io_buffer.reset
       app_body.close if app_body.respond_to? :close
