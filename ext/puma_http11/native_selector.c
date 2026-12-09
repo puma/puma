@@ -673,6 +673,7 @@ retry_kevent:
   }
 #elif defined(PUMA_USE_EPOLL)
   int64_t deadline_ns = 0;
+  int retried_del_err = 0;
   if (NIL_P(timeout_val)) {
     wa.timeout_ms = -1;
   } else {
@@ -714,6 +715,7 @@ retry_epoll:
   int saw_wakeup = 0;
 #elif defined(PUMA_USE_EPOLL)
   int saw_spurious = 0;
+  int saw_del_err = 0;
   int saw_wakeup = 0;
 #endif
   for (int i = 0; i < wa.nev; i++) {
@@ -780,13 +782,24 @@ retry_epoll:
           rb_ary_push(out_array, client);
           count++;
         }
-      } else if (ns->kernel_events[fd] != 0 && ns->gens[fd] == gen) {
-        /* Spurious event on an unarmed fd (e.g. slow worker / pipelined body):
-         * lazily disarm in kernel now so epoll_wait will not spin. */
-        epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
+        /* Else: mismatched generation while a live newer client owns fd; ignore without EPOLL_CTL_DEL. */
+      } else {
+        /* Spurious or stale-generation event on an unarmed fd (e.g. slow worker,
+         * pipelined body, or dup'd file description outliving close + fd reuse):
+         * always disarm in kernel now so level-triggered epoll_wait cannot busy-spin. */
+        int rc = epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
         ns->kernel_events[fd] = 0;
         ns->last_io[fd] = Qnil;
+        if (rc == 0 || !retried_del_err) {
+          saw_spurious = 1;
+          if (rc < 0) saw_del_err = 1;
+        }
+      }
+    } else if (fd >= 0) {
+      int rc = epoll_ctl(ns->fd, EPOLL_CTL_DEL, fd, NULL);
+      if (rc == 0 || !retried_del_err) {
         saw_spurious = 1;
+        if (rc < 0) saw_del_err = 1;
       }
     }
 #endif
@@ -801,6 +814,7 @@ retry_epoll:
   }
 #elif defined(PUMA_USE_EPOLL)
   if (count == 0 && saw_spurious && !saw_wakeup) {
+    if (saw_del_err) retried_del_err = 1;
     if (wa.timeout_ms > 0 && deadline_ns > 0) {
       struct timespec now_ts;
       if (clock_gettime(CLOCK_MONOTONIC, &now_ts) == 0) {

@@ -84,7 +84,7 @@ static VALUE global_empty_bin_str;
 
 /* Symbols for read_and_parse return values */
 static VALUE sym_fallback;
-#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)
+#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT) && defined(HAVE_RB_IO_READ_PENDING)
 static VALUE sym_wait_readable;
 static VALUE sym_eof;
 static VALUE sym_conn_reset;
@@ -1174,7 +1174,7 @@ static VALUE HttpParser_execute(VALUE self, VALUE req_hash, VALUE data, VALUE st
   return SIZET2NUM(puma_parser_nread(http));
 }
 
-#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)
+#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT) && defined(HAVE_RB_IO_READ_PENDING)
 static inline int is_plain_socket(VALUE io)
 {
   if (!RB_TYPE_P(io, T_FILE)) return 0;
@@ -1191,6 +1191,10 @@ static inline int is_plain_socket(VALUE io)
 }
 #endif
 
+#if (defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT) && defined(HAVE_RB_IO_READ_PENDING)) || \
+    (defined(HAVE_SYS_SOCKET_H) && defined(HAVE_NETINET_IN_H) && defined(HAVE_ARPA_INET_H)) || \
+    (defined(__linux__) && defined(HAVE_SYS_SOCKET_H) && defined(HAVE_NETINET_IN_H) && \
+     defined(HAVE_NETINET_TCP_H) && defined(TCP_INFO))
 static inline int get_io_fd(VALUE io)
 {
 #ifdef HAVE_RB_IO_CLOSED_P
@@ -1204,6 +1208,7 @@ static inline int get_io_fd(VALUE io)
   return fptr->fd;
 #endif
 }
+#endif
 
 /*
  * call-seq:
@@ -1213,7 +1218,7 @@ static inline int get_io_fd(VALUE io)
  */
 static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
 {
-#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)
+#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT) && defined(HAVE_RB_IO_READ_PENDING)
   puma_http_parser *wrapper = HttpParser_unwrap(self);
   puma_parser *http = &wrapper->parser;
 
@@ -1226,7 +1231,6 @@ static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
     return sym_fallback;
   }
 
-#ifdef HAVE_RB_IO_READ_PENDING
   {
     rb_io_t *fptr;
     GetOpenFile(io, fptr);
@@ -1234,7 +1238,6 @@ static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
       return sym_fallback;
     }
   }
-#endif
 
   if (!wrapper->read_buf) {
     wrapper->read_buf = (char *)xmalloc(PUMA_READ_BUF_INIT_CAP);
@@ -1335,11 +1338,13 @@ static VALUE HttpParser_body(VALUE self)
 }
 
 /* Pre-sized Hash duplication for @proto_env */
+#ifdef HAVE_RB_HASH_NEW_CAPA
 static int dup_env_i(VALUE key, VALUE val, VALUE arg)
 {
   rb_hash_aset(arg, key, val);
   return ST_CONTINUE;
 }
+#endif
 
 static VALUE HttpParser_s_dup_env(VALUE klass, VALUE proto_env)
 {
@@ -1480,7 +1485,7 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   rb_gc_register_mark_object(global_empty_bin_str);
 
   sym_fallback      = ID2SYM(rb_intern("fallback"));
-#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT)
+#if defined(HAVE_SYS_SOCKET_H) && defined(MSG_DONTWAIT) && defined(HAVE_RB_IO_READ_PENDING)
   sym_wait_readable = ID2SYM(rb_intern("wait_readable"));
   sym_eof           = ID2SYM(rb_intern("eof"));
   sym_conn_reset    = ID2SYM(rb_intern("conn_reset"));

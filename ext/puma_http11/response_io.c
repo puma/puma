@@ -227,7 +227,10 @@ static void format_date_header(puma_iobuf *ib, time_t now)
   tm = gmtime_r(&now, &tmbuf);
 #else
   tm = gmtime(&now);
-  if (tm) tmbuf = *tm;
+  if (tm) {
+    tmbuf = *tm;
+    tm = &tmbuf;
+  }
 #endif
   if (!tm) return;
 
