@@ -185,7 +185,9 @@ module Puma
     def req_env_post_parse
       env = @env
 
-      if !@has_parser_flags || (@parser_flags & FLAG_HAS_UNDERSCORE) != 0
+      if !@has_parser_flags ||
+          ((@parser_flags & FLAG_HAS_UNDERSCORE) != 0 &&
+           !@parser.finalize_underscore_headers(env, @allow_underscore_headers))
         to_delete = nil
         to_add = nil
         underscore_headers = nil

@@ -419,4 +419,138 @@ class Http11ParserTest < TestIntegration
     assert_equal original, source.bytes
     assert_equal original, copy.bytes
   end
+
+  def test_incremental_parse_at_all_split_points
+    request = "POST /items/42?a=1&b=2 HTTP/1.1\r\n" \
+              "Host: example.com:8080\r\n" \
+              "Accept-Language: en-US\r\n" \
+              "Accept-Language: fr-FR\r\n" \
+              "X-Custom-One: value-one\r\n" \
+              "X_Api_Key: secret1\r\n" \
+              "X_Api_Key: secret2\r\n" \
+              "Content-Length: 5\r\n\r\nhello"
+
+    expected = {}
+    base_parser = Puma::HttpParser.new
+    base_nread = base_parser.execute(expected, request, 0)
+
+    (1...(request.bytesize - 5)).each do |split_at|
+      parser = Puma::HttpParser.new
+      env = {}
+      buf = request.byteslice(0, split_at).dup
+      nread = parser.execute(env, buf, 0)
+      refute parser.finished?, "should not finish at split #{split_at}"
+      refute parser.error?, "should not error at split #{split_at}"
+
+      buf << request.byteslice(split_at..)
+      nread2 = parser.execute(env, buf, nread)
+
+      assert parser.finished?, "should finish after second read at split #{split_at}"
+      refute parser.error?, "should not error after second read at split #{split_at}"
+      assert_equal base_nread, nread2, "nread mismatch at split #{split_at}"
+      assert_equal expected, env, "env mismatch at split #{split_at}"
+      assert_equal "hello", parser.body, "body mismatch at split #{split_at}"
+    end
+  end
+
+  def test_incremental_parse_many_headers_and_byte_by_byte
+    headers = Array.new(80) { |i| "X-Hdr-#{i}: val-#{i}\r\n" }.join
+    request = "GET /many HTTP/1.1\r\nHost: example.com\r\n#{headers}\r\n"
+
+    parser = Puma::HttpParser.new
+    env = {}
+    first = request.byteslice(0, 300).dup
+    nread = parser.execute(env, first, 0)
+    refute parser.finished?
+
+    first << request.byteslice(300..)
+    nread = parser.execute(env, first, nread)
+    assert parser.finished?
+    assert_equal request.bytesize, nread
+    assert_equal "val-0", env["HTTP_X_HDR_0"]
+    assert_equal "val-79", env["HTTP_X_HDR_79"]
+
+    # Byte-by-byte incremental parse
+    small = "GET /step?x=1 HTTP/1.1\r\nHost: example.com\r\nX-Foo: bar\r\n\r\nbody"
+    parser.reset
+    env2 = {}
+    buf = +""
+    nread = 0
+    small.each_byte do |b|
+      buf << b
+      nread = parser.execute(env2, buf, nread)
+      break if parser.finished?
+    end
+    assert parser.finished?
+    assert_equal "bar", env2["HTTP_X_FOO"]
+    assert_equal "/step", env2["REQUEST_PATH"]
+    assert_equal "x=1", env2["QUERY_STRING"]
+  end
+
+  def test_incremental_parse_errors_on_continuation
+    parser = Puma::HttpParser.new
+    env = {}
+    buf = +"GET / HTTP/1.1\r\nHost: example.com\r\nX-Ok: 1\r\n"
+    nread = parser.execute(env, buf, 0)
+    refute parser.finished?
+
+    # Syntax error (bare LF) in continuation read
+    buf << "Bad-Header: x\nNext: y\r\n\r\n"
+    assert_raises(Puma::HttpParserError) do
+      parser.execute(env, buf, nread)
+    end
+    assert parser.error?
+    refute parser.finished?
+
+    # Duplicate Host header in continuation read
+    parser.reset
+    env = {}
+    buf = +"GET / HTTP/1.1\r\nHost: example.com\r\n"
+    nread = parser.execute(env, buf, 0)
+    buf << "Host: evil.com\r\n\r\n"
+    assert_raises(Puma::HttpParserError) do
+      parser.execute(env, buf, nread)
+    end
+  end
+
+  def test_finalize_underscore_headers
+    parser = Puma::HttpParser.new
+    skip unless parser.respond_to?(:finalize_underscore_headers)
+
+    # Allowed: normalizes non-colliding, preserves hyphenated collision, preserves unmaskable
+    env = {}
+    req = "GET / HTTP/1.1\r\nHost: example.com\r\n" \
+          "X_Api_Key: k1\r\nX_Api_Key: k2\r\n" \
+          "X-Forwarded-For: 1.1.1.1\r\nX_Forwarded_For: 2.2.2.2\r\n" \
+          "Content_Length: 5\r\n\r\n"
+    parser.execute(env, req, 0)
+    GC.compact if GC.respond_to?(:compact)
+
+    assert parser.finalize_underscore_headers(env, true)
+    assert_equal "k1, k2", env["HTTP_X_API_KEY"]
+    refute env.key?("HTTP_X,API,KEY")
+    assert_equal "1.1.1.1", env["HTTP_X_FORWARDED_FOR"]
+    refute env.key?("HTTP_X,FORWARDED,FOR")
+    assert_equal "5", env["HTTP_CONTENT,LENGTH"]
+    refute env.key?("HTTP_CONTENT_LENGTH")
+    assert_equal ["X_API_KEY", "X_FORWARDED_FOR", "CONTENT_LENGTH"], env["puma.underscore_headers"]
+
+    # Disallowed: drops all comma keys including unmaskable, still records puma.underscore_headers
+    parser.reset
+    env = {}
+    parser.execute(env, req, 0)
+    assert parser.finalize_underscore_headers(env, false)
+    refute env.key?("HTTP_X_API_KEY")
+    refute env.key?("HTTP_X,API,KEY")
+    refute env.key?("HTTP_CONTENT,LENGTH")
+    assert_equal "1.1.1.1", env["HTTP_X_FORWARDED_FOR"]
+    assert_equal ["X_API_KEY", "X_FORWARDED_FOR", "CONTENT_LENGTH"], env["puma.underscore_headers"]
+
+    # Overflow (>16 distinct underscored headers) signals fallback to Ruby scan
+    parser.reset
+    env = {}
+    many = Array.new(20) { |i| "X_Under_#{i}: v#{i}\r\n" }.join
+    parser.execute(env, "GET / HTTP/1.1\r\nHost: example.com\r\n#{many}\r\n", 0)
+    refute parser.finalize_underscore_headers(env, true)
+  end
 end

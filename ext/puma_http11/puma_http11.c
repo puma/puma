@@ -46,8 +46,15 @@
 #define PUMA_FLAG_IS_HTTP_10            (1U << 10)
 #define PUMA_FLAG_IS_HEAD               (1U << 11)
 
-#define PUMA_READ_BUF_INIT_CAP 16384
-#define PUMA_FAST_MAX_HEADERS  64
+#define PUMA_READ_BUF_INIT_CAP     16384
+#define PUMA_FAST_MAX_HEADERS      64
+#define PUMA_UNDERSCORE_INLINE_MAX 16
+
+#if defined(HAVE_RB_HASH_NEW_CAPA) && !defined(TRUFFLERUBY)
+#define PUMA_USE_HASH_BULK_INSERT 1
+#else
+#define PUMA_USE_HASH_BULK_INSERT 0
+#endif
 
 typedef struct {
   puma_parser parser; /* MUST be first member for safe cast from puma_parser* */
@@ -58,6 +65,13 @@ typedef struct {
   VALUE cached_host_port;
   VALUE last_read_buf;
   VALUE last_path_val;
+  VALUE underscore_keys[PUMA_UNDERSCORE_INLINE_MAX];
+#if PUMA_USE_HASH_BULK_INSERT
+  VALUE fast_env;
+  uint64_t fast_seen_common_mask;
+  size_t fast_env_size;
+#endif
+  size_t fast_pos;
   const char *last_path_ptr;
   size_t last_path_len;
   char *host_cache;
@@ -65,6 +79,13 @@ typedef struct {
   size_t host_cache_cap;
   char *read_buf;
   size_t read_buf_cap;
+  uint8_t underscore_count;
+  uint8_t underscore_overflow;
+  uint8_t fast_state; /* 0 = idle/ragel, 1 = fast headers in progress */
+#if PUMA_USE_HASH_BULK_INSERT
+  uint8_t fast_env_was_empty;
+  uint8_t fast_has_non_common;
+#endif
 } puma_http_parser;
 
 static VALUE eHttpParserError;
@@ -79,6 +100,9 @@ static VALUE global_server_protocol;
 static VALUE global_request_path;
 static VALUE global_http_host;
 static VALUE global_http_cookie;
+static VALUE global_puma_underscore_headers;
+static VALUE global_http_transfer_comma_encoding;
+static VALUE global_http_content_comma_length;
 
 static VALUE global_empty_bin_str;
 
@@ -210,6 +234,8 @@ static struct common_field common_http_fields[] = {
 # undef ff
 # undef fr
 };
+
+typedef char puma_common_fields_fit_u64[(ARRAY_SIZE(common_http_fields) <= 64) ? 1 : -1];
 
 #define COMMON_HASH_SIZE 256
 #define COMMON_HASH_MASK (COMMON_HASH_SIZE - 1)
@@ -593,21 +619,8 @@ static void inspect_connection_value(puma_http_parser *wrapper, const char *val,
   }
 }
 
-static void update_host_cache(puma_http_parser *wrapper, const char *value, size_t vlen)
+static void update_host_cache_slow(puma_http_parser *wrapper, const char *value, size_t vlen)
 {
-  if (vlen == 0) {
-    wrapper->host_name = global_empty_bin_str;
-    wrapper->host_port = Qnil;
-    return;
-  }
-
-  if (wrapper->host_cache && vlen == wrapper->host_cache_len &&
-      memcmp(value, wrapper->host_cache, vlen) == 0) {
-    wrapper->host_name = wrapper->cached_host_name;
-    wrapper->host_port = wrapper->cached_host_port;
-    return;
-  }
-
   size_t name_len = 0, port_off = 0, port_len = 0;
   int has_colon = 0;
   if (!validate_and_split_host(value, vlen, &name_len, &has_colon, &port_off, &port_len)) {
@@ -637,16 +650,51 @@ static void update_host_cache(puma_http_parser *wrapper, const char *value, size
   }
 }
 
-static void http_field(puma_parser *hp, const char *field, size_t flen,
-                       const char *value, size_t vlen)
+static inline void update_host_cache(puma_http_parser *wrapper, const char *value, size_t vlen)
 {
-  puma_http_parser *wrapper = (puma_http_parser *)hp;
+  if (vlen == 0) {
+    wrapper->host_name = global_empty_bin_str;
+    wrapper->host_port = Qnil;
+    return;
+  }
+
+  if (wrapper->host_cache && vlen == wrapper->host_cache_len &&
+      memcmp(value, wrapper->host_cache, vlen) == 0) {
+    wrapper->host_name = wrapper->cached_host_name;
+    wrapper->host_port = wrapper->cached_host_port;
+    return;
+  }
+
+  update_host_cache_slow(wrapper, value, vlen);
+}
+
+static inline void record_underscore_key(puma_http_parser *wrapper, VALUE f)
+{
+  if (wrapper->underscore_count < PUMA_UNDERSCORE_INLINE_MAX) {
+    wrapper->underscore_keys[wrapper->underscore_count++] = f;
+  } else {
+    wrapper->underscore_overflow = 1;
+  }
+}
+
+static inline int is_unmaskable_header(VALUE k, const char *kptr, size_t klen)
+{
+  if (k == global_http_transfer_comma_encoding || k == global_http_content_comma_length) {
+    return 1;
+  }
+  return (klen == 22 && memcmp(kptr, "HTTP_TRANSFER,ENCODING", 22) == 0) ||
+         (klen == 19 && memcmp(kptr, "HTTP_CONTENT,LENGTH", 19) == 0);
+}
+
+static inline void http_field_body(puma_http_parser *wrapper,
+                                   const char *field, size_t flen,
+                                   const char *value, size_t vlen)
+{
+  puma_parser *hp = &wrapper->parser;
   VALUE f = Qnil;
   VALUE v;
   uint32_t flag_bit = 0;
-
-  VALIDATE_MAX_LENGTH(flen, FIELD_NAME);
-  VALIDATE_MAX_LENGTH(vlen, FIELD_VALUE);
+  int has_underscore = 0;
 
   const struct common_field *cf = find_common_field(field, flen);
   if (cf != NULL) {
@@ -663,9 +711,12 @@ static void http_field(puma_parser *hp, const char *field, size_t flen,
     for (i = 0; i < flen; i++) {
       char c = snake_upcase_table[(unsigned char)field[i]];
       if (c == ',') {
-        wrapper->flags |= PUMA_FLAG_HAS_UNDERSCORE;
+        has_underscore = 1;
       }
       name[i] = c;
+    }
+    if (has_underscore) {
+      wrapper->flags |= PUMA_FLAG_HAS_UNDERSCORE;
     }
 
     f = rb_enc_interned_str(stack_buf, (long)new_size, rb_utf8_encoding());
@@ -692,12 +743,23 @@ static void http_field(puma_parser *hp, const char *field, size_t flen,
   }
 
   if (v == Qundef) {
+    if (has_underscore) {
+      record_underscore_key(wrapper, f);
+    }
     v = rb_str_new(value, (long)vlen);
     rb_hash_aset(hp->request, f, v);
   } else {
     rb_str_cat(v, f == global_http_cookie ? "; " : ", ", 2);
     rb_str_cat(v, value, (long)vlen);
   }
+}
+
+static void http_field(puma_parser *hp, const char *field, size_t flen,
+                       const char *value, size_t vlen)
+{
+  VALIDATE_MAX_LENGTH(flen, FIELD_NAME);
+  VALIDATE_MAX_LENGTH(vlen, FIELD_VALUE);
+  http_field_body((puma_http_parser *)hp, field, flen, value, vlen);
 }
 
 static void request_method(puma_parser *hp, const char *at, size_t length)
@@ -794,15 +856,156 @@ struct parsed_header {
 };
 
 enum fast_parse_status {
-  FP_INCOMPLETE = 0,
-  FP_COMPLETE   = 1,
-  FP_NEED_RAGEL = 2,
-  FP_ERROR      = 3
+  FP_INCOMPLETE        = 0,
+  FP_COMPLETE          = 1,
+  FP_NEED_RAGEL        = 2,
+  FP_ERROR             = 3,
+  FP_PARTIAL_COMMITTED = 4
 };
+
+#if PUMA_USE_HASH_BULK_INSERT
+static void commit_fast_batch_bulk(puma_http_parser *wrapper,
+                                   VALUE *kv, size_t nkv,
+                                   const struct parsed_header *hdrs, size_t nhdrs)
+{
+  puma_parser *hp = &wrapper->parser;
+  uint64_t prev_common_mask = wrapper->fast_seen_common_mask;
+  uint64_t batch_common_mask = 0;
+  uint8_t common_kv_pos[64];
+  uint8_t nc_ht[128];
+  int nc_inited = 0;
+  uint8_t batch_has_non_common = 0;
+
+  for (size_t i = 0; i < nhdrs; i++) {
+    const char *field = hdrs[i].name;
+    size_t flen = hdrs[i].nlen;
+    const char *value = hdrs[i].val;
+    size_t vlen = hdrs[i].vlen;
+
+    if (vlen > 0) {
+      if (is_ows(value[vlen - 1])) {
+        do { vlen--; } while (vlen > 0 && is_ows(value[vlen - 1]));
+      }
+      if (vlen > 0 && is_ows(value[0])) {
+        do { vlen--; value++; } while (vlen > 0 && is_ows(value[0]));
+      }
+    }
+
+    const struct common_field *cf = find_common_field(field, flen);
+    if (cf != NULL) {
+      size_t idx = (size_t)(cf - common_http_fields);
+      uint64_t bit = 1ULL << idx;
+      VALUE f = cf->value;
+      uint32_t flag_bit = cf->flag_bit;
+      wrapper->flags |= flag_bit;
+
+      if (!((prev_common_mask | batch_common_mask) & bit)) {
+        if (f == global_http_host) {
+          update_host_cache(wrapper, value, vlen);
+        } else if (flag_bit == PUMA_FLAG_HAS_CONNECTION) {
+          inspect_connection_value(wrapper, value, vlen, 0);
+        }
+        batch_common_mask |= bit;
+        common_kv_pos[idx] = (uint8_t)nkv;
+        kv[nkv] = f;
+        kv[nkv + 1] = rb_str_new(value, (long)vlen);
+        nkv += 2;
+      } else if (f == global_http_host) {
+        rb_raise(eHttpParserError, "Invalid Host header");
+      } else {
+        if (flag_bit == PUMA_FLAG_HAS_CONNECTION) {
+          inspect_connection_value(wrapper, value, vlen, 1);
+        }
+        VALUE existing;
+        if (batch_common_mask & bit) {
+          existing = kv[common_kv_pos[idx] + 1];
+        } else {
+          existing = rb_hash_lookup2(hp->request, f, Qundef);
+          if (existing == Qundef) {
+            batch_common_mask |= bit;
+            common_kv_pos[idx] = (uint8_t)nkv;
+            kv[nkv] = f;
+            kv[nkv + 1] = rb_str_new(value, (long)vlen);
+            nkv += 2;
+            continue;
+          }
+        }
+        rb_str_cat(existing, f == global_http_cookie ? "; " : ", ", 2);
+        rb_str_cat(existing, value, (long)vlen);
+      }
+    } else {
+      char stack_buf[HTTP_PREFIX_LEN + 256 + 1];
+      size_t new_size = HTTP_PREFIX_LEN + flen;
+      char *name = stack_buf + HTTP_PREFIX_LEN;
+      int has_underscore = 0;
+
+      memcpy(stack_buf, HTTP_PREFIX, HTTP_PREFIX_LEN);
+      for (size_t j = 0; j < flen; j++) {
+        char c = snake_upcase_table[(unsigned char)field[j]];
+        if (c == ',') {
+          has_underscore = 1;
+        }
+        name[j] = c;
+      }
+      if (has_underscore) {
+        wrapper->flags |= PUMA_FLAG_HAS_UNDERSCORE;
+      }
+
+      VALUE f = rb_enc_interned_str(stack_buf, (long)new_size, rb_utf8_encoding());
+
+      if (wrapper->fast_has_non_common) {
+        VALUE existing = rb_hash_lookup2(hp->request, f, Qundef);
+        if (existing != Qundef) {
+          rb_str_cat(existing, ", ", 2);
+          rb_str_cat(existing, value, (long)vlen);
+          continue;
+        }
+      }
+
+      if (!nc_inited) {
+        memset(nc_ht, 0xFF, sizeof(nc_ht));
+        nc_inited = 1;
+      }
+
+      uint32_t slot = (uint32_t)(((uintptr_t)f >> 4) & 127U);
+      for (;;) {
+        uint8_t pos = nc_ht[slot];
+        if (pos == 0xFF) {
+          if (has_underscore) {
+            record_underscore_key(wrapper, f);
+          }
+          nc_ht[slot] = (uint8_t)nkv;
+          kv[nkv] = f;
+          kv[nkv + 1] = rb_str_new(value, (long)vlen);
+          nkv += 2;
+          batch_has_non_common = 1;
+          break;
+        }
+        if (kv[pos] == f) {
+          VALUE existing = kv[pos + 1];
+          rb_str_cat(existing, ", ", 2);
+          rb_str_cat(existing, value, (long)vlen);
+          break;
+        }
+        slot = (slot + 1U) & 127U;
+      }
+    }
+  }
+
+  if (nkv > 0) {
+    rb_hash_bulk_insert((long)nkv, kv, hp->request);
+  }
+  wrapper->fast_seen_common_mask = prev_common_mask | batch_common_mask;
+  if (batch_has_non_common) {
+    wrapper->fast_has_non_common = 1;
+  }
+}
+#endif
 
 static enum fast_parse_status fast_parse_request(puma_http_parser *wrapper,
                                                  const char *data, size_t len,
-                                                 int raise_on_host_err)
+                                                 int raise_on_host_err,
+                                                 int allow_partial)
 {
   const char *p = data;
   const char *pe = data + len;
@@ -811,13 +1014,26 @@ static enum fast_parse_status fast_parse_request(puma_http_parser *wrapper,
 
   /* 1. Method: 1..20 valid method chars followed by ' ' */
   const char *method_start = p;
-  while (p < pe && method_char_table[(unsigned char)*p]) {
-    p++;
+  size_t method_len;
+  uint32_t req_flags = 0;
+  if (len >= 4 && memcmp(p, "GET ", 4) == 0) {
+    method_len = 3;
+    p += 4;
+  } else if (len >= 5 && memcmp(p, "POST ", 5) == 0) {
+    method_len = 4;
+    p += 5;
+  } else {
+    while (p < pe && method_char_table[(unsigned char)*p]) {
+      p++;
+    }
+    method_len = (size_t)(p - method_start);
+    if (p == pe) return method_len <= 20 ? FP_INCOMPLETE : FP_ERROR;
+    if (method_len == 0 || method_len > 20 || *p != ' ') return FP_ERROR;
+    if (method_len == 4 && memcmp(method_start, "HEAD", 4) == 0) {
+      req_flags |= PUMA_FLAG_IS_HEAD;
+    }
+    p++; /* skip ' ' */
   }
-  size_t method_len = (size_t)(p - method_start);
-  if (p == pe) return method_len <= 20 ? FP_INCOMPLETE : FP_ERROR;
-  if (method_len == 0 || method_len > 20 || *p != ' ') return FP_ERROR;
-  p++; /* skip ' ' */
 
   /* 2. Request-URI: origin-form starting with '/' */
   if (p == pe) return FP_INCOMPLETE;
@@ -831,32 +1047,40 @@ static enum fast_parse_status fast_parse_request(puma_http_parser *wrapper,
   }
 
   const char *uri_start = p;
-  while (p < pe && path_char_table[(unsigned char)*p]) {
-    p++;
-  }
-  if (p == pe) return FP_INCOMPLETE;
-
-  const char *path_end = p;
+  const char *path_end;
   const char *query_start = NULL;
   const char *query_end = NULL;
+  const char *uri_end;
 
-  if (*p == '?') {
-    p++;
-    query_start = p;
-    while (p < pe && query_char_table[(unsigned char)*p]) {
+  if (p + 1 < pe && p[1] == ' ') {
+    path_end = p + 1;
+    uri_end = p + 1;
+    p += 2;
+  } else {
+    while (p < pe && path_char_table[(unsigned char)*p]) {
       p++;
     }
     if (p == pe) return FP_INCOMPLETE;
-    query_end = p;
-  }
 
-  if (*p != ' ') {
-    /* High byte (>= 0x80) needs Ragel + validate_ascii for exact error message */
-    if ((unsigned char)*p >= 0x80) return FP_NEED_RAGEL;
-    return FP_ERROR;
+    path_end = p;
+    if (*p == '?') {
+      p++;
+      query_start = p;
+      while (p < pe && query_char_table[(unsigned char)*p]) {
+        p++;
+      }
+      if (p == pe) return FP_INCOMPLETE;
+      query_end = p;
+    }
+
+    if (*p != ' ') {
+      /* High byte (>= 0x80) needs Ragel + validate_ascii for exact error message */
+      if ((unsigned char)*p >= 0x80) return FP_NEED_RAGEL;
+      return FP_ERROR;
+    }
+    uri_end = p;
+    p++; /* skip ' ' */
   }
-  const char *uri_end = p;
-  p++; /* skip ' ' */
 
   /* Check URI / path / query limits before committing */
   size_t uri_len = (size_t)(uri_end - uri_start);
@@ -889,24 +1113,39 @@ static enum fast_parse_status fast_parse_request(puma_http_parser *wrapper,
     return FP_INCOMPLETE;
   }
 
-  if (memcmp(p, "HTTP/", 5) != 0 ||
-      p[5] < '0' || p[5] > '9' || p[6] != '.' ||
-      p[7] < '0' || p[7] > '9' ||
-      p[8] != '\r' || p[9] != '\n') {
+  const char *proto_start = p;
+  if (memcmp(p, "HTTP/1.1\r\n", 10) == 0) {
+    req_flags |= PUMA_FLAG_IS_HTTP_11;
+  } else if (memcmp(p, "HTTP/1.0\r\n", 10) == 0) {
+    req_flags |= PUMA_FLAG_IS_HTTP_10;
+  } else if (memcmp(p, "HTTP/", 5) != 0 ||
+             p[5] < '0' || p[5] > '9' || p[6] != '.' ||
+             p[7] < '0' || p[7] > '9' ||
+             p[8] != '\r' || p[9] != '\n') {
     return FP_ERROR;
   }
-  const char *proto_start = p;
   p += 10;
 
   /* 4. Headers loop */
   struct parsed_header hdrs[PUMA_FAST_MAX_HEADERS];
   size_t nhdrs = 0;
   int seen_host = 0;
+  int incomplete = 0;
+  const char *resume_ptr = p;
 
   for (;;) {
-    if (p == pe) return FP_INCOMPLETE;
+    const char *line_start = p;
+    if (p == pe) {
+      incomplete = 1;
+      resume_ptr = line_start;
+      break;
+    }
     if (*p == '\r') {
-      if (p + 1 == pe) return FP_INCOMPLETE;
+      if (p + 1 == pe) {
+        incomplete = 1;
+        resume_ptr = line_start;
+        break;
+      }
       if (p[1] != '\n') return FP_ERROR;
       p += 2;
       break;
@@ -920,14 +1159,22 @@ static enum fast_parse_status fast_parse_request(puma_http_parser *wrapper,
     while (p < pe && token_char_table[(unsigned char)*p]) {
       p++;
     }
-    if (p == pe) return FP_INCOMPLETE;
+    if (p == pe) {
+      incomplete = 1;
+      resume_ptr = line_start;
+      break;
+    }
     size_t flen = (size_t)(p - fname_start);
     if (flen == 0 || *p != ':') return FP_ERROR;
     if (flen > MAX_FIELD_NAME_LENGTH) return FP_NEED_RAGEL;
     p++; /* skip ':' */
 
     while (p < pe && *p == ' ') p++;
-    if (p == pe) return FP_INCOMPLETE;
+    if (p == pe) {
+      incomplete = 1;
+      resume_ptr = line_start;
+      break;
+    }
 
     const char *fval_start = p;
     /* SWAR 8-byte scan for printable ASCII 0x20..0x7E */
@@ -947,9 +1194,17 @@ static enum fast_parse_status fast_parse_request(puma_http_parser *wrapper,
       if ((c < 0x20 && c != '\t') || c == 0x7F) return FP_ERROR;
       p++;
     }
-    if (p == pe) return FP_INCOMPLETE;
+    if (p == pe) {
+      incomplete = 1;
+      resume_ptr = line_start;
+      break;
+    }
     const char *fval_end = p;
-    if (p + 1 == pe) return FP_INCOMPLETE;
+    if (p + 1 == pe) {
+      incomplete = 1;
+      resume_ptr = line_start;
+      break;
+    }
     if (p[1] != '\n') return FP_ERROR;
     p += 2;
 
@@ -981,40 +1236,263 @@ static enum fast_parse_status fast_parse_request(puma_http_parser *wrapper,
     nhdrs++;
   }
 
-  size_t parsed_bytes = (size_t)(p - data);
-  if (parsed_bytes > MAX_HEADER_LENGTH) {
-    return FP_NEED_RAGEL;
+  if (incomplete) {
+    if (!allow_partial || len > MAX_HEADER_LENGTH) {
+      return FP_INCOMPLETE;
+    }
+  } else {
+    size_t parsed_bytes = (size_t)(p - data);
+    if (parsed_bytes > MAX_HEADER_LENGTH) {
+      return FP_NEED_RAGEL;
+    }
   }
 
   /* Phase 2: Commit parsed request to hp->request */
   puma_parser *hp = &wrapper->parser;
-  request_method(hp, method_start, method_len);
-  request_path(hp, uri_start, path_len);
-  if (query_start) {
-    query_string(hp, query_start, query_len);
-  }
-  /* Already verified ASCII in Phase 1, skip rescanning URI */
-  {
-    VALUE uval;
-    if (!query_start && uri_len > 23 && !NIL_P(wrapper->last_path_val)) {
-      uval = rb_str_new_shared(wrapper->last_path_val);
-    } else {
-      uval = rb_str_new(uri_start, (long)uri_len);
+  wrapper->flags |= req_flags;
+
+#if PUMA_USE_HASH_BULK_INSERT
+  if (RB_TYPE_P(hp->request, T_HASH) && RHASH_EMPTY_P(hp->request)) {
+    VALUE kv[2 * (5 + PUMA_FAST_MAX_HEADERS)];
+    size_t nkv = 0;
+
+    kv[nkv++] = global_request_method;
+    kv[nkv++] = rb_str_new(method_start, (long)method_len);
+
+    VALUE path_val = rb_str_new(uri_start, (long)path_len);
+    kv[nkv++] = global_request_path;
+    kv[nkv++] = path_val;
+
+    if (query_start) {
+      kv[nkv++] = global_query_string;
+      kv[nkv++] = rb_str_new(query_start, (long)query_len);
     }
+
+    kv[nkv++] = global_request_uri;
+    if (!query_start && uri_len > 23) {
+      kv[nkv++] = rb_str_new_shared(path_val);
+    } else {
+      kv[nkv++] = rb_str_new(uri_start, (long)uri_len);
+    }
+
+    kv[nkv++] = global_server_protocol;
+    kv[nkv++] = rb_str_new(proto_start, 8);
+
+    commit_fast_batch_bulk(wrapper, kv, nkv, hdrs, nhdrs);
+
+    if (incomplete) {
+      wrapper->fast_state = 1;
+      wrapper->fast_pos = (size_t)(resume_ptr - data);
+      wrapper->fast_env = hp->request;
+      wrapper->fast_env_size = (size_t)RHASH_SIZE(hp->request);
+      wrapper->fast_env_was_empty = 1;
+      hp->nread = len;
+      hp->cs = 2; /* in progress: neither error (0) nor finished (>= 44) */
+      return FP_PARTIAL_COMMITTED;
+    }
+  } else
+#endif
+  {
+    rb_hash_aset(hp->request, global_request_method, rb_str_new(method_start, (long)method_len));
+    VALUE path_val = rb_str_new(uri_start, (long)path_len);
+    rb_hash_aset(hp->request, global_request_path, path_val);
+    if (query_start) {
+      rb_hash_aset(hp->request, global_query_string, rb_str_new(query_start, (long)query_len));
+    }
+    VALUE uval = (!query_start && uri_len > 23) ? rb_str_new_shared(path_val) : rb_str_new(uri_start, (long)uri_len);
     rb_hash_aset(hp->request, global_request_uri, uval);
-  }
-  server_protocol(hp, proto_start, 8);
+    rb_hash_aset(hp->request, global_server_protocol, rb_str_new(proto_start, 8));
 
-  for (size_t i = 0; i < nhdrs; i++) {
-    http_field(hp, hdrs[i].name, hdrs[i].nlen, hdrs[i].val, hdrs[i].vlen);
+    for (size_t i = 0; i < nhdrs; i++) {
+      http_field_body(wrapper, hdrs[i].name, hdrs[i].nlen, hdrs[i].val, hdrs[i].vlen);
+    }
+
+    if (incomplete) {
+      wrapper->fast_state = 1;
+      wrapper->fast_pos = (size_t)(resume_ptr - data);
+      hp->nread = len;
+      hp->cs = 2; /* in progress: neither error (0) nor finished (>= 44) */
+      return FP_PARTIAL_COMMITTED;
+    }
   }
 
+  size_t parsed_bytes = (size_t)(p - data);
   hp->body_start = parsed_bytes;
   hp->nread = parsed_bytes;
   hp->cs = 44; /* puma_parser_first_final */
   header_done(hp, p, (size_t)(pe - p));
 
   return FP_COMPLETE;
+}
+
+static size_t fast_parse_headers_continue(puma_http_parser *wrapper,
+                                          const char *data, size_t len)
+{
+  puma_parser *hp = &wrapper->parser;
+  const char *p = data + wrapper->fast_pos;
+  const char *pe = data + len;
+
+  /* Clear fast_state up front so any exception leaves parser cleanly out of fast continuation */
+  wrapper->fast_state = 0;
+
+  struct parsed_header hdrs[PUMA_FAST_MAX_HEADERS];
+  size_t nhdrs = 0;
+  int complete = 0;
+  const char *resume_ptr = p;
+
+#if PUMA_USE_HASH_BULK_INSERT
+  int use_bulk = wrapper->fast_env_was_empty &&
+                 RB_TYPE_P(hp->request, T_HASH) &&
+                 hp->request == wrapper->fast_env &&
+                 (size_t)RHASH_SIZE(hp->request) == wrapper->fast_env_size;
+  if (!use_bulk) {
+    wrapper->fast_env_was_empty = 0;
+  }
+#endif
+
+  for (;;) {
+    const char *line_start = p;
+    if (p == pe) {
+      resume_ptr = line_start;
+      break;
+    }
+    if (*p == '\r') {
+      if (p + 1 == pe) {
+        resume_ptr = line_start;
+        break;
+      }
+      if (p[1] != '\n') {
+        hp->cs = 0;
+        wrapper->fast_state = 0;
+        rb_raise(eHttpParserError, "%s", "Invalid HTTP format, parsing fails. Are you trying to open an SSL connection to a non-SSL Puma?");
+      }
+      p += 2;
+      complete = 1;
+      break;
+    }
+
+    const char *fname_start = p;
+    while (p < pe && token_char_table[(unsigned char)*p]) {
+      p++;
+    }
+    if (p == pe) {
+      resume_ptr = line_start;
+      break;
+    }
+    size_t flen = (size_t)(p - fname_start);
+    if (flen == 0 || *p != ':') {
+      hp->cs = 0;
+      wrapper->fast_state = 0;
+      rb_raise(eHttpParserError, "%s", "Invalid HTTP format, parsing fails. Are you trying to open an SSL connection to a non-SSL Puma?");
+    }
+    if (flen > MAX_FIELD_NAME_LENGTH) {
+      wrapper->fast_state = 0;
+      VALIDATE_MAX_LENGTH(flen, FIELD_NAME);
+    }
+    p++; /* skip ':' */
+
+    while (p < pe && *p == ' ') p++;
+    if (p == pe) {
+      resume_ptr = line_start;
+      break;
+    }
+
+    const char *fval_start = p;
+    while ((size_t)(pe - p) >= 8) {
+      uint64_t w;
+      memcpy(&w, p, 8);
+      if (((w & 0x8080808080808080ULL) |
+           ((w - 0x2020202020202020ULL) & ~w & 0x8080808080808080ULL) |
+           ((w + 0x0101010101010101ULL) & 0x8080808080808080ULL)) != 0) {
+        break;
+      }
+      p += 8;
+    }
+    while (p < pe) {
+      unsigned char c = (unsigned char)*p;
+      if (c == '\r') break;
+      if ((c < 0x20 && c != '\t') || c == 0x7F) {
+        hp->cs = 0;
+        wrapper->fast_state = 0;
+        rb_raise(eHttpParserError, "%s", "Invalid HTTP format, parsing fails. Are you trying to open an SSL connection to a non-SSL Puma?");
+      }
+      p++;
+    }
+    if (p == pe) {
+      resume_ptr = line_start;
+      break;
+    }
+    const char *fval_end = p;
+    if (p + 1 == pe) {
+      resume_ptr = line_start;
+      break;
+    }
+    if (p[1] != '\n') {
+      hp->cs = 0;
+      wrapper->fast_state = 0;
+      rb_raise(eHttpParserError, "%s", "Invalid HTTP format, parsing fails. Are you trying to open an SSL connection to a non-SSL Puma?");
+    }
+    p += 2;
+
+    size_t vlen = (size_t)(fval_end - fval_start);
+    if (vlen > MAX_FIELD_VALUE_LENGTH) {
+      wrapper->fast_state = 0;
+      VALIDATE_MAX_LENGTH(vlen, FIELD_VALUE);
+    }
+
+    hdrs[nhdrs].name = fname_start;
+    hdrs[nhdrs].nlen = flen;
+    hdrs[nhdrs].val = fval_start;
+    hdrs[nhdrs].vlen = vlen;
+    nhdrs++;
+
+    if (nhdrs == PUMA_FAST_MAX_HEADERS) {
+#if PUMA_USE_HASH_BULK_INSERT
+      if (use_bulk) {
+        VALUE kv[2 * PUMA_FAST_MAX_HEADERS];
+        commit_fast_batch_bulk(wrapper, kv, 0, hdrs, nhdrs);
+        wrapper->fast_env_size = (size_t)RHASH_SIZE(hp->request);
+      } else
+#endif
+      {
+        for (size_t i = 0; i < nhdrs; i++) {
+          http_field_body(wrapper, hdrs[i].name, hdrs[i].nlen, hdrs[i].val, hdrs[i].vlen);
+        }
+      }
+      nhdrs = 0;
+    }
+  }
+
+  if (nhdrs > 0) {
+#if PUMA_USE_HASH_BULK_INSERT
+    if (use_bulk) {
+      VALUE kv[2 * PUMA_FAST_MAX_HEADERS];
+      commit_fast_batch_bulk(wrapper, kv, 0, hdrs, nhdrs);
+      wrapper->fast_env_size = (size_t)RHASH_SIZE(hp->request);
+    } else
+#endif
+    {
+      for (size_t i = 0; i < nhdrs; i++) {
+        http_field_body(wrapper, hdrs[i].name, hdrs[i].nlen, hdrs[i].val, hdrs[i].vlen);
+      }
+    }
+  }
+
+  if (complete) {
+    size_t parsed_bytes = (size_t)(p - data);
+    hp->nread = parsed_bytes;
+    VALIDATE_MAX_LENGTH(parsed_bytes, HEADER);
+    hp->body_start = parsed_bytes;
+    hp->cs = 44; /* puma_parser_first_final */
+    header_done(hp, p, (size_t)(pe - p));
+    return parsed_bytes;
+  }
+
+  wrapper->fast_pos = (size_t)(resume_ptr - data);
+  hp->nread = len;
+  VALIDATE_MAX_LENGTH(len, HEADER);
+  wrapper->fast_state = 1;
+  return len;
 }
 
 static void HttpParser_mark(void *ptr)
@@ -1028,6 +1506,12 @@ static void HttpParser_mark(void *ptr)
   rb_gc_mark_movable(wrapper->cached_host_port);
   rb_gc_mark_movable(wrapper->last_read_buf);
   rb_gc_mark_movable(wrapper->last_path_val);
+#if PUMA_USE_HASH_BULK_INSERT
+  rb_gc_mark_movable(wrapper->fast_env);
+#endif
+  for (uint8_t i = 0; i < wrapper->underscore_count; i++) {
+    rb_gc_mark_movable(wrapper->underscore_keys[i]);
+  }
 }
 
 static void HttpParser_free(void *ptr)
@@ -1061,6 +1545,12 @@ static void HttpParser_compact(void *ptr)
   wrapper->cached_host_port = rb_gc_location(wrapper->cached_host_port);
   wrapper->last_read_buf = rb_gc_location(wrapper->last_read_buf);
   wrapper->last_path_val = rb_gc_location(wrapper->last_path_val);
+#if PUMA_USE_HASH_BULK_INSERT
+  wrapper->fast_env = rb_gc_location(wrapper->fast_env);
+#endif
+  for (uint8_t i = 0; i < wrapper->underscore_count; i++) {
+    wrapper->underscore_keys[i] = rb_gc_location(wrapper->underscore_keys[i]);
+  }
 }
 
 static const rb_data_type_t HttpParser_data_type = {
@@ -1076,9 +1566,17 @@ static const rb_data_type_t HttpParser_data_type = {
 
 static inline void reset_wrapper_state(puma_http_parser *wrapper)
 {
-  puma_parser_init(&wrapper->parser);
-  wrapper->parser.request = Qnil;
-  wrapper->parser.body = global_empty_bin_str;
+  puma_parser *hp = &wrapper->parser;
+  hp->cs = 1;
+  hp->body_start = 0;
+  hp->content_len = 0;
+  hp->mark = 0;
+  hp->nread = 0;
+  hp->field_len = 0;
+  hp->field_start = 0;
+  hp->query_start = 0;
+  hp->request = Qnil;
+  hp->body = global_empty_bin_str;
   wrapper->flags = 0;
   wrapper->host_name = Qnil;
   wrapper->host_port = Qnil;
@@ -1086,6 +1584,17 @@ static inline void reset_wrapper_state(puma_http_parser *wrapper)
   wrapper->last_path_val = Qnil;
   wrapper->last_path_ptr = NULL;
   wrapper->last_path_len = 0;
+  wrapper->underscore_count = 0;
+  wrapper->underscore_overflow = 0;
+  wrapper->fast_pos = 0;
+  wrapper->fast_state = 0;
+#if PUMA_USE_HASH_BULK_INSERT
+  wrapper->fast_env = Qnil;
+  wrapper->fast_seen_common_mask = 0;
+  wrapper->fast_env_size = 0;
+  wrapper->fast_env_was_empty = 0;
+  wrapper->fast_has_non_common = 0;
+#endif
 }
 
 static VALUE HttpParser_alloc(VALUE klass)
@@ -1153,10 +1662,18 @@ static VALUE HttpParser_execute(VALUE self, VALUE req_hash, VALUE data, VALUE st
 
   http->request = req_hash;
 
-  /* Fast complete-request path when starting fresh at offset 0 */
+  /* Fast incremental header continuation */
+  if (wrapper->fast_state == 1 && from >= 0 && (size_t)from == http->nread &&
+      wrapper->fast_pos <= (size_t)dlen) {
+    size_t nread = fast_parse_headers_continue(wrapper, dptr, (size_t)dlen);
+    RB_GC_GUARD(data);
+    return SIZET2NUM(nread);
+  }
+
+  /* Fast complete/partial-request path when starting fresh at offset 0 */
   if (from == 0 && http->cs == 1) {
-    enum fast_parse_status st = fast_parse_request(wrapper, dptr, (size_t)dlen, 1);
-    if (st == FP_COMPLETE) {
+    enum fast_parse_status st = fast_parse_request(wrapper, dptr, (size_t)dlen, 1, 1);
+    if (st == FP_COMPLETE || st == FP_PARTIAL_COMMITTED) {
       RB_GC_GUARD(data);
       return SIZET2NUM(puma_parser_nread(http));
     }
@@ -1265,7 +1782,7 @@ static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
   }
 
   http->request = req_hash;
-  enum fast_parse_status st = fast_parse_request(wrapper, wrapper->read_buf, (size_t)n, 0);
+  enum fast_parse_status st = fast_parse_request(wrapper, wrapper->read_buf, (size_t)n, 0, 0);
 
   if (st == FP_COMPLETE) {
     return Qtrue;
@@ -1287,6 +1804,89 @@ static VALUE HttpParser_read_and_parse(VALUE self, VALUE io, VALUE req_hash)
   (void)self; (void)io; (void)req_hash;
   return sym_fallback;
 #endif
+}
+
+static VALUE HttpParser_finalize_underscore_headers(VALUE self, VALUE env, VALUE allow_underscore_val)
+{
+  puma_http_parser *wrapper = HttpParser_unwrap(self);
+  if (wrapper->underscore_overflow || !RB_TYPE_P(env, T_HASH)) {
+    return Qfalse;
+  }
+
+  uint8_t count = wrapper->underscore_count;
+  if (count == 0) {
+    return Qtrue;
+  }
+
+  int allow_underscore = RTEST(allow_underscore_val);
+  VALUE underscore_headers = Qnil;
+  VALUE del_keys[PUMA_UNDERSCORE_INLINE_MAX];
+  VALUE add_keys[PUMA_UNDERSCORE_INLINE_MAX];
+  VALUE add_vals[PUMA_UNDERSCORE_INLINE_MAX];
+  uint8_t del_count = 0;
+  uint8_t add_count = 0;
+
+  for (uint8_t i = 0; i < count; i++) {
+    VALUE k = wrapper->underscore_keys[i];
+    VALUE v = rb_hash_lookup2(env, k, Qundef);
+    if (v == Qundef) continue;
+    if (!RB_TYPE_P(k, T_STRING)) return Qfalse;
+
+    const char *kptr = RSTRING_PTR(k);
+    size_t klen = (size_t)RSTRING_LEN(k);
+    if (klen < HTTP_PREFIX_LEN || klen > HTTP_PREFIX_LEN + 256 ||
+        memcmp(kptr, HTTP_PREFIX, HTTP_PREFIX_LEN) != 0) {
+      return Qfalse;
+    }
+
+    size_t hdr_len = klen - HTTP_PREFIX_LEN;
+    char hdr_buf[256];
+    for (size_t j = 0; j < hdr_len; j++) {
+      char c = kptr[HTTP_PREFIX_LEN + j];
+      if (c == '_') c = '-';
+      else if (c == ',') c = '_';
+      hdr_buf[j] = c;
+    }
+
+    if (NIL_P(underscore_headers)) {
+      underscore_headers = rb_ary_new_capa(count);
+    }
+    rb_ary_push(underscore_headers, rb_utf8_str_new(hdr_buf, (long)hdr_len));
+
+    if (allow_underscore && is_unmaskable_header(k, kptr, klen)) {
+      continue;
+    }
+
+    del_keys[del_count++] = k;
+    if (!allow_underscore) {
+      continue;
+    }
+
+    char new_k_buf[HTTP_PREFIX_LEN + 256];
+    for (size_t j = 0; j < klen; j++) {
+      char c = kptr[j];
+      new_k_buf[j] = (c == ',') ? '_' : c;
+    }
+    VALUE new_k = rb_enc_interned_str(new_k_buf, (long)klen, rb_utf8_encoding());
+    if (rb_hash_lookup2(env, new_k, Qundef) == Qundef) {
+      add_keys[add_count] = new_k;
+      add_vals[add_count] = v;
+      add_count++;
+    }
+  }
+
+  if (!NIL_P(underscore_headers)) {
+    rb_hash_aset(env, global_puma_underscore_headers, underscore_headers);
+  }
+  for (uint8_t i = 0; i < del_count; i++) {
+    rb_hash_delete(env, del_keys[i]);
+  }
+  for (uint8_t i = 0; i < add_count; i++) {
+    rb_hash_aset(env, add_keys[i], add_vals[i]);
+  }
+  RB_GC_GUARD(underscore_headers);
+
+  return Qtrue;
 }
 
 static VALUE HttpParser_flags(VALUE self)
@@ -1480,6 +2080,9 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   DEF_GLOBAL(&global_query_string, "QUERY_STRING");
   DEF_GLOBAL(&global_server_protocol, "SERVER_PROTOCOL");
   DEF_GLOBAL(&global_request_path, "REQUEST_PATH");
+  DEF_GLOBAL(&global_puma_underscore_headers, "puma.underscore_headers");
+  DEF_GLOBAL(&global_http_transfer_comma_encoding, "HTTP_TRANSFER,ENCODING");
+  DEF_GLOBAL(&global_http_content_comma_length, "HTTP_CONTENT,LENGTH");
 
   global_empty_bin_str = rb_obj_freeze(rb_str_new("", 0));
   rb_gc_register_mark_object(global_empty_bin_str);
@@ -1529,6 +2132,7 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   rb_define_method(cHttpParser, "finish", HttpParser_finish, 0);
   rb_define_method(cHttpParser, "execute", HttpParser_execute, 3);
   rb_define_method(cHttpParser, "read_and_parse", HttpParser_read_and_parse, 2);
+  rb_define_method(cHttpParser, "finalize_underscore_headers", HttpParser_finalize_underscore_headers, 2);
   rb_define_method(cHttpParser, "flags", HttpParser_flags, 0);
   rb_define_method(cHttpParser, "host_name", HttpParser_host_name, 0);
   rb_define_method(cHttpParser, "host_port", HttpParser_host_port, 0);
