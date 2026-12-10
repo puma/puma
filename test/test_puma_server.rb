@@ -2981,12 +2981,8 @@ class TestPumaServer < PumaServerTestBase
   def test_command_ignored_before_run
     @server.stop # ignored
     @server.run
-    @server.halt
-    done = Queue.new
-    @server.events.register(:state) do |state|
-      done << @server.instance_variable_get(:@status) if state == :done
-    end
-    assert_equal :halt, done.pop
+    @server.halt(true)
+    assert_equal :halt, @server.instance_variable_get(:@status)
   end
 
   def test_custom_io_selector
