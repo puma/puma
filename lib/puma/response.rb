@@ -537,6 +537,8 @@ module Puma
           next
         when DATE
           has_date = true
+        when CONNECTION
+          next unless status == 101
         when BANNED_HEADER_KEY
           next
         end
