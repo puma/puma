@@ -17,16 +17,16 @@ class TestCommonLogger < PumaTest
       'QUERY_STRING'     => '',
       'SERVER_PROTOCOL'  => 'HTTP/1.1',
       'REMOTE_ADDR'      => '127.0.0.1',
-      'rack.errors'      => StringIO.new,
-      'rack.after_reply' => []
+      'rack.errors'            => StringIO.new,
+      'rack.response_finished' => []
     }.merge overrides
   end
 
   # CommonLogger documents falling back to rack.errors when no logger is given.
   def test_nil_logger_writes_to_rack_errors
     e = env
-    Puma::CommonLogger.new(APP).call e
-    e['rack.after_reply'].each(&:call)
+    status, headers, = Puma::CommonLogger.new(APP).call e
+    e['rack.response_finished'].reverse_each { |cb| cb.call(e, status, headers, nil) }
 
     assert_match %r{^127\.0\.0\.1 - - \[.+\] "GET /path HTTP/1\.1" 200 5 },
       e['rack.errors'].string
@@ -43,18 +43,27 @@ class TestCommonLogger < PumaTest
   def test_explicit_logger_is_preferred_over_rack_errors
     logger = StringIO.new
     e = env
-    Puma::CommonLogger.new(APP, logger).call e
-    e['rack.after_reply'].each(&:call)
+    status, headers, = Puma::CommonLogger.new(APP, logger).call e
+    e['rack.response_finished'].reverse_each { |cb| cb.call(e, status, headers, nil) }
 
     assert_includes logger.string, '"GET /path HTTP/1.1" 200 5'
     assert_empty e['rack.errors'].string
   end
 
+  def test_falls_back_to_rack_after_reply_when_response_finished_absent
+    logger = StringIO.new
+    e = env('rack.response_finished' => nil, 'rack.after_reply' => [])
+    Puma::CommonLogger.new(APP, logger).call e
+    e['rack.after_reply'].each(&:call)
+
+    assert_includes logger.string, '"GET /path HTTP/1.1" 200 5'
+  end
+
   def request_log(env_overrides = {})
     logger = StringIO.new
     e = env(env_overrides)
-    Puma::CommonLogger.new(APP, logger).call e
-    e['rack.after_reply'].each(&:call)
+    status, headers, = Puma::CommonLogger.new(APP, logger).call e
+    e['rack.response_finished'].reverse_each { |cb| cb.call(e, status, headers, nil) }
     logger.string
   end
 

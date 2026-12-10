@@ -49,8 +49,9 @@ module Puma
       # If we've been hijacked, then output a special line
       if env['rack.hijack_io']
         log_hijacking(env, began_at)
-      else
-        ary = env['rack.after_reply']
+      elsif (ary = env['rack.response_finished'])
+        ary << lambda { |_env, _status, _headers, _error| log(env, status, header, began_at) }
+      elsif (ary = env['rack.after_reply'])
         ary << lambda { log(env, status, header, began_at) }
       end
 
