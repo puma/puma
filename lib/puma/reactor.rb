@@ -108,6 +108,7 @@ module Puma
             @earliest&.timeout
           end
 
+          timeout = 0.001 if Puma::IS_JRUBY && timeout && timeout > 0 && timeout < 0.001
           @selector.select(timeout) do |monitor|
             monitor.interests = interests(monitor.value) unless wakeup!(monitor.value)
           end
