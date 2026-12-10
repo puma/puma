@@ -15,6 +15,7 @@ module Puma
   # @version 5.0.3
   #
   module Response # :nodoc:
+    class ResponseAfterHeadError < StandardError; end # :nodoc:
 
     # Single element array body: smaller bodies are written to io_buffer first,
     # then a single write from io_buffer. Larger sizes are written separately.
@@ -122,6 +123,9 @@ module Puma
       end
       begin
         prepare_response(status, headers, res_body, requests, client)
+      rescue ResponseAfterHeadError => e
+        error = e.cause
+        :close
       rescue Exception => error
         raise
       end
@@ -269,13 +273,13 @@ module Puma
       # partial hijack, we write headers, then hand the socket to the app via
       # response_hijack.call
       if response_hijack
-        fast_write_str socket, io_buffer.read_and_reset
+        flush_io_buffer socket, io_buffer, resp_info
         uncork_socket socket.flush
         response_hijack.call socket
         return :async
       end
 
-      remaining, truncated = fast_write_response socket, body, io_buffer, chunked, content_length
+      remaining, truncated = fast_write_response socket, body, io_buffer, chunked, content_length, resp_info
 
       if truncated
         lowlevel_error(
@@ -286,9 +290,23 @@ module Puma
 
       # if we're shutting down, close keep_alive connections
       !shutting_down? && keep_alive && (!remaining || remaining <= 0) ? :keep_alive : :close
+    rescue ConnectionError, EOFError
+      raise
+    rescue StandardError => e
+      raise unless resp_info[:head_sent]
+
+      @log_writer.unknown_error e, client, "Rack app"
+      lowlevel_error(e, env)
+      raise ResponseAfterHeadError
     ensure
       body.close if close_body
     end
+
+    def flush_io_buffer(socket, io_buffer, resp_info)
+      resp_info[:head_sent] = true
+      fast_write_str socket, io_buffer.read_and_reset
+    end
+    private :flush_io_buffer
 
     def write_pending_interim(socket, client)
       pending = client.take_pending_write
@@ -354,7 +372,7 @@ module Puma
     end
     private :each_bounded_part
 
-    def fast_write_response(socket, body, io_buffer, chunked, content_length)
+    def fast_write_response(socket, body, io_buffer, chunked, content_length, resp_info)
       remaining = content_length
       truncated = false
       if body.is_a?(::File) && content_length && body.respond_to?(:read)
@@ -363,9 +381,9 @@ module Puma
             io_buffer.write data
             remaining -= data.bytesize
           end
-          fast_write_str socket, io_buffer.read_and_reset
+          flush_io_buffer socket, io_buffer, resp_info
         else
-          fast_write_str socket, io_buffer.read_and_reset
+          flush_io_buffer socket, io_buffer, resp_info
           while remaining > 0 && (chunk = body.read([remaining, BODY_LEN_MAX].min))
             fast_write_str socket, chunk
             remaining -= chunk.bytesize
@@ -387,10 +405,10 @@ module Puma
         if body_first.is_a?(::String) && body_first.bytesize < BODY_LEN_MAX
           # smaller body, write to io_buffer first
           io_buffer.write body_first
-          fast_write_str socket, io_buffer.read_and_reset
+          flush_io_buffer socket, io_buffer, resp_info
         else
           # large body, write both header & body to socket
-          fast_write_str socket, io_buffer.read_and_reset
+          flush_io_buffer socket, io_buffer, resp_info
           fast_write_str socket, body_first if body_first
         end
       elsif body.is_a?(::Array)
@@ -401,7 +419,7 @@ module Puma
             next if (byte_size = part.bytesize).zero?
             io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
             if io_buffer.length > IO_BUFFER_LEN_MAX
-              fast_write_str socket, io_buffer.read_and_reset
+              flush_io_buffer socket, io_buffer, resp_info
             end
           end
           io_buffer.write CLOSE_CHUNKED
@@ -409,12 +427,12 @@ module Puma
           remaining, truncated = each_bounded_part(body, content_length) do |part|
             io_buffer.write part
             if io_buffer.length > IO_BUFFER_LEN_MAX
-              fast_write_str socket, io_buffer.read_and_reset
+              flush_io_buffer socket, io_buffer, resp_info
             end
           end
         end
         # may write last body part for non-chunked, also headers if array is empty
-        fast_write_str(socket, io_buffer.read_and_reset) unless io_buffer.length.zero?
+        flush_io_buffer(socket, io_buffer, resp_info) unless io_buffer.length.zero?
       else
         # for enum bodies
         if chunked
@@ -423,16 +441,16 @@ module Puma
             next if part.nil? || (byte_size = part.bytesize).zero?
             empty_body = false
             io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
-            fast_write_str socket, io_buffer.read_and_reset
+            flush_io_buffer socket, io_buffer, resp_info
           end
           if empty_body
             io_buffer << CLOSE_CHUNKED
-            fast_write_str socket, io_buffer.read_and_reset
+            flush_io_buffer socket, io_buffer, resp_info
           else
             fast_write_str socket, CLOSE_CHUNKED
           end
         else
-          fast_write_str socket, io_buffer.read_and_reset
+          flush_io_buffer socket, io_buffer, resp_info
           remaining, truncated = each_bounded_part(body, content_length) do |part|
             fast_write_str socket, part
           end

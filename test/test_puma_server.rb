@@ -3741,4 +3741,64 @@ class TestPumaServer < PumaTest
     res = send_http_read_response "GET /#{'a' * 9000} HTTP/1.1\r\nHost: test.com\r\n\r\n"
     assert_match(/\AHTTP\/1\.[01] 414 URI Too Long\r\n/, res)
   end
+
+  def test_body_each_raises_after_head_closes_without_500_or_terminating_chunk
+    closed = false
+    finished_error = nil
+    lowlevel_errors = []
+
+    body = Object.new
+    body.define_singleton_method(:each) do |&blk|
+      blk.call "partial content"
+      raise "body boom"
+    end
+    body.define_singleton_method(:close) { closed = true }
+
+    server_run(lowlevel_error_handler: ->(e, _env) { lowlevel_errors << e }) do |env|
+      env["rack.response_finished"] << ->(_e, _s, _h, err) { finished_error = err }
+      [200, { "content-type" => "text/plain" }, body]
+    end
+
+    response = send_http_read_all "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\n\r\nf\r\npartial content\r\n", response
+    assert closed, "body.close must be called"
+    assert_equal "body boom", finished_error&.message
+    assert_equal ["body boom"], lowlevel_errors.map(&:message)
+  end
+
+  def test_body_call_raises_after_head_closes_without_500
+    closed = false
+    finished_error = nil
+
+    body = Object.new
+    body.define_singleton_method(:call) do |stream|
+      stream.write "partial content"
+      stream.flush
+      raise "stream boom"
+    end
+    body.define_singleton_method(:close) { closed = true }
+
+    server_run do |env|
+      env["rack.response_finished"] << ->(_e, _s, _h, err) { finished_error = err }
+      [200, { "content-type" => "text/plain" }, body]
+    end
+
+    response = send_http_read_all "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\r\npartial content", response
+    assert closed, "body.close must be called"
+    assert_equal "stream boom", finished_error&.message
+  end
+
+  def test_body_each_raises_before_head_returns_500
+    body = Object.new
+    body.define_singleton_method(:each) { raise "early boom" }
+
+    server_run { |_env| [200, { "content-type" => "text/plain" }, body] }
+
+    response = send_http_read_all "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+
+    assert_match(/\AHTTP\/1\.1 500 Internal Server Error\r\n/, response)
+  end
 end
