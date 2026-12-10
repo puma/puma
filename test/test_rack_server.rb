@@ -121,23 +121,34 @@ class TestRackServer < PumaTest
   end
 
   def test_after_reply
-    closed = false
+    closed = 0
+    warnings = []
+    @server.define_singleton_method(:warn) { |msg| warnings << msg }
 
     @server.app = lambda do |env|
-      env["rack.after_reply"] << lambda { closed = true }
+      env["rack.after_reply"] << lambda { closed += 1 }
       @simple.call(env)
     end
 
     @server.run
 
-    hit(["#{@tcp}/test"])
+    hit(["#{@tcp}/test", "#{@tcp}/test"])
 
     stop
 
-    assert_equal true, closed
+    assert_equal 2, closed
+    assert_equal 1, warnings.size
+    assert_includes warnings.first, "rack.after_reply is deprecated and will be removed in Puma v9"
+  end
+
+  def test_after_reply_must_be_removed_in_puma_9
+    major = Puma::Const::PUMA_VERSION.split(".").first.to_i
+    refute_operator major, :>=, 9,
+      "rack.after_reply was deprecated for removal in Puma v9 — remove it, its deprecation warning, and RACK-ENV-RACK-PREFIX-RESERVED from test/rack_proof/expected_failures.txt"
   end
 
   def test_after_reply_error_handling
+    @server.define_singleton_method(:warn) { |_msg| }
     called = []
     @server.app = lambda do |env|
       env["rack.after_reply"] << lambda { called << :before }
@@ -156,6 +167,7 @@ class TestRackServer < PumaTest
   end
 
   def test_after_reply_exception
+    @server.define_singleton_method(:warn) { |_msg| }
     @server.app = lambda do |env|
       env["rack.after_reply"] << lambda { raise ArgumentError, "oops" }
       @simple.call(env)

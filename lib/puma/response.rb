@@ -129,7 +129,11 @@ module Puma
       io_buffer.reset
       app_body.close if app_body.respond_to? :close
       client&.tempfile_close
-      if after_reply = env[RACK_AFTER_REPLY]
+      if (after_reply = env[RACK_AFTER_REPLY]) && !after_reply.empty?
+        unless @after_reply_warned
+          @after_reply_warned = true
+          warn "rack.after_reply is deprecated and will be removed in Puma v9. Use rack.response_finished instead."
+        end
         after_reply.each do |o|
           begin
             o.call
