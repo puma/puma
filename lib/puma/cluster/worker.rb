@@ -98,6 +98,7 @@ module Puma
         end
 
         mold = false
+        stopping = false
 
         if @options[:mold_worker]
           Signal.trap "SIGURG" do
@@ -109,6 +110,7 @@ module Puma
         end
 
         Signal.trap "SIGTERM" do
+          stopping = true
           @worker_write << "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n" rescue nil
           restart_server.clear
           @server.stop
@@ -124,8 +126,11 @@ module Puma
 
         while restart_server.pop
           server_thread = @server.run
-          # A promotion received before the server was running had no effect.
-          @server.begin_restart if mold
+          if stopping
+            @server.stop
+          elsif mold
+            @server.begin_restart
+          end
 
           if @log_writer.debug? && index == 0
             debug_loaded_extensions "Loaded Extensions - worker 0:"
@@ -135,7 +140,7 @@ module Puma
           server_thread.join
         end
 
-        if mold
+        if mold && !stopping
           run_mold
         else
           # Invoke any worker shutdown hooks so they can prevent the worker
