@@ -13,10 +13,9 @@ module Puma
 
     REQUEST_FORMAT = %{"%s %s%s" - (%s)}
 
-    LOG_QUEUE = Queue.new
-
     def initialize(ioerr, env: ENV)
       @ioerr = ioerr
+      @log_queue = Queue.new
 
       @debug = env.key?('PUMA_DEBUG')
     end
@@ -99,8 +98,8 @@ module Puma
     end
 
     def internal_write(str)
-      LOG_QUEUE << str
-      while (w_str = LOG_QUEUE.pop(true)) do
+      @log_queue << str
+      while (w_str = @log_queue.pop(true)) do
         begin
           @ioerr.is_a?(IO) and @ioerr.wait_writable(1)
           @ioerr.write "#{w_str}\n"

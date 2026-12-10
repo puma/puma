@@ -23,8 +23,6 @@ module Puma
       end
     end
 
-    LOG_QUEUE = Queue.new
-
     attr_reader :stdout,
                 :stderr
 
@@ -35,6 +33,7 @@ module Puma
       @formatter = DefaultFormatter.new
       @custom_logger = nil
       @stdout = stdout
+      @log_queue = Queue.new
       @stderr = stderr
 
       @debug = env.key?('PUMA_DEBUG')
@@ -72,8 +71,8 @@ module Puma
     end
 
     def internal_write(str)
-      LOG_QUEUE << str
-      while (w_str = LOG_QUEUE.pop(true)) do
+      @log_queue << str
+      while (w_str = @log_queue.pop(true)) do
         begin
           @stdout.is_a?(IO) and @stdout.wait_writable(1)
           @stdout.write w_str
