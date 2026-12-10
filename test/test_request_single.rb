@@ -252,7 +252,7 @@ class TestRequestOversizeItem < TestRequestBase
       "HTTP element QUERY_STRING is longer than the 10240 allowed length." :
       "HTTP element QUERY_STRING is longer than the (1024 * 10) allowed length (was 10241)"
 
-    assert_invalid request, msg
+    assert_invalid request, msg, status: 414
   end
 
   # limit is 8 * 1024
@@ -261,7 +261,7 @@ class TestRequestOversizeItem < TestRequestBase
       "HTTP element REQUEST_PATH is longer than the 8192 allowed length." :
       "HTTP element REQUEST_PATH is longer than the (8192) allowed length (was 8193)"
 
-    assert_invalid "GET /#{'a' * (8 * 1024)} HTTP/1.1\r\nHost: test.com\r\n\r\n", msg
+    assert_invalid "GET /#{'a' * (8 * 1024)} HTTP/1.1\r\nHost: test.com\r\n\r\n", msg, status: 414
   end
 
   # limit is 12 * 1024
@@ -272,7 +272,7 @@ class TestRequestOversizeItem < TestRequestBase
       "HTTP element REQUEST_URI is longer than the 12288 allowed length." :
       "HTTP element REQUEST_URI is longer than the (1024 * 12) allowed length (was 12291)"
 
-    assert_invalid request, msg
+    assert_invalid request, msg, status: 414
   end
 
   def test_content_length_exceeded

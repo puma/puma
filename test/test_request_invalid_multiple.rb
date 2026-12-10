@@ -145,7 +145,7 @@ class TestRequestInvalidMultiple < PumaTest
 
     assert_status "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n", 200, socket: socket
 
-    assert_status "GET #{path} HTTP/1.1\r\nHost: test.com\r\n\r\n", socket: socket
+    assert_status "GET #{path} HTTP/1.1\r\nHost: test.com\r\n\r\n", 414, socket: socket
     assert_includes @response.body, "lib/puma/client.rb"
   end
 

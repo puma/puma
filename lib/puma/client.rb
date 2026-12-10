@@ -387,6 +387,10 @@ module Puma
       ret
     rescue => e
       @env[HTTP_CONNECTION] = 'close'
+      if HttpParserError === e && e.message.start_with?('HTTP element REQUEST_URI', 'HTTP element REQUEST_PATH', 'HTTP element QUERY_STRING')
+        @error_status_code = 414
+        raise e
+      end
       raise e unless HttpParserError === e && e.message.include?('non-SSL')
 
       req, _ = @buffer.split "\r\n\r\n"
