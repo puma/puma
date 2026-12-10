@@ -1098,10 +1098,8 @@ class TestPumaServer < PumaTest
 
     assert_equal "HTTP/1.1 200 OK", response.status
 
-    sleep 1.15
-
+    assert @server.thread.join(2.15), "server did not stop after the idle timeout"
     assert @server.shutting_down?
-    assert @server.thread.join(1)
 
     assert socket.wait_readable(1), 'Unexpected timeout'
     assert_raises Errno::ECONNREFUSED do
@@ -2787,14 +2785,13 @@ class TestPumaServer < PumaTest
     end
 
     @server.run
-    new_socket
-    sleep 0.01
+    new_socket.read
+    @server.stop(true)
   end
 
   # System-resource errors such as EMFILE should not be silently swallowed by accept loop.
   def test_accept_emfile
     stub_accept_nonblock Errno::EMFILE.new('accept(2)')
-    sleep 0.1 if Puma::IS_WINDOWS
     refute_empty @log_writer.stderr.string, "Expected EMFILE error not logged"
   end
 

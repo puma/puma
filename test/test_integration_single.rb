@@ -277,13 +277,12 @@ class TestIntegrationSingle < TestIntegration
 
     connect
 
-    sleep 1.15
+    wait_for_server_to_include "- Idle timeout reached"
+    wait_server
 
     assert_raises Errno::ECONNREFUSED, "Connection refused" do
       connect
     end
-
-    wait_server
   end
 
   def test_pre_existing_unix_after_idle_timeout
