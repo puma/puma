@@ -3735,4 +3735,10 @@ class TestPumaServer < PumaTest
       @server.stop(true)
     end
   end
+
+  def test_request_target_too_long_returns_414
+    server_run { |_env| [200, {}, ["ok"]] }
+    res = send_http_read_response "GET /#{'a' * 9000} HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_match(/\AHTTP\/1\.[01] 414 URI Too Long\r\n/, res)
+  end
 end
