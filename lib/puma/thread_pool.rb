@@ -476,24 +476,28 @@ module Puma
         @timeout = timeout
         @thread_name = thread_name
         @message = message
+        @mutex = Mutex.new
+        @condition = ConditionVariable.new
         @running = false
       end
 
       def start!
         @running = true
 
-        @thread = Thread.new do
+        Thread.new do
           Puma.set_thread_name @thread_name
-          while @running
+          while @mutex.synchronize { @running }
             @pool.public_send(@message)
-            sleep @timeout
+            @mutex.synchronize { @condition.wait(@mutex, @timeout) if @running }
           end
         end
       end
 
       def stop
-        @running = false
-        @thread.wakeup
+        @mutex.synchronize do
+          @running = false
+          @condition.signal
+        end
       end
     end
 
