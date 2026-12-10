@@ -10,7 +10,6 @@
 # To regenerate after intentionally bumping the pinned rack-proof commit:
 #   ruby test/rack_proof/check_ratchet.rb --results results.json --baseline test/rack_proof/expected_failures.txt --update
 
-HTTP-NO-CONTENT-STATUS # http | RFC 9112 §6.3; RFC 9110 §8.6; RFC 9112 §6.1; RFC 1945 §7.2
 HTTP-RESPONSE-SYNTAX # http | RFC 9110 §2.2; RFC 9110 §5.6.3; RFC 9112 §2.2; RFC 9112 §4; RFC 9112 §5.2; RFC 1945 §2.2; RFC 1945 §3.6; RFC 1945 §3.6.1
 HTTP-TARGET-TOO-LONG # http | RFC 9112 §3
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables

@@ -1193,6 +1193,27 @@ class TestPumaServer < PumaTest
     assert_equal ["connection: close"], response.headers
   end
 
+  def test_204_omits_transfer_encoding_and_content_length
+    server_run { [204, { "Transfer-Encoding" => "chunked", "Content-Length" => "5" }, []] }
+
+    req = "DELETE /item HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    response = send_http_read_response req
+
+    assert_equal "HTTP/1.1 204 #{STATUS_CODES[204]}", response.status
+    assert_equal ["connection: close"], response.headers
+  end
+
+  def test_1xx_omits_transfer_encoding_and_content_length
+    server_run { [101, { "Upgrade" => "websocket", "Connection" => "Upgrade", "Transfer-Encoding" => "chunked", "Content-Length" => "5" }, []] }
+
+    req = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    response = send_http_read_response req
+
+    assert_equal "HTTP/1.1 101 Switching Protocols", response.status
+    refute_includes response.headers.map(&:downcase), "transfer-encoding: chunked"
+    refute_includes response.headers.map(&:downcase), "content-length: 5"
+  end
+
   def test_http_11_enable_keep_alives_by_default
     server_run(enable_keep_alives: true) { [200, {"Content-Type" => "plain/text"}, ["hello\n"]] }
 
