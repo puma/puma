@@ -121,11 +121,7 @@ class TestPersistent < PumaTest
     @body << "Chunked"
     @body = @body.to_enum
 
-    socket = send_http GET_10
-
-    sleep 0.01 if ::Puma::IS_JRUBY
-
-    response = socket.read_response
+    response = send_http(GET_10).read
 
     assert_equal "HTTP/1.0 200 OK\r\nx-header: Works\r\n\r\n" \
       "HelloChunked", response

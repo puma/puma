@@ -61,13 +61,13 @@ class TestPumaServerHijack < PumaTest
 
   # Full hijack does not return headers
   def test_full_hijack_body_close
-    @body_closed = false
+    closed = Queue.new
     server_run do |env|
       io = env['rack.hijack'].call
       io.syswrite 'Server listening'
       io.wait_readable 2
       io.syswrite io.sysread(256)
-      body = ::Rack::BodyProxy.new([]) { @body_closed = true }
+      body = ::Rack::BodyProxy.new([]) { closed << true }
       [200, {}, body]
     end
 
@@ -78,9 +78,7 @@ class TestPumaServerHijack < PumaTest
 
     sock.syswrite "this should echo"
     assert_equal "this should echo", sock.sysread(256)
-    Thread.pass
-    sleep 0.001 # intermittent failure, may need to increase in CI
-    assert @body_closed, "Response body must be closed"
+    assert closed.pop, "Response body must be closed"
   end
 
   def test_101_body
