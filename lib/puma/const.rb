@@ -259,6 +259,7 @@ module Puma
     TRANSFER_ENCODING = "transfer-encoding"
     TRANSFER_ENCODING2 = "HTTP_TRANSFER_ENCODING"
 
+    CONNECTION = "connection"
     CONNECTION_CLOSE = "connection: close\r\n"
     CONNECTION_KEEP_ALIVE = "connection: keep-alive\r\n"
 
