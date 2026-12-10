@@ -271,10 +271,17 @@ module Puma
         return :async
       end
 
-      fast_write_response socket, body, io_buffer, chunked, content_length
+      remaining, truncated = fast_write_response socket, body, io_buffer, chunked, content_length
+
+      if truncated
+        lowlevel_error(
+          StandardError.new("Response body exceeded declared Content-Length (#{content_length} bytes); truncated"),
+          env
+        )
+      end
 
       # if we're shutting down, close keep_alive connections
-      !shutting_down? && keep_alive ? :keep_alive : :close
+      !shutting_down? && keep_alive && (!remaining || remaining <= 0) ? :keep_alive : :close
     ensure
       body.close if close_body
     end
@@ -321,14 +328,40 @@ module Puma
     # @param content_length [Integer, nil]
     # @raise [ConnectionError]
     #
+    def each_bounded_part(body, content_length)
+      remaining = content_length
+      truncated = false
+      body.each do |part|
+        next if part.nil? || part.bytesize.zero?
+        if remaining
+          if remaining <= 0
+            truncated = true
+            break
+          end
+          if part.bytesize > remaining
+            part = part.byteslice(0, remaining)
+            truncated = true
+          end
+          remaining -= part.bytesize
+        end
+        yield part
+      end
+      [remaining, truncated]
+    end
+    private :each_bounded_part
+
     def fast_write_response(socket, body, io_buffer, chunked, content_length)
+      remaining = content_length
+      truncated = false
       if body.is_a?(::File) && content_length && body.respond_to?(:read)
         if content_length <= IO_BODY_MAX
-          io_buffer.write body.read(content_length)
+          if (data = body.read(content_length))
+            io_buffer.write data
+            remaining -= data.bytesize
+          end
           fast_write_str socket, io_buffer.read_and_reset
         else
           fast_write_str socket, io_buffer.read_and_reset
-          remaining = content_length
           while remaining > 0 && (chunk = body.read([remaining, BODY_LEN_MAX].min))
             fast_write_str socket, chunk
             remaining -= chunk.bytesize
@@ -339,6 +372,14 @@ module Puma
         # using body_first = body.first causes issues?
         body.each { |str| body_first ||= str }
 
+        if body_first.is_a?(::String)
+          if remaining && body_first.bytesize > remaining
+            body_first = body_first.byteslice(0, remaining)
+            truncated = true
+          end
+          remaining -= body_first.bytesize if remaining
+        end
+
         if body_first.is_a?(::String) && body_first.bytesize < BODY_LEN_MAX
           # smaller body, write to io_buffer first
           io_buffer.write body_first
@@ -346,7 +387,7 @@ module Puma
         else
           # large body, write both header & body to socket
           fast_write_str socket, io_buffer.read_and_reset
-          fast_write_str socket, body_first
+          fast_write_str socket, body_first if body_first
         end
       elsif body.is_a?(::Array)
         # for array bodies, flush io_buffer to socket when size is greater than
@@ -361,8 +402,7 @@ module Puma
           end
           io_buffer.write CLOSE_CHUNKED
         else
-          body.each do |part|
-            next if part.bytesize.zero?
+          remaining, truncated = each_bounded_part(body, content_length) do |part|
             io_buffer.write part
             if io_buffer.length > IO_BUFFER_LEN_MAX
               fast_write_str socket, io_buffer.read_and_reset
@@ -389,14 +429,14 @@ module Puma
           end
         else
           fast_write_str socket, io_buffer.read_and_reset
-          body.each do |part|
-            next if part.bytesize.zero?
+          remaining, truncated = each_bounded_part(body, content_length) do |part|
             fast_write_str socket, part
           end
         end
       end
       socket.flush
       uncork_socket socket
+      [remaining, truncated]
     rescue Errno::EAGAIN, Errno::EWOULDBLOCK
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
     rescue  Errno::EPIPE, SystemCallError, IOError

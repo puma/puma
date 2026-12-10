@@ -269,4 +269,100 @@ class TestPersistent < PumaTest
     assert_equal "HTTP/1.0 200 OK\r\nx-header: Works\r\nconnection: keep-alive\r\ncontent-length: 5\r\n\r\n" \
       "Hello", response
   end
+
+  def test_long_single_element_array_body_truncated_to_content_length
+    @server.instance_variable_set(:@persistent_timeout, 3)
+    responses = [
+      [200, { "Content-Length" => "5" }, ["helloworld"]],
+      [200, { "Content-Length" => "6" }, ["second"]],
+    ]
+    @server.app = lambda do |env|
+      @inputs << env['rack.input']
+      responses.shift
+    end
+
+    req = "#{@valid_request}GET /second HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\n\r\n"
+    response = send_http_read_all req
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello" \
+      "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\nsecond", response
+    assert_equal 2, @inputs.size
+  end
+
+  def test_long_multi_element_array_body_truncated_to_content_length
+    @server.instance_variable_set(:@persistent_timeout, 3)
+    responses = [
+      [200, { "Content-Length" => "5" }, ["hel", "low", "orld"]],
+      [200, { "Content-Length" => "6" }, ["second"]],
+    ]
+    @server.app = lambda do |env|
+      @inputs << env['rack.input']
+      responses.shift
+    end
+
+    req = "#{@valid_request}GET /second HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\n\r\n"
+    response = send_http_read_all req
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello" \
+      "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\nsecond", response
+    assert_equal 2, @inputs.size
+  end
+
+  def test_long_enumerable_body_truncated_to_content_length
+    @headers["Content-Length"] = "5"
+    @body = ["hel", "loworld"].to_enum
+
+    response = send_http_read_all @close_request
+
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\nconnection: close\r\ncontent-length: 5\r\n\r\n" \
+      "hello", response
+  end
+
+  def test_short_array_body_closes_connection_and_skips_pipelined_request
+    @headers["Content-Length"] = "10"
+    @body = ["hello"]
+
+    req = "#{@valid_request}GET /second HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\n\r\n"
+    response = send_http_read_all req
+
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\ncontent-length: 10\r\n\r\nhello", response
+    assert_equal 1, @inputs.size
+  end
+
+  def test_short_empty_array_body_closes_connection
+    @headers["Content-Length"] = "10"
+    @body = []
+
+    req = "#{@valid_request}GET /second HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\n\r\n"
+    response = send_http_read_all req
+
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\ncontent-length: 10\r\n\r\n", response
+    assert_equal 1, @inputs.size
+  end
+
+  def test_short_enumerable_body_closes_connection
+    @headers["Content-Length"] = "10"
+    @body = ["hello"].to_enum
+
+    req = "#{@valid_request}GET /second HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\n\r\n"
+    response = send_http_read_all req
+
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\ncontent-length: 10\r\n\r\nhello", response
+    assert_equal 1, @inputs.size
+  end
+
+  def test_long_body_reports_to_lowlevel_error_handler
+    reported = []
+    @server.options[:lowlevel_error_handler] = ->(err, env) { reported << [err, env] }
+    @headers["Content-Length"] = "5"
+    @body = ["helloworld"]
+
+    response = send_http_read_all @close_request
+
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\nconnection: close\r\ncontent-length: 5\r\n\r\n" \
+      "hello", response
+    assert_equal 1, reported.size
+    assert_match(/exceeded declared Content-Length \(5 bytes\)/, reported[0][0].message)
+    assert_equal "/", reported[0][1]["PATH_INFO"]
+  end
 end
