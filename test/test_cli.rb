@@ -406,12 +406,10 @@ class TestCLI < PumaTest
   end
 
   def test_plugins
-    assert_empty Puma::Plugins.instance_variable_get(:@plugins)
+    cli = Puma::CLI.new ['--plugin', 'tmp_restart', '--plugin', 'systemd']
+    instances = cli.launcher.config.plugins.instance_variable_get(:@instances)
 
-    Puma::CLI.new ['--plugin', 'tmp_restart', '--plugin', 'systemd']
-
-    assert Puma::Plugins.find("tmp_restart")
-    assert Puma::Plugins.find("systemd")
+    assert_equal [Puma::Plugins.find("tmp_restart"), Puma::Plugins.find("systemd")], instances.map(&:class)
   end
 
   def test_config_does_not_preload_app_with_workers
