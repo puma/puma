@@ -505,6 +505,16 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal "c=d", @client.env['QUERY_STRING']
   end
 
+  def test_absolute_form_empty_path_defaults_to_slash
+    create_client "GET http://example.org HTTP/1.1\r\nHost: other.example\r\n\r\n"
+    assert_equal "/", @client.env['PATH_INFO']
+    assert_nil @client.env['QUERY_STRING']
+
+    create_client "GET http://example.org?a=1 HTTP/1.1\r\nHost: other.example\r\n\r\n"
+    assert_equal "/", @client.env['PATH_INFO']
+    assert_equal "a=1", @client.env['QUERY_STRING']
+  end
+
   def test_host_ipv4_port
     request = <<~REQ.gsub("\n", "\r\n")
       GET / HTTP/1.0

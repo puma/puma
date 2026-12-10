@@ -73,9 +73,10 @@ module Puma
         # instead use the host information of the request-target.
         if uri.scheme && uri.host && !uri.host.empty?
           @env[HTTP_HOST] = uri.port ? "#{uri.host}:#{uri.port}" : uri.host
+          @env[REQUEST_PATH] = uri.path.empty? ? "/" : uri.path
+        else
+          @env[REQUEST_PATH] = uri.path
         end
-
-        @env[REQUEST_PATH] = uri.path
 
         # A nil env value will cause a LintError (and fatal errors elsewhere),
         # so only set the env value if there actually is a value.

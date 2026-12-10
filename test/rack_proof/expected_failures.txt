@@ -14,7 +14,6 @@ HTTP-NO-CONTENT-STATUS # http | RFC 9112 §6.3; RFC 9110 §8.6; RFC 9112 §6.1; 
 HTTP-RESPONSE-SYNTAX # http | RFC 9110 §2.2; RFC 9110 §5.6.3; RFC 9112 §2.2; RFC 9112 §4; RFC 9112 §5.2; RFC 1945 §2.2; RFC 1945 §3.6; RFC 1945 §3.6.1
 HTTP-TARGET-TOO-LONG # http | RFC 9112 §3
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
-RACK-ENV-PATH-INFO # rack | Rack SPEC (rack 3.2.9), PATH_INFO; RFC 3875 §4.1.5
 RACK-ENV-RACK-PREFIX-RESERVED # rack | Rack SPEC (rack 3.2.9), CGI Variables; Rack SPEC (rack 3.2.9), Rack-Specific Variables
 SEC-BODY-ERROR-NOT-COMPLETED # security | Rack Proof Security Policy (provisional) §21; cf. RFC 9112 §6.3; Rack SPEC (rack 3.2.9), rack.response_finished
 SEC-REQUEST-STREAMING-NOT-BUFFERED # security | Rack Proof Security Policy (provisional) §23; cf. Rack SPEC (rack 3.2.9), The Input Stream; RFC 9112 §9.6
