@@ -14,6 +14,7 @@
   * Validate single-line response header strings ([#4278])
 
 * Bugfixes
+  * Send `pumactl` commands a data-only control app refuses (e.g. `phased-restart`) as signals to the pid from the state file or config, keeping HTTP for `stats`/`gc-stats` ([#4325])
   * Count IO threads in the admission gate when `queue_requests` is disabled ([#4174])
   * Accept an empty `Host` header, which RFC 9112 requires clients to send when the target URI has no authority ([#4152])
   * Stop `HttpParser#execute` from changing the String passed to it ([#4060])

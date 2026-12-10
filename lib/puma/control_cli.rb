@@ -37,6 +37,10 @@ module Puma
     # @version 5.0.0
     PRINTABLE_COMMANDS = %w[gc-stats stats thread-backtraces].freeze
 
+    # Commands a data-only control app still serves; mirrors
+    # `Puma::App::Status::READ_ONLY_COMMANDS`
+    READ_ONLY_COMMANDS = %w[gc-stats stats].freeze
+
     def initialize(argv, stdout=STDOUT, stderr=STDERR, env: ENV)
       @state = nil
       @quiet = false
@@ -44,6 +48,7 @@ module Puma
       @pid = nil
       @control_url = nil
       @control_auth_token = nil
+      @control_data_only = nil
       @control_ca_file = nil
       @config_file = nil
       @command = nil
@@ -139,6 +144,7 @@ module Puma
           @state              ||= config.options[:state]
           @control_url        ||= config.options[:control_url]
           @control_auth_token ||= config.options[:control_auth_token]
+          @control_data_only ||= config.options[:control_data_only]
           @pidfile            ||= config.options[:pidfile]
         end
       end
@@ -164,6 +170,8 @@ module Puma
 
         @control_url = sf.control_url
         @control_auth_token = sf.control_auth_token
+        # StateFile loads `true` as the string "true"; normalize to boolean
+        @control_data_only ||= sf.control_data_only == true || sf.control_data_only.to_s == 'true'
         @pid = sf.pid
       elsif @pidfile
         # get pid from pid_file
@@ -291,8 +299,17 @@ module Puma
       return start if @command == 'start'
       prepare_configuration
 
-      if Puma.windows? || @control_url && !NO_REQ_COMMANDS.include?(@command)
-        send_request
+      if Puma.windows? || @control_url && !NO_REQ_COMMANDS.include?(@command) && !data_only_signal_fallback?
+        begin
+          send_request
+        rescue => e
+          # Servers started before the state file recorded `data_only`
+          # still refuse non-read-only commands with a 404. Fall back to a
+          # signal when we have a pid, matching `-P` pidfile-only behaviour.
+          raise unless data_only_unavailable?(e)
+
+          send_signal
+        end
       else
         send_signal
       end
@@ -300,6 +317,27 @@ module Puma
     rescue => e
       message e.message
       exit 1
+    end
+
+    # True when the control app is known to be data-only, the command is
+    # not one it serves read-only, and the command can be sent as a signal
+    # to the pid from the state file (or pidfile).
+    def data_only_signal_fallback?
+      @control_data_only && @pid && signal_command? &&
+        !READ_ONLY_COMMANDS.include?(@command)
+    end
+
+    # True when a data-only control app refused the command with
+    # `Command "<cmd>" unavailable` and a signal can be sent instead.
+    def data_only_unavailable?(error)
+      !Puma.windows? && @pid && signal_command? &&
+        !READ_ONLY_COMMANDS.include?(@command) &&
+        error.message == "Command error: Command #{@command.inspect} unavailable"
+    end
+
+    def signal_command?
+      sig = CMD_PATH_SIG_MAP[@command]
+      !sig.nil? && !sig.empty?
     end
 
     private

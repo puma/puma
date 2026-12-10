@@ -13,7 +13,7 @@ module Puma
   #
   class StateFile
 
-    ALLOWED_FIELDS = %w!control_url control_auth_token pid running_from!
+    ALLOWED_FIELDS = %w!control_url control_auth_token control_data_only pid running_from!
 
     def initialize
       @options = {}
@@ -24,6 +24,8 @@ module Puma
       @options.each do |k,v|
         next unless ALLOWED_FIELDS.include? k
         case v
+        when true, false
+          contents << "#{k}: #{v}\n"
         when Numeric
           contents << "#{k}: #{v}\n"
         when String

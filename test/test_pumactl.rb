@@ -349,6 +349,196 @@ class TestPumaControlCli < PumaTest
     server&.close
   end
 
+  # Drives #run routing (request vs signal) without a server, by
+  # stubbing #send_request/#send_signal on a single instance. Mirrors
+  # test_control_url_with_signal_only_cmd.
+  def run_with_stubbed_transport(argv)
+    skip_if :windows
+    out_r, out_w = IO.pipe
+    control_cli = Puma::ControlCLI.new argv, out_w, out_w
+    def control_cli.send_signal
+      message "send_signal #{@command}"
+    end
+    def control_cli.send_request
+      message "send_request #{@command}"
+    end
+    control_cli.run
+    out_w.close
+    out_r.read
+  ensure
+    out_r&.close
+  end
+
+  def with_data_only_state(command)
+    Dir.mktmpdir do |dir|
+      state = File.join(dir, "puma.state")
+      File.write state, <<~STATE
+        ---
+        pid: 1234
+        control_url: tcp://127.0.0.1:9394
+        control_data_only: true
+      STATE
+      yield state, command
+    end
+  end
+
+  def test_data_only_non_readonly_command_uses_signal
+    skip_if :windows
+    with_data_only_state("phased-restart") do |state, cmd|
+      output = run_with_stubbed_transport(["-S", state, cmd])
+      assert_includes output, "send_signal phased-restart"
+      refute_includes output, "send_request"
+    end
+  end
+
+  def test_data_only_readonly_command_uses_request
+    skip_if :windows
+    with_data_only_state("stats") do |state, cmd|
+      output = run_with_stubbed_transport(["-S", state, cmd])
+      assert_includes output, "send_request stats"
+      refute_includes output, "send_signal"
+    end
+
+    with_data_only_state("gc-stats") do |state, cmd|
+      output = run_with_stubbed_transport(["-S", state, cmd])
+      assert_includes output, "send_request gc-stats"
+      refute_includes output, "send_signal"
+    end
+  end
+
+  def test_data_only_non_signal_command_uses_request
+    skip_if :windows
+    # `gc` has no signal mapping, so it stays on HTTP (server 404s it)
+    with_data_only_state("gc") do |state, cmd|
+      output = run_with_stubbed_transport(["-S", state, cmd])
+      assert_includes output, "send_request gc"
+      refute_includes output, "send_signal"
+    end
+  end
+
+  def test_without_data_only_non_readonly_command_uses_request
+    skip_if :windows
+    Dir.mktmpdir do |dir|
+      state = File.join(dir, "puma.state")
+      File.write state, <<~STATE
+        ---
+        pid: 1234
+        control_url: tcp://127.0.0.1:9394
+      STATE
+      output = run_with_stubbed_transport(["-S", state, "phased-restart"])
+      assert_includes output, "send_request phased-restart"
+      refute_includes output, "send_signal"
+    end
+  end
+
+  def test_data_only_config_file_sets_flag
+    skip_if :windows
+    Dir.mktmpdir do |dir|
+      config = File.join(dir, "puma.rb")
+      File.write config, <<~RUBY
+        activate_control_app "tcp://127.0.0.1:9394", { no_token: true, data_only: true }
+      RUBY
+      output = run_with_stubbed_transport(
+        ["-F", config, "-p", "1234", "phased-restart"])
+      assert_includes output, "send_signal phased-restart"
+      refute_includes output, "send_request"
+    end
+  end
+
+  def test_data_only_unavailable_falls_back_to_signal
+    skip_if :windows
+    # State file written before `control_data_only` was recorded: the
+    # HTTP request 404s as unavailable, so #run retries via signal.
+    out_r, out_w = IO.pipe
+    control_cli = Puma::ControlCLI.new ["-p", "1234", "-C", "tcp://127.0.0.1:9394", "stop"], out_w, out_w
+    def control_cli.send_request
+      raise %(Command error: Command "stop" unavailable)
+    end
+    def control_cli.send_signal
+      message "send_signal #{@command}"
+    end
+    control_cli.run
+    out_w.close
+    output = out_r.read
+    assert_includes output, "send_signal stop"
+  ensure
+    out_r&.close
+  end
+
+  def test_data_only_control_app_state_file_commands
+    skip_if :windows
+
+    # Real subprocesses: signal commands (SIGTERM/SIGUSR1) must not be
+    # delivered to this test process when the server runs in a thread.
+    require "open3"
+    require "socket"
+
+    Dir.mktmpdir do |dir|
+      state = File.join(dir, "puma.state")
+      config = File.join(dir, "puma.rb")
+      app_ru = File.join(dir, "hello.ru")
+      control_port = UniquePort.call
+      File.write app_ru, "run lambda { |env| [200, { \"Content-Type\" => \"text/plain\" }, [\"embedded app\"]] }\n"
+      File.write config, <<~RUBY
+        workers 2
+        port 0
+        pidfile "#{File.join(dir, "puma.pid")}"
+        state_path "#{state}"
+        activate_control_app "tcp://127.0.0.1:#{control_port}", { no_token: true, data_only: true }
+      RUBY
+
+      log_path = File.join(dir, "server.log")
+      server_pid = spawn(
+        RbConfig.ruby, "-Ilib", File.expand_path("bin/puma", __dir__ + "/.."),
+        "-C", config, app_ru, chdir: dir, out: log_path, err: log_path)
+
+      begin
+        deadline = Time.now + 20
+        until File.exist?(state) && File.read(state).include?("control_data_only")
+          flunk "server did not write state file:\n#{File.read(log_path) rescue ""}" if Time.now > deadline
+          sleep 0.05
+        end
+
+        pumactl = lambda do |*args|
+          out, _err, status = Open3.capture3(
+            RbConfig.ruby, "-Ilib", File.expand_path("bin/pumactl", __dir__ + "/.."), *args, chdir: dir)
+          [out, status]
+        end
+
+        # read-only commands still go through the control app
+        out, status = pumactl.call("-S", state, "stats")
+        assert status.success?, "stats failed: #{out}"
+        assert_includes out, "Command stats sent success"
+
+        out, status = pumactl.call("-S", state, "gc-stats")
+        assert status.success?, "gc-stats failed: #{out}"
+        assert_includes out, "Command gc-stats sent success"
+
+        # mutating commands fall back to signals using the pid in the state file
+        out, status = pumactl.call("-S", state, "phased-restart")
+        assert status.success?, "phased-restart via -S failed: #{out}"
+        assert_includes out, "Command phased-restart sent success"
+
+        out, status = pumactl.call("-F", config, "phased-restart")
+        assert status.success?, "phased-restart via -F failed: #{out}"
+        assert_includes out, "Command phased-restart sent success"
+
+        out, status = pumactl.call("-S", state, "stop")
+        assert status.success?, "stop via -S failed: #{out}"
+        assert_includes out, "Command stop sent success"
+      ensure
+        begin
+          Process.kill("TERM", server_pid)
+        rescue Errno::ESRCH
+        end
+        begin
+          Process.wait(server_pid)
+        rescue Errno::ECHILD
+        end
+      end
+    end
+  end
+
   def test_control_ssl_rejects_untrusted_certificate
     skip_unless :ssl
     assert_control_ssl_rejected('127.0.0.1', trusted: false)
