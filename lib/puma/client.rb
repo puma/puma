@@ -557,6 +557,11 @@ module Puma
       cl = @env[CONTENT_LENGTH]
 
       if te
+        if @env[SERVER_PROTOCOL] == HTTP_10
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = CLOSE
+          raise HttpParserError, "#{TE_ERR_MSG}, not allowed in HTTP/1.0"
+        end
         if @env.key?(CONTENT_LENGTH)
           @error_status_code = 400
           @env[HTTP_CONNECTION] = CLOSE

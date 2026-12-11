@@ -904,6 +904,11 @@ class TestRequestTransferEncodingInvalid < TestRequestBase
     assert_invalid "#{GET_PREFIX}Transfer-Encoding: \r\n\r\n",
       "Invalid Transfer-Encoding, empty value"
   end
+
+  def test_te_in_http_10_rejected
+    assert_invalid "POST / HTTP/1.0\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n#{CHUNKED}",
+      "Invalid Transfer-Encoding, not allowed in HTTP/1.0"
+  end
 end
 
 # Tests RFC 9110/9112 compliance checks
