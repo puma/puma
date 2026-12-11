@@ -1,9 +1,0 @@
---title "Puma API Documentation"
---readme README.md
---no-private
---markup markdown
-lib/**/*.rb
-ext/puma_http11/*.c
--
-History.md
-LICENSE
