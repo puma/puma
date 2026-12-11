@@ -507,11 +507,11 @@ steps:
         key: "verify-release-checks"
         command: |
           set -euo pipefail
-          git fetch --quiet origin main "${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-main}"
-          TMPDIR="$(mktemp -d)"
-          trap 'rm -rf "$TMPDIR"' EXIT
-          git archive origin/main .agents/skills/releasing-puma/scripts | tar -x -C "$TMPDIR"
-          "$TMPDIR/.agents/skills/releasing-puma/scripts/release-check" "${BUILDKITE_BRANCH#release-v}" "origin/${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-main}"
+          git fetch --quiet origin main "$${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-main}"
+          TMPDIR="$$(mktemp -d)"
+          trap 'rm -rf "$$TMPDIR"' EXIT
+          git archive origin/main .agents/skills/releasing-puma/scripts | tar -x -C "$$TMPDIR"
+          "$$TMPDIR/.agents/skills/releasing-puma/scripts/release-check" "$${BUILDKITE_BRANCH#release-v}" "origin/$${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-main}"
         agents:
           queue: "default"
         timeout_in_minutes: 5
