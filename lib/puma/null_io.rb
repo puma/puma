@@ -98,4 +98,39 @@ module Puma
       true
     end
   end
+
+  # The +rack.input+ of a request with no body under Rack 3.1 and later,
+  # until leaving it unset becomes the default. Warns once per process,
+  # the first time an app reads from it via +read+, +gets+, or +each+.
+  #
+  class DeprecatedNullIO < NullIO
+    WARNING = "Puma: `rack.input` came from an empty body. A temporary null object " \
+      "has been placed there instead. In a future major version `rack.input` will " \
+      "be left unset, so check for nil before using it. If you already do, set " \
+      "`nil_rack_input_on_empty_body` in your Puma config. If you rely on this " \
+      "object, tell us why at https://github.com/puma/puma/issues/3523"
+
+    @warned = false
+
+    def self.warn_once
+      return if @warned
+      @warned = true
+      warn WARNING
+    end
+
+    def gets
+      DeprecatedNullIO.warn_once
+      super
+    end
+
+    def each
+      DeprecatedNullIO.warn_once
+      super
+    end
+
+    def read(length = nil, buffer = nil)
+      DeprecatedNullIO.warn_once
+      super
+    end
+  end
 end

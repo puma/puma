@@ -359,7 +359,12 @@ module Puma
     def handle_servers
       @env_set_http_version = Object.const_defined?(:Rack) && ::Rack.respond_to?(:release) &&
         Gem::Version.new(::Rack.release) < Gem::Version.new('3.1.0')
-      @empty_rack_input = @options[:nil_rack_input_on_empty_body] && !@env_set_http_version ? nil : Client::EmptyBody
+      @empty_rack_input =
+        if @env_set_http_version
+          Client::EmptyBody
+        elsif !@options[:nil_rack_input_on_empty_body]
+          Client::DeprecatedEmptyBody
+        end
 
       begin
         check = @check

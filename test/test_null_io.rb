@@ -187,3 +187,47 @@ class TestNullIOConformance < TestNullIO
     super
   end
 end
+
+class TestDeprecatedNullIO < PumaTest
+  def setup
+    Puma::DeprecatedNullIO.instance_variable_set :@warned, false
+  end
+
+  def test_warns_once_and_reads_as_empty
+    nio = Puma::DeprecatedNullIO.new
+    _, err = capture_io do
+      assert_nil nio.gets
+      assert_equal "", nio.read
+      assert_nil nio.each { flunk "should not yield" }
+    end
+    assert_equal 1, err.scan(Puma::DeprecatedNullIO::WARNING).size
+  end
+
+  def test_each_read_method_triggers_warning
+    nio = Puma::DeprecatedNullIO.new
+
+    [-> { nio.read }, -> { nio.gets }, -> { nio.each }].each do |call|
+      Puma::DeprecatedNullIO.instance_variable_set :@warned, false
+      _, err = capture_io(&call)
+      assert_equal 1, err.scan(Puma::DeprecatedNullIO::WARNING).size
+    end
+  end
+
+  def test_non_read_methods_do_not_warn
+    nio = Puma::DeprecatedNullIO.new
+    _, err = capture_io do
+      assert_equal Encoding::ASCII_8BIT, nio.external_encoding
+      assert nio.binmode?
+      assert_same nio, nio.binmode
+      assert_same nio, nio.set_encoding(Encoding::BINARY)
+      assert nio.eof?
+      assert_equal 0, nio.size
+      assert_equal 0, nio.pos
+      assert_nil nio.rewind
+      assert_equal 0, nio.seek(0)
+      assert_nil nio.close
+      refute nio.closed?
+    end
+    assert_empty err
+  end
+end
