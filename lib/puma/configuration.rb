@@ -427,7 +427,8 @@ module Puma
       tried_ipv6_bind = false
       bind_schemes = ['tcp', 'ssl']
 
-      @_options[:binds] = Array(@_options[:binds]).map do |bind|
+      original_binds = Array(@_options[:binds])
+      rewritten_binds = original_binds.map do |bind|
         uri = URI.parse(bind)
         next bind unless bind_schemes.include?(uri.scheme)
 
@@ -442,6 +443,8 @@ module Puma
       rescue URI::InvalidURIError
         bind
       end
+
+      @_options[:binds] = rewritten_binds if rewritten_binds != original_binds
 
       warn "WARNING: IPv6 bind requested but no non-loopback IPv6 interface was detected" if tried_ipv6_bind
     end
