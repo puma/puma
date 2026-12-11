@@ -976,6 +976,57 @@ class TestSSLConfigAndErrors < PumaTest
     assert_equal "https", skt.read_response.body
   end
 
+  def test_ssl_groups_enforces_group_and_rejects_mismatch
+    skip_if :jruby
+    skip "OpenSSL::SSL::SSLContext#groups= unavailable" unless OpenSSL::SSL::SSLContext.method_defined?(:groups=)
+
+    start_ssl_server(ssl_opts: { ssl_groups: ["prime256v1"] })
+
+    matching_ctx = new_ctx do |c|
+      c.verify_mode = OpenSSL::SSL::VERIFY_NONE
+      c.groups = "prime256v1"
+    end
+    assert_equal "https", send_http_read_resp_body(host: HOST4, ctx: matching_ctx)
+
+    disjoint_ctx = new_ctx do |c|
+      c.verify_mode = OpenSSL::SSL::VERIFY_NONE
+      c.groups = "X25519"
+    end
+    assert_raises(OpenSSL::SSL::SSLError, EOFError, IOError, Errno::ECONNABORTED, Errno::ECONNRESET) do
+      send_http_read_response(host: HOST4, ctx: disjoint_ctx)
+    end
+  end
+
+  def test_ssl_groups_post_quantum_x25519mlkem768
+    skip_if :jruby
+    skip "OpenSSL::SSL::SSLContext#groups= unavailable" unless OpenSSL::SSL::SSLContext.method_defined?(:groups=)
+
+    begin
+      probe = OpenSSL::SSL::SSLContext.new
+      probe.groups = "X25519MLKEM768"
+    rescue OpenSSL::SSL::SSLError
+      skip "X25519MLKEM768 not supported by this OpenSSL build"
+    end
+
+    start_ssl_server(ssl_opts: { ssl_groups: "X25519MLKEM768" })
+
+    pqc_ctx = new_ctx do |c|
+      c.verify_mode = OpenSSL::SSL::VERIFY_NONE
+      c.min_version = :TLS1_3
+      c.groups = "X25519MLKEM768"
+    end
+    assert_equal "https", send_http_read_resp_body(host: HOST4, ctx: pqc_ctx)
+
+    classical_ctx = new_ctx do |c|
+      c.verify_mode = OpenSSL::SSL::VERIFY_NONE
+      c.min_version = :TLS1_3
+      c.groups = "X25519"
+    end
+    assert_raises(OpenSSL::SSL::SSLError, EOFError, IOError, Errno::ECONNABORTED, Errno::ECONNRESET) do
+      send_http_read_response(host: HOST4, ctx: classical_ctx)
+    end
+  end
+
   def test_tls_compression_is_disabled
     start_ssl_server
 

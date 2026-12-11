@@ -716,6 +716,86 @@ class TestBinderMRI < TestBinderBase
     assert_equal ssl_ciphersuites, ssl_context_for_binder.ssl_ciphersuites
   end
 
+  def test_binder_parses_ssl_groups
+    skip_if :jruby
+    skip_unless :ssl
+
+    ssl_groups = "X25519:prime256v1"
+
+    @binder.parse ["ssl://0.0.0.0?#{ssl_query}&ssl_groups=#{Puma::Util.escape(ssl_groups)}"], @log_writer
+
+    assert_equal ssl_groups, ssl_context_for_binder.ssl_groups
+  end
+
+  def test_ssl_bind_round_trips_ssl_groups_array_and_special_chars
+    skip_if :jruby
+    skip_unless :ssl
+
+    config = Puma::Configuration.new do |c|
+      c.ssl_bind "0.0.0.0", "0", {
+        cert: File.expand_path("../ssl/cert_puma.pem", __FILE__),
+        key: File.expand_path("../ssl/puma_keypair.pem", __FILE__),
+        ssl_groups: %w[X25519 prime256v1]
+      }
+    end
+    config.clamp
+
+    @binder.parse config.options[:binds], @log_writer
+    assert_equal "X25519:prime256v1", ssl_context_for_binder.ssl_groups
+
+    # OpenSSL 3.5 group syntax can include ?, /, *, and spaces; verify URI escaping preserves them.
+    special = "?X25519MLKEM768:*X25519 / prime256v1"
+    config2 = Puma::Configuration.new do |c|
+      c.ssl_bind "0.0.0.0", "0", {
+        cert: "cert",
+        key: "key",
+        ssl_groups: special
+      }
+    end
+    config2.clamp
+
+    query = URI.parse(config2.options[:binds].first).query
+    params = Puma::Util.parse_query query
+    assert_equal special, params["ssl_groups"]
+  end
+
+  def test_binder_raises_on_invalid_ssl_groups
+    skip_if :jruby
+    skip_unless :ssl
+
+    assert_raises(Puma::MiniSSL::SSLError) do
+      @binder.parse ["ssl://0.0.0.0?#{ssl_query}&ssl_groups=NOT_A_REAL_GROUP"], @log_writer
+    end
+  end
+
+  def test_binder_raises_on_empty_ssl_groups
+    skip_if :jruby
+    skip_unless :ssl
+
+    assert_raises(Puma::MiniSSL::SSLError) do
+      @binder.parse ["ssl://0.0.0.0?#{ssl_query}&ssl_groups="], @log_writer
+    end
+  end
+
+  def test_minissl_context_ssl_groups_setter
+    skip_if :jruby
+    skip_unless :ssl
+
+    ctx = Puma::MiniSSL::Context.new
+    assert_nil ctx.ssl_groups
+
+    ctx.ssl_groups = "X25519:prime256v1"
+    assert_equal "X25519:prime256v1", ctx.ssl_groups
+
+    ctx.ssl_groups = %w[X25519 prime256v1]
+    assert_equal "X25519:prime256v1", ctx.ssl_groups
+
+    ctx.ssl_groups = nil
+    assert_nil ctx.ssl_groups
+
+    assert_raises(ArgumentError) { ctx.ssl_groups = 123 }
+  end
+
   def test_binder_parses_ssl_verification_flags_one
     skip_unless :ssl
 

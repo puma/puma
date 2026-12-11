@@ -327,6 +327,44 @@ class TestConfigFile < PumaTest
     assert ssl_binding.include?("&ssl_ciphersuites=#{ciphersuites}")
   end
 
+  def test_ssl_bind_with_ssl_groups
+    skip_if :jruby
+    skip_unless :ssl
+
+    groups = "X25519MLKEM768:X25519:prime256v1"
+    conf = Puma::Configuration.new do |c|
+      c.ssl_bind "0.0.0.0", "9292", {
+        cert: "cert",
+        key: "key",
+        ssl_groups: groups,
+      }
+    end
+
+    conf.clamp
+
+    ssl_binding = conf.options[:binds].first
+    assert ssl_binding.include?("&ssl_groups=#{Puma::Util.escape(groups)}")
+  end
+
+  def test_ssl_bind_with_ssl_groups_array
+    skip_if :jruby
+    skip_unless :ssl
+
+    groups = %w[X25519MLKEM768 X25519 prime256v1]
+    conf = Puma::Configuration.new do |c|
+      c.ssl_bind "0.0.0.0", "9292", {
+        cert: "cert",
+        key: "key",
+        ssl_groups: groups,
+      }
+    end
+
+    conf.clamp
+
+    ssl_binding = conf.options[:binds].first
+    assert ssl_binding.include?("&ssl_groups=#{Puma::Util.escape(groups.join(':'))}")
+  end
+
   def test_ssl_bind_with_verification_flags
     skip_if :jruby
     skip_unless :ssl
