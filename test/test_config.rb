@@ -893,8 +893,10 @@ class TestConfigFile < PumaTest
 
   def test_options_succeeds_when_clamped
     conf = Puma::Configuration.new
+    refute conf.clamped?
     conf.clamp
 
+    assert conf.clamped?
     assert_kind_of Puma::UserFileDefaultOptions, conf.options
   end
 

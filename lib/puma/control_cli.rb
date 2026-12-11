@@ -46,8 +46,10 @@ module Puma
       @control_auth_token = nil
       @control_ca_file = nil
       @config_file = nil
+      @config = nil
       @command = nil
       @environment = env['APP_ENV'] || env['RACK_ENV'] || env['RAILS_ENV']
+      @env = env
 
       @stdout = stdout
       @stderr = stderr
@@ -129,17 +131,30 @@ module Puma
         if @config_file
           # needed because neither `Puma::CLI` or `Puma::Server` are loaded
           require_relative '../puma'
+          require_relative 'cli' if @command == 'start'
 
           require_relative 'configuration'
           require_relative 'log_writer'
 
-          config = Puma::Configuration.new({ config_files: [@config_file] }, {} , env)
-          config.clamp
+          user_options = @control_auth_token ? { control_auth_token: @control_auth_token } : {}
+          @config = Puma::Configuration.new(user_options, {}, env) do |user_config, file_config|
+            user_config.state_path @state if @state
+            user_config.quiet if @quiet
+            user_config.pidfile @pidfile if @pidfile
+            if @control_url
+              control_options = @control_auth_token ? { auth_token: @control_auth_token } : {}
+              user_config.activate_control_app @control_url, control_options
+            end
+            user_config.environment @environment if @environment
+            file_config.load @config_file
+          end
+          Puma.cli_config = @config if defined?(Puma.cli_config)
+          @config.clamp
 
-          @state              ||= config.options[:state]
-          @control_url        ||= config.options[:control_url]
-          @control_auth_token ||= config.options[:control_auth_token]
-          @pidfile            ||= config.options[:pidfile]
+          @state              ||= @config.options[:state]
+          @control_url        ||= @config.options[:control_url]
+          @control_auth_token ||= @config.options[:control_auth_token]
+          @pidfile            ||= @config.options[:pidfile]
         end
       end
     rescue => e
@@ -322,8 +337,18 @@ module Puma
       puma_cmd = $0.gsub(/pumactl$/, 'puma')
       $0 = puma_cmd if File.exist?(puma_cmd)
 
-      cli = Puma::CLI.new run_args, log_writer
-      cli.run
+      if @config
+        Puma::Launcher.new(
+          @config,
+          env: @env,
+          log_writer: log_writer,
+          events: @config.events,
+          argv: run_args
+        ).run
+      else
+        cli = Puma::CLI.new run_args, log_writer
+        cli.run
+      end
     end
   end
 end

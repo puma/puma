@@ -50,7 +50,7 @@ module Puma
       @config = conf
       # Advertise the CLI Configuration before config files are loaded
       Puma.cli_config = @config if defined?(Puma.cli_config)
-      @config.clamp
+      @config.clamp unless @config.clamped?
 
       @options = @config.options
 
