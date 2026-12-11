@@ -265,7 +265,7 @@ module Puma
 
     # Bind the server to +url+. "tcp://", "unix://" and "ssl://" are the only
     # accepted protocols. Multiple urls can be bound to, calling +bind+ does
-    # not overwrite previous bindings.
+    # not overwrite previous bindings. "unix://" is not supported on Windows.
     #
     # The default is "tcp://[::]:9292" when IPv6 interfaces are available,
     # otherwise "tcp://0.0.0.0:9292".
