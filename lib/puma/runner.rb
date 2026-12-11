@@ -85,8 +85,10 @@ module Puma
         control.binder.activated_sockets.store(*activated)
       end
 
+      bind_url = control_bind_url(str)
+
       begin
-        control.binder.parse [str], nil, 'Starting control server'
+        control.binder.parse [bind_url], nil, 'Starting control server'
       rescue Errno::EADDRINUSE, Errno::EACCES => e
         raise e, "Error: Control server address '#{str}' is already in use. Original error: #{e.message}"
       end
@@ -186,6 +188,22 @@ module Puma
     end
 
     private
+
+    def control_bind_url(str)
+      umask = @options[:control_url_umask]
+      return str unless umask
+
+      uri = URI.parse(str)
+      return str unless uri.scheme == 'unix'
+
+      params = Util.parse_query(uri.query)
+      return str if params.key?('umask')
+
+      umask_str = umask.is_a?(Integer) ? format('%#o', umask) : umask.to_s
+      separator = uri.query.nil? ? '?' : (uri.query.empty? ? '' : '&')
+      "#{str}#{separator}umask=#{umask_str}"
+    end
+
     def ensure_output_directory_exists(path, io_name)
       unless Dir.exist?(File.dirname(path))
         raise "Cannot redirect #{io_name} to #{path}"
