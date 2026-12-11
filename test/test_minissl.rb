@@ -5,6 +5,10 @@ require "puma/minissl" if ::Puma::HAS_SSL
 class TestMiniSSL < PumaTest
 
   if Puma.jruby?
+    require "fileutils"
+    require "socket"
+    require "tmpdir"
+
     def test_raises_with_invalid_keystore_file
       ctx = Puma::MiniSSL::Context.new
 
@@ -21,6 +25,88 @@ class TestMiniSSL < PumaTest
           assert_equal("Keystore file '/unreadable/keystore' is not readable", exception.message)
         end
       end
+    end
+
+    def test_ssl_context_loads_keystore_once
+      ssl = File.expand_path "ssl", __dir__
+      Dir.mktmpdir do |dir|
+        keystore = File.join(dir, "keystore.jks")
+        FileUtils.cp "#{ssl}/keystore.jks", keystore
+
+        ctx = Puma::MiniSSL::Context.new
+        ctx.keystore = keystore
+        ctx.keystore_pass = "jruby_puma"
+        ctx.verify_mode = Puma::MiniSSL::VERIFY_NONE
+
+        ssl_ctx = Puma::MiniSSL::SSLContext.new(ctx)
+        File.delete(keystore)
+
+        2.times do
+          assert_instance_of Puma::MiniSSL::Engine, Puma::MiniSSL::Engine.server(ssl_ctx)
+        end
+      end
+    end
+
+    def test_ssl_context_loads_truststore_once
+      cert_path = File.expand_path "ssl/client_certs", __dir__
+      Dir.mktmpdir do |dir|
+        keystore = File.join(dir, "server.p12")
+        truststore = File.join(dir, "ca_store.p12")
+        FileUtils.cp "#{cert_path}/server.p12", keystore
+        FileUtils.cp "#{cert_path}/ca_store.p12", truststore
+
+        ctx = Puma::MiniSSL::Context.new
+        ctx.keystore = keystore
+        ctx.keystore_type = "pkcs12"
+        ctx.keystore_pass = "jruby_puma"
+        ctx.truststore = truststore
+        ctx.truststore_type = "pkcs12"
+        ctx.truststore_pass = "jruby_puma"
+        ctx.verify_mode = Puma::MiniSSL::VERIFY_PEER
+
+        ssl_ctx = Puma::MiniSSL::SSLContext.new(ctx)
+        File.delete(keystore, truststore)
+
+        2.times do
+          assert_instance_of Puma::MiniSSL::Engine, Puma::MiniSSL::Engine.server(ssl_ctx)
+        end
+      end
+    end
+
+    def test_server_accept_does_not_reload_keystore
+      ssl = File.expand_path "ssl", __dir__
+      Dir.mktmpdir do |dir|
+        keystore = File.join(dir, "keystore.jks")
+        FileUtils.cp "#{ssl}/keystore.jks", keystore
+
+        ctx = Puma::MiniSSL::Context.new
+        ctx.keystore = keystore
+        ctx.keystore_pass = "jruby_puma"
+        ctx.verify_mode = Puma::MiniSSL::VERIFY_NONE
+
+        listener = TCPServer.new "127.0.0.1", 0
+        server = Puma::MiniSSL::Server.new listener, ctx
+        File.delete(keystore)
+
+        2.times do
+          client = TCPSocket.new "127.0.0.1", listener.addr[1]
+          ssl_socket = server.accept
+          assert_instance_of Puma::MiniSSL::Socket, ssl_socket
+          ssl_socket.close
+          client.close
+        end
+      ensure
+        server&.close
+      end
+    end
+
+    def test_engine_server_accepts_context_for_backwards_compatibility
+      ctx = Puma::MiniSSL::Context.new
+      ctx.keystore = File.expand_path "ssl/keystore.jks", __dir__
+      ctx.keystore_pass = "jruby_puma"
+      ctx.verify_mode = Puma::MiniSSL::VERIFY_NONE
+
+      assert_instance_of Puma::MiniSSL::Engine, Puma::MiniSSL::Engine.server(ctx)
     end
   else
     def test_raises_with_invalid_key_file
