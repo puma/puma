@@ -514,17 +514,7 @@ class TestSSLResponseBackpressureAndClose < PumaTest
     # Let the server fill the kernel send/recv buffers to force write backpressure.
     sleep 0.15
 
-    raw = +""
-    Timeout.timeout(20) do
-      loop do
-        chunk = skt.readpartial(16 * 1024)
-        raw << chunk
-        sleep 0.001 if raw.bytesize < 64 * 1024
-      end
-    rescue EOFError
-    end
-
-    hdrs, body = raw.split("\r\n\r\n", 2)
+    hdrs, body = skt.read_response(timeout: 20, len: 16 * 1024).split("\r\n\r\n", 2)
     refute_nil body, "Expected HTTP headers + body, got: #{hdrs.inspect}"
     assert_equal expected_bytesize, body.bytesize if expected_bytesize
     [hdrs, body]
@@ -578,6 +568,7 @@ class TestSSLResponseBackpressureAndClose < PumaTest
     hdrs, raw_body = read_slowly_with_small_buffer(skt, nil)
 
     assert_match(/transfer-encoding:\s*chunked/i, hdrs)
+    assert raw_body.end_with?("\r\n0\r\n\r\n")
     decoded = decode_chunked(raw_body)
     assert_equal Digest::SHA256.hexdigest(expected), Digest::SHA256.hexdigest(decoded)
     assert_empty @log_writer.stderr.string
