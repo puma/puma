@@ -199,4 +199,52 @@ class TestResponseHeader < PumaTest
     assert_includes data, "x-custom-multi: val1\r\nx-custom-multi: val2\r\n"
     assert_includes data, "x-custom-empty: \r\n"
   end
+
+  def test_early_hints_headers_are_lowercased
+    app = ->(env) do
+      env['rack.early_hints'].call('Link' => '</app.css>; rel=preload', 'X-Custom-Hint' => 'Val')
+      [200, {}, ['Hello']]
+    end
+
+    server_run(app: app, early_hints: true)
+    data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    assert_includes data, "HTTP/1.1 103 Early Hints\r\n"
+    assert_includes data, "link: </app.css>; rel=preload\r\n"
+    assert_includes data, "x-custom-hint: Val\r\n"
+    refute_includes data, "Link:"
+    refute_includes data, "X-Custom-Hint:"
+  end
+
+  def test_const_response_headers_are_lowercase
+    Puma::Const::ERROR_RESPONSE.each do |code, resp|
+      lines = resp.split("\r\n\r\n", 2).first.split("\r\n").drop(1)
+      lines.each do |line|
+        name = line.split(":", 2).first
+        refute_match(/[A-Z]/, name, "ERROR_RESPONSE[#{code}] has uppercase header name: #{line.inspect}")
+      end
+    end
+
+    Puma::Const.constants(false).each do |const_name|
+      val = Puma::Const.const_get(const_name)
+      next unless val.is_a?(String)
+      next unless val.include?(":") && val.end_with?(": ", "\r\n")
+
+      lines = val.start_with?("HTTP/1.") ? val.split("\r\n\r\n", 2).first.split("\r\n").drop(1) : val.split("\r\n")
+      lines.each do |line|
+        next unless line.include?(":")
+        name = line.split(":", 2).first
+        refute_match(/[A-Z]/, name, "Puma::Const::#{const_name} has uppercase header name: #{val.inspect}")
+      end
+    end
+  end
+
+  def test_lowercase_response_headers_guard
+    assert_raises(RuntimeError) do
+      LowercaseResponseHeadersGuard.assert_lowercase_headers!("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+    end
+
+    # Lowercase header names with uppercase values are allowed
+    assert_nil LowercaseResponseHeadersGuard.assert_lowercase_headers!("HTTP/1.1 200 OK\r\netag: \"ABC\"\r\ncontent-length: 0\r\n\r\n")
+  end
 end

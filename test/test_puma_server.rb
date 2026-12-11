@@ -591,8 +591,8 @@ class TestPumaServer < PumaServerTestBase
 
     expected_resp = <<~EOF.gsub("\n", "\r\n") + "\r\n"
       HTTP/1.1 103 Early Hints
-      Link: </style.css>; rel=preload; as=style
-      Link: </script.js>; rel=preload
+      link: </style.css>; rel=preload; as=style
+      link: </script.js>; rel=preload
 
       HTTP/1.1 200 OK
       x-hello: World
@@ -2310,7 +2310,7 @@ class TestPumaServer < PumaServerTestBase
 
     response = send_http_read_all "HEAD / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
 
-    assert_match "X-header: first line\r\nX-header: second line\r\n", response
+    assert_match "x-header: first line\r\nx-header: second line\r\n", response
   end
 
   def send_proxy_v1_http(req, remote_ip, multisend = false)
