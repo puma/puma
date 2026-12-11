@@ -137,11 +137,20 @@ exec docker run --rm --init \
         ;;
 
       turbo_rails)
-        echo "--- :package: Install Node.js, Yarn, Chromium & SQLite for turbo-rails"
-        apt-get install -y -qq --no-install-recommends nodejs npm libsqlite3-dev
+        echo "--- :package: Install Node.js, Yarn, Google Chrome & SQLite for turbo-rails"
+        apt-get install -y -qq --no-install-recommends nodejs npm libsqlite3-dev gnupg
         npm install -g yarn --silent
-        apt-get install -y -qq --no-install-recommends chromium || \
-          apt-get install -y -qq --no-install-recommends chromium-browser || true
+        CHROME_DEB="/bk-cache/google-chrome-stable_current_amd64.deb"
+        if [[ ! -f "${CHROME_DEB}" ]]; then
+          curl -fsSL --retry 3 -o "${CHROME_DEB}" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+        fi
+        apt-get install -y -qq --no-install-recommends "${CHROME_DEB}"
+        cat > /usr/local/bin/chrome-no-sandbox <<'\''EOF'\''
+#!/usr/bin/env bash
+exec /usr/bin/google-chrome-stable --no-sandbox --disable-dev-shm-usage "$@"
+EOF
+        chmod +x /usr/local/bin/chrome-no-sandbox
+        export BROWSER_PATH=/usr/local/bin/chrome-no-sandbox
         rm -rf tmp/turbo-rails
         git clone --quiet https://github.com/hotwired/turbo-rails.git tmp/turbo-rails
         git -C tmp/turbo-rails checkout --quiet 37530c08780fa6f6dbb56a633de4b81169bdd174

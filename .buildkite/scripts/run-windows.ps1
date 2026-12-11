@@ -153,7 +153,11 @@ bundle install --jobs=4 --retry=3
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "--- :hammer: Compile Puma"
-bundle exec rake compile
+if ($RubySpec -eq "3.0") {
+  bundle exec rake compile -- --with-cflags="-Wno-incompatible-pointer-types"
+} else {
+  bundle exec rake compile
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "+++ :test_tube: Run test suite"

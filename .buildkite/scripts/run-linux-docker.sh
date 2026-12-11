@@ -22,7 +22,6 @@ docker_env=(
   -e "PUMA_BK_RUBY=${PUMA_BK_RUBY:-}"
   -e "PUMA_BK_LEGACY_OPENSSL=${PUMA_BK_LEGACY_OPENSSL:-false}"
   -e "PUMA_BK_STEP_KEY=${STEP_KEY}"
-  -e "MT_CPU=${MT_CPU:-4}"
 )
 if [[ "${MODE}" != "rubocop" ]]; then
   docker_env+=(-e "PUMA_NO_RUBOCOP=true")
@@ -132,6 +131,10 @@ exec docker run --rm --init \
 
     if [[ "${PUMA_BK_VARIANT}" == "yjit" ]]; then
       export RUBYOPT="${RUBYOPT:+$RUBYOPT }--yjit"
+    fi
+
+    if [[ "${PUMA_BK_VARIANT}" == "rack2" ]]; then
+      bundle exec ruby -Ilib -rpuma/configuration -e "conf = Puma::Configuration.new { |c| c.rackup \"test/rackup/hello-bind.ru\" }; conf.clamp; conf.app; puts \"rack2 check: Rack=#{Rack.release} binds=#{conf.options[:binds].inspect}\""
     fi
 
     echo "+++ :test_tube: Run test suite"
