@@ -18,13 +18,13 @@ def command(cfg)
 end
 
 def expected_violation(cfg)
-  File.read(cfg)[/^\\\* expect: (\S+) violated by (#\d+)/] && [$1, $2]
+  File.read(cfg)[/^\\\* expect: (\S+) violated by (\S+)/] && [$1, $2]
 end
 
 def verdict(output, cfg)
   return [:pass, nil] if output.include?("Model checking completed. No error has been found.")
 
-  violated = output[/(?:Invariant|Temporal property) (\w+) (?:is|was) violated/, 1]
+  violated = output[/(?:Invariant|Temporal property|Action property) (\w+) (?:is|was) violated/, 1]
   violated ||= File.read(cfg)[/^PROPERTIES\s+(\w+)\s*\z/, 1] if output.include?("Temporal properties were violated")
   violated ? [:violated, violated] : [:error, nil]
 end
@@ -33,18 +33,18 @@ failures = MODELS.filter_map do |cfg|
   name = File.basename(cfg, ".cfg")
   output, = Open3.capture2e(*command(cfg))
   result, property = verdict(output, cfg)
-  expected, issue = expected_violation(cfg)
+  expected, reference = expected_violation(cfg)
 
   message =
     case [result, expected]
     in [:pass, nil] then nil
     in [:violated, String] if property == expected then nil
-    in [:pass, String] then "#{expected} now holds. #{issue} may be fixed: remove the expect line from #{name}.cfg"
+    in [:pass, String] then "#{expected} now holds. #{reference} may be fixed: remove the expect line from #{name}.cfg"
     in [:violated, _] then "#{property} violated"
     else "checker did not finish:\n#{output.lines.last(20).join}"
     end
 
-  status = message ? "FAIL" : (expected ? "ok (known violation, #{issue})" : "ok")
+  status = message ? "FAIL" : (expected ? "ok (known violation, #{reference})" : "ok")
   puts "#{name}: #{status}"
   "#{name}: #{message}\n#{output if result == :violated}" if message
 end

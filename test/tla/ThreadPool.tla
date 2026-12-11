@@ -231,4 +231,19 @@ AcceptLoopAdmitsIOThreads ==
   [](acceptLoop = "sleeping" /\ BusyThreads < max + IOAllowance
        => <>(acceptLoop # "sleeping" \/ BusyThreads >= max + IOAllowance))
 QueuedRequestStarts == (probe = "queued") ~> (probe = "started")
+
+\* Check the resize transition itself, not an unrelated missed signal or a
+\* subsequent request completion that happens to wake the accept loop.
+ResizeSignalsNewRoom ==
+  [][(acceptLoop = "sleeping" /\ ~GateOpen /\ max' > max /\ GateOpen'
+      /\ \A t \in Live : pc[t] = "app")
+      => acceptLoop' # "sleeping"]_vars
+
+\* Exercise the drain guarantee with work already enqueued before the shrink,
+\* not a producer that obtained admission just before the limit changed.
+ShrinkWithBacklog == max' # max => (max' < max /\ todo > 0)
+
+\* A worker can retire while there is queued work, but not the last worker.
+RetirementPreservesBacklog ==
+  [][(spawned > 0 /\ todo > 0) => spawned' > 0]_vars
 =============================================================================

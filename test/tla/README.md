@@ -12,8 +12,18 @@
 | `accept_loop_wakes` | With queue requests off, the accept loop does not sleep while the pool has room. |
 | `trim_keeps_queue_moving` | Every accepted request starts while auto-trim runs. |
 | `accept_loop_admits_io_threads` | With queue requests off, the accept loop admits requests up to `max_threads` plus the IO thread allowance. |
+| `resize_io_wakeup` | Raising `max` signals a sleeping accept loop when the new IO-aware limit has room. |
+| `resize_zero_drain` | The last worker does not retire with a backlog when `max` is lowered to zero. |
 
-A model with a line like `\* expect: AcceptLoopWakesWithRoom violated by #4304` records a known bug. The check passes while that property fails, and fails when it starts to hold, so the fix must also remove the line.
+A model with a line like `\* expect: AcceptLoopWakesWithRoom violated by #4304` records a known bug. The check passes while that property fails, and fails when it starts to hold, so the fix must also remove the line. The reference can also point to a counterexample below.
+
+### Resize IO wakeup
+
+Start at `max_threads = 1`, `max_io_threads = 1`, with one IO-marked worker and one normal worker both inside the app. The accept loop goes to sleep: two workers are busy and the admission limit is two. Raise `max_threads` to two. The new limit is three, but `update_min_max` tests `busy_threads < @max` (`2 < 2`) before broadcasting. A fresh `wait_until_not_full` returns immediately; the existing waiter needs some other wakeup. Neither worker is still in the middle of marking itself IO.
+
+### Resize zero drain
+
+Start at `max_threads = 1`, `max_io_threads = 1`. With one IO-marked worker, enqueue another item. This spawns a normal worker. Shrink to `(min, max) = (0, 0)` before the normal worker takes the item. At loop top, the normal worker is over the new limit and exits. The IO worker then finds that the normal count (zero) is not less than `@max` (also zero), so it exits **before** the last-worker guard in `trim_thread_if_requested`. The result is `spawned = 0, todo = 1`. The action constraint requires a backlog at the time of the shrink; this isn't a request arriving after the pool was disabled.
 
 ## What it does not check
 
