@@ -2,6 +2,7 @@
 
 module PumaGemManifest
   SHIPPED = %w[
+    .yardopts
     History.md
     LICENSE
     README.md

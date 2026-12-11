@@ -5,6 +5,7 @@ scratch/
 *.so
 *.jar
 doc
+.yardoc/
 log
 pkg
 tmp
