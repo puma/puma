@@ -507,6 +507,58 @@ class TestThreadPool < PumaTest
     5.times { release << true }
   end
 
+  def test_update_min_max_zero_last_io_worker_drains_backlog
+    started = Queue.new
+    release = Queue.new
+    processed = Queue.new
+    pool = new_pool(0, 1, max_io_threads: 1) do |worker, item|
+      if item == :io
+        worker.mark_as_io_thread!
+        started << true
+        release.pop
+      end
+      processed << item
+    end
+
+    pool << :io
+    started.pop
+    pool.with_mutex do
+      pool << :first << :second
+      pool.update_min_max(0, 0)
+    end
+    # The new normal worker takes :first on its initial iteration, then retires.
+    wait_until { pool.spawned == 1 }
+    assert_equal 1, pool.backlog
+    release << true
+    wait_until { pool.spawned == 0 }
+    assert_equal 0, pool.backlog
+    assert_equal 3, processed.size
+  ensure
+    release << true
+  end
+
+  def test_update_min_max_raising_max_wakes_waiter_with_io_allowance
+    started = Queue.new
+    release = Queue.new
+    entered = Queue.new
+    pool = new_pool(1, 1, max_io_threads: 1) do |worker, kind|
+      worker.mark_as_io_thread! if kind == :io
+      started << true
+      release.pop
+    end
+    [:io, :normal].each { |kind| pool << kind; started.pop }
+
+    waiter = Thread.new do
+      pool.with_mutex { entered << true; pool.wait_until_not_full }
+    end
+    entered.pop # resize cannot acquire the mutex until the waiter sleeps
+    pool.update_min_max(1, 2)
+    assert waiter.join(1), 'raising max should wake the waiter before either worker finishes'
+  ensure
+    2.times { release << true }
+    waiter&.join(1)
+  end
+
   def test_update_min_max_raising_max_unblocks_wait_until_not_full
     started = Queue.new
     release = Queue.new

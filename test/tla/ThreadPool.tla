@@ -28,7 +28,8 @@ OverMaxProcessors(iov) == NormalProcessorsDelta(iov, spawned, max) > 0
 
 BusyThreads == spawned - waiting + todo
 IOAllowance == IF IOCount(io) < MaxIOThreads THEN IOCount(io) ELSE MaxIOThreads
-GateOpen == BusyThreads < max + IOAllowance
+NotFull(mx) == BusyThreads < mx + IOAllowance
+GateOpen == NotFull(max)
 
 SignalNotFull ==
   acceptLoop' = IF acceptLoop = "sleeping" THEN "checking" ELSE acceptLoop
@@ -104,7 +105,7 @@ ThreadStarts(t) ==
 ThreadLoopTop(t) ==
   /\ pc[t] = "top"
   /\ IF io[t]
-       THEN IF NormalCount(io) < max
+       THEN IF NormalCount(io) < max \/ (spawned = 1 /\ todo > 0)
               THEN TrimThreadIfRequested(t, [io EXCEPT ![t] = FALSE])
               ELSE TrimThread(t, io, trimRequested, waiting)
        ELSE TrimThreadIfRequested(t, io)
@@ -177,7 +178,7 @@ UpdateMinMax(m) ==
   /\ pc' = IF NormalProcessorsDelta(io, spawned, m) > 0
              THEN [t \in Tid |-> IF pc[t] = "idle" THEN "woken" ELSE pc[t]]
              ELSE pc
-  /\ acceptLoop' = IF BusyThreads < m /\ acceptLoop = "sleeping"
+  /\ acceptLoop' = IF NotFull(m) /\ acceptLoop = "sleeping"
                      THEN "checking" ELSE acceptLoop
   /\ UNCHANGED <<io, todo, spawned, waiting, probe, probePos>>
 
@@ -246,11 +247,11 @@ ResizeSignalsNewRoom ==
       => acceptLoop' # "sleeping"]_vars
 
 \* With queue_requests on, admission does not wait for a worker. Check drain
-\* with one backlog slot and no submissions after the shrink to zero.
+\* with two backlog slots and no submissions after the shrink to zero.
 QueueRequestsOn == TRUE
 ShrinkWithBacklog ==
   /\ (max' # max => (max' < max /\ todo > 0))
-  /\ todo' <= 1
+  /\ todo' <= 2
   /\ (max = 0 => todo' <= todo)
 
 \* A worker can retire while there is queued work, but not the last worker.

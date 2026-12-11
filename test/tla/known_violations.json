@@ -1,5 +1,3 @@
 {
-  "accept_loop_wakes": { "property": "AcceptLoopWakesWithRoom", "issue": 4304 },
-  "resize_io_wakeup": { "property": "ResizeSignalsNewRoom", "issue": 4408 },
-  "resize_zero_drain": { "property": "RetirementPreservesBacklog", "issue": 4409 }
+  "accept_loop_wakes": { "property": "AcceptLoopWakesWithRoom", "issue": 4304 }
 }

@@ -29,7 +29,7 @@
         "WaitForWork",
         "RequestFinishes"
       ],
-      "sha256": "00446eec889bfe53"
+      "sha256": "b08782361e76ac8c"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -51,10 +51,17 @@
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#wait_until_not_full",
       "tla": [
-        "WaitUntilNotFull",
-        "GateOpen"
+        "WaitUntilNotFull"
       ],
-      "sha256": "515c858339dcd53e"
+      "sha256": "ffdf45afbb3ececd"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#not_full?",
+      "tla": [
+        "NotFull"
+      ],
+      "sha256": "827eeacb1e6f0707"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -86,7 +93,7 @@
       "tla": [
         "UpdateMinMax"
       ],
-      "sha256": "f28500f246a1ec5c"
+      "sha256": "adc3adfcf46869df"
     },
     {
       "file": "lib/puma/thread_pool.rb",

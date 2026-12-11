@@ -204,8 +204,8 @@ module Puma
 
           mutex.synchronize do
             if processor.marked_as_io_thread?
-              if @processors.count { |t| !t.marked_as_io_thread? } < @max
-                # We're not at max processor threads, so the io thread can rejoin the normal population.
+              if @processors.count { |t| !t.marked_as_io_thread? } < @max || (@spawned == 1 && !todo.empty?)
+                # Rejoin to drain queued work if we're the last worker, even if max was lowered to zero.
                 processor.marked_as_io_thread = false
               else
                 # We're already at max threads, so we exit the extra io thread.
@@ -357,15 +357,17 @@ module Puma
 
     def wait_until_not_full
       with_mutex do
-        while true
-          return if @shutdown
-          io_threads = [@processors.count(&:marked_as_io_thread?), @max_io_threads].min
-          return if (@spawned - @waiting + @todo.size) < @max + io_threads
-
-          @not_full.wait @mutex
-        end
+        @not_full.wait(@mutex) until @shutdown || not_full?
       end
     end
+
+    # Must be called with @mutex held.
+    def not_full?
+      io_threads = [@processors.count(&:marked_as_io_thread?), @max_io_threads].min
+      (@spawned - @waiting + @todo.size) < @max + io_threads
+    end
+
+    private :not_full?
 
     # @version 5.0.0
     def with_mutex(&block)
@@ -416,7 +418,7 @@ module Puma
         @trim_requested = max_trims if @trim_requested > max_trims
 
         @not_empty.broadcast if over_max_processors?
-        @not_full.broadcast if (@spawned - @waiting + @todo.size) < @max
+        @not_full.broadcast if not_full?
       end
     end
 
