@@ -52,7 +52,7 @@ module Puma
     ALLOWED_TRANSFER_ENCODING = %w[compress deflate gzip].freeze
 
     # chunked body validation (RFC 9112 §7.1, §7.1.1)
-    CHUNK_SIZE_VALID = /\A\h+\z/.freeze
+    CHUNK_SIZE_VALID = /\A\h{1,15}\z/.freeze
     CHUNK_EXT_TCHAR = /[!#$%&'*+\-.^_`|~0-9A-Za-z]/.freeze
     CHUNK_EXT_TOKEN = /#{CHUNK_EXT_TCHAR}+/.freeze
     CHUNK_EXT_QUOTED = /"(?:[\t \x21\x23-\x5B\x5D-\x7E\x80-\xFF]|\\[\t \x21-\x7E\x80-\xFF])*"/n.freeze
