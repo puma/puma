@@ -7,8 +7,10 @@ STEP_KEY="${BUILDKITE_STEP_KEY:-macos}"
 mkdir -p .bk-cache/rubies ".bk-cache/bundle/${STEP_KEY}"
 CACHE_DIR="$(realpath .bk-cache)"
 
-echo "--- :wrench: Tune macOS TCP TIME_WAIT (net.inet.tcp.msl=1000)"
+echo "--- :wrench: Tune macOS TCP TIME_WAIT (net.inet.tcp.msl=1000) and file descriptor limit"
 sudo -n sysctl -w net.inet.tcp.msl=1000
+ulimit -n 10240
+ulimit -a
 
 RUBY_DIR="${CACHE_DIR}/rubies/ruby-${PUMA_BK_RUBY}-darwin-arm64"
 if [[ ! -x "${RUBY_DIR}/bin/ruby" ]]; then
@@ -31,7 +33,7 @@ export TESTOPTS="${TESTOPTS:--v}"
 export PUMA_NO_RUBOCOP=true
 export PUMA_MAKE_WARNINGS_INTO_ERRORS=true
 export BUNDLE_PATH="${CACHE_DIR}/bundle/${STEP_KEY}"
-export MT_CPU="${MT_CPU:-4}"
+export MT_CPU="${MT_CPU:-2}"
 
 # Ensure OpenSSL headers/libs are discoverable via Homebrew if needed
 if [[ -d /opt/homebrew/opt/openssl@3 ]]; then

@@ -86,7 +86,7 @@ steps:
         key: "mri-u22-3-0"
         <<: *linux_amd64_step
         env:
-          PUMA_BK_IMAGE: "rubylang/ruby:3.0-jammy"
+          PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04"
           PUMA_BK_RUBY: "3.0"
 
@@ -94,7 +94,7 @@ steps:
         key: "mri-u22-3-0-no-ssl"
         <<: *linux_amd64_step
         env:
-          PUMA_BK_IMAGE: "rubylang/ruby:3.0-jammy"
+          PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04"
           PUMA_BK_RUBY: "3.0"
           PUMA_BK_VARIANT: "no_ssl"
@@ -103,7 +103,7 @@ steps:
         key: "mri-u22-3-0-rack2"
         <<: *linux_amd64_step
         env:
-          PUMA_BK_IMAGE: "rubylang/ruby:3.0-jammy"
+          PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04"
           PUMA_BK_RUBY: "3.0"
           PUMA_BK_VARIANT: "rack2"
@@ -173,7 +173,7 @@ steps:
         key: "mri-arm-3-0"
         <<: *linux_arm64_step
         env:
-          PUMA_BK_IMAGE: "ruby:3.0"
+          PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04-arm"
           PUMA_BK_RUBY: "3.0"
 

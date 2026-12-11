@@ -44,6 +44,24 @@ exec docker run --rm --init \
     apt-get install -y -qq --no-install-recommends \
       ca-certificates curl git build-essential pkg-config ragel libssl-dev zlib1g-dev libffi-dev libyaml-dev
 
+    # Optional: install Ruby 3.0 from ruby/ruby-builder on ubuntu:22.04 (includes OpenSSL 1.1)
+    if [[ "${PUMA_BK_RUBY}" == "3.0" && "${PUMA_BK_IMAGE}" == ubuntu:22.04 ]]; then
+      echo "--- :ruby: Install prebuilt Ruby 3.0.7"
+      case "$(uname -m)" in
+        x86_64)  ARCH="x64" ;;
+        aarch64) ARCH="arm64" ;;
+        *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
+      esac
+      RUBY30_DIR="/bk-cache/rubies/ruby-3.0.7-ubuntu-22.04-${ARCH}"
+      if [[ ! -x "${RUBY30_DIR}/bin/ruby" ]]; then
+        rm -rf "${RUBY30_DIR}"
+        mkdir -p "${RUBY30_DIR}"
+        curl -fsSL --retry 3 "https://github.com/ruby/ruby-builder/releases/download/ruby-3.0.7/ruby-3.0.7-ubuntu-22.04-${ARCH}.tar.gz" \
+          | tar -xz -C "${RUBY30_DIR}" --strip-components=1
+      fi
+      export PATH="${RUBY30_DIR}/bin:${PATH}"
+    fi
+
     # Optional: install TruffleRuby from ruby/ruby-builder or truffleruby-dev-builder
     if [[ "${PUMA_BK_RUBY}" == "truffleruby" || "${PUMA_BK_RUBY}" == "truffleruby-head" ]]; then
       echo "--- :ruby: Install ${PUMA_BK_RUBY}"
