@@ -145,6 +145,17 @@ end
 class TestPumaServer < PumaServerTestBase
   parallelize_me!
 
+  def test_empty_body_rack_input_is_deprecated
+    skip "Rack 3.1 or later" if defined?(::Rack) && Gem::Version.new(::Rack.release) < Gem::Version.new("3.1.0")
+    input = nil
+    server_run do |env|
+      input = env["rack.input"]
+      [200, {}, ["ok"]]
+    end
+    send_http_read_response GET_11
+    assert_same Puma::Client::DeprecatedEmptyBody, input
+  end
+
   def test_nil_rack_input_on_empty_body
     skip "Rack 3.1 or later" if defined?(::Rack) && Gem::Version.new(::Rack.release) < Gem::Version.new("3.1.0")
     inputs = []

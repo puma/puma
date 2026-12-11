@@ -1700,7 +1700,10 @@ module Puma
 
     # Leave +rack.input+ unset for requests with no body, as Rack 3.1 allows,
     # instead of setting it to an empty stream. Apps then need to check for
-    # +nil+ before reading it. Has no effect with Rack before 3.1, which
+    # +nil+ before reading it. Without this, an app that reads the empty stream
+    # (+read+, +gets+, or +each+) under Rack 3.1 or later gets a deprecation
+    # warning once per process, since leaving it unset will become the default
+    # in a future major version. Has no effect with Rack before 3.1, which
     # requires +rack.input+.
     #
     # The default is +false+.
