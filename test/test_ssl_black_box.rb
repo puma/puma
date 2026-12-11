@@ -505,7 +505,10 @@ class TestSSLResponseBackpressureAndClose < PumaTest
   end
 
   def read_slowly_with_small_buffer(skt, expected_bytesize)
-    skt.to_io.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 8 * 1024) rescue nil
+    # Keep SO_RCVBUF above loopback MSS (64 KB on Linux, 16 KB on FreeBSD) so
+    # TCP_CORK does not stall 200ms per segment, while staying well below the
+    # 512 KB–2 MB responses so the initial pause forces write backpressure.
+    skt.to_io.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 128 * 1024) rescue nil
     skt << "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
 
     # Let the server fill the kernel send/recv buffers to force write backpressure.
@@ -514,7 +517,7 @@ class TestSSLResponseBackpressureAndClose < PumaTest
     raw = +""
     Timeout.timeout(20) do
       loop do
-        chunk = skt.readpartial(4096)
+        chunk = skt.readpartial(16 * 1024)
         raw << chunk
         sleep 0.001 if raw.bytesize < 64 * 1024
       end

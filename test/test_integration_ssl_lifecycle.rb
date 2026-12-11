@@ -326,6 +326,7 @@ class TestIntegrationSSLLifecycle < TestIntegration
     skt1 = make_client.call(record_cb: true)
     @ios_to_close << skt1
     skt1.connect
+    created_sec = Time.now.to_i
     skt1.syswrite("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
     assert_includes skt1.read, "https"
     skt1.close
@@ -341,8 +342,10 @@ class TestIntegrationSSLLifecycle < TestIntegration
     assert skt2.session_reused?, "Expected TLS 1.2 session to be reused before timeout"
     skt2.close
 
-    # After the 1-second session timeout elapses, the same session must not be reused.
-    sleep 1.5
+    # OpenSSL checks session expiry at 1-second time_t granularity
+    # (`timeout < now - time`), so wait until at least 2 full integer seconds
+    # have elapsed past creation before verifying expiry.
+    sleep 0.1 until Time.now.to_i >= created_sec + 2
     skt3 = make_client.call
     @ios_to_close << skt3
     skt3.session = OpenSSL::SSL::Session.new(session_pems.first)
