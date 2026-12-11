@@ -2,7 +2,21 @@
 
 ## Overview
 
-![https://bit.ly/2iJuFky](images/puma-general-arch.png)
+```mermaid
+flowchart LR
+  Client[Client] -->|Connect| Socket[Socket]
+  Socket -.->|Listen| W1
+  Socket -.->|Listen| W2
+  subgraph Puma[Puma]
+    Runner[Master / Runner]
+    subgraph W1[Worker 1]
+      T1[Thread] ~~~ T2[Thread]
+    end
+    subgraph W2[Worker 2]
+      T3[Thread] ~~~ T4[Thread]
+    end
+  end
+```
 
 Puma is a threaded Ruby HTTP application server processing requests across a TCP
 and/or UNIX socket.
@@ -28,7 +42,23 @@ A _worker_ is always a process. The threads created by Puma's
 
 ## How Requests Work
 
-![https://bit.ly/2zwzhEK](images/puma-connection-flow.png)
+```mermaid
+flowchart LR
+  subgraph Socket[Socket]
+    Backlog["Backlog<br/>Unaccepted"]
+  end
+  subgraph Worker[Worker]
+    Reactor["Reactor<br/>Accepted"]
+    Todo["Todo Queue<br/>Bytes Read"]
+    subgraph Pool[Thread Pool]
+      Idle["Idle Thread"]
+      Busy["Active Thread<br/>Rack App"]
+    end
+    Reactor -.-> Todo
+    Todo -.-> Pool
+  end
+  Backlog -.->|Accept| Reactor
+```
 
 * Upon startup, Puma listens on a TCP or UNIX socket.
   * The socket backlog is configured with a default of 1024, but the actual
@@ -63,7 +93,21 @@ A _worker_ is always a process. The threads created by Puma's
 
 ### `queue_requests`
 
-![https://bit.ly/2zxCJ1Z](images/puma-connection-flow-no-reactor.png)
+```mermaid
+flowchart LR
+  subgraph Socket[Socket]
+    Backlog["Backlog<br/>Unaccepted"]
+  end
+  subgraph Worker[Worker — queue_requests: false]
+    Todo["Todo Queue<br/>Accepted"]
+    subgraph Pool[Thread Pool]
+      T1["Thread<br/>Read Request"]
+      T2["Thread<br/>Rack App"]
+    end
+    Todo -.-> Pool
+  end
+  Backlog -.->|Accept| Todo
+```
 
 The `queue_requests` option is `true` by default, enabling the reactor used to
 buffer requests as described above.

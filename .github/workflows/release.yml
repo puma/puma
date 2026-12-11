@@ -36,3 +36,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+      - name: Trigger puma.io docs deploy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DISPATCH_TOKEN: ${{ secrets.PUMA_IO_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "PUMA_IO_DISPATCH_TOKEN not set; skipping puma.io deploy trigger"
+            exit 0
+          fi
+          is_latest="$(gh release view "$TAG" --json isDraft,isPrerelease,isLatest --jq '(.isDraft | not) and (.isPrerelease | not) and .isLatest')"
+          if [ "$is_latest" != "true" ]; then
+            echo "$TAG is not the latest published release; skipping puma.io deploy trigger"
+            exit 0
+          fi
+          GH_TOKEN="$DISPATCH_TOKEN" gh api repos/puma/puma.io/dispatches \
+            -f event_type=puma-released \
+            -f "client_payload[tag]=$TAG"
+          echo "Triggered puma.io docs deploy for $TAG"
