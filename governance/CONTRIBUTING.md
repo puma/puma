@@ -204,7 +204,7 @@ All pull requests (except from maintainers or docs-only changes under `docs/`) m
 
 If you use AI tools to assist with a pull request, you are still fully responsible for the submission: disclose any AI assistance in the PR description, verify the changes and tests yourself, and be able to explain your code and respond to review feedback in your own words.
 
-There's no need to update the changelog ([`History.md`](../History.md)); that is done [when a new release is made](RELEASING.md).
+There's no need to update a changelog; release notes are published on [GitHub Releases](https://github.com/puma/puma/releases) [when a new release is made](RELEASING.md).
 
 If changes are suggested, and you agree with them, please use a separate commit
 for them.  We can always squash commits when merging.

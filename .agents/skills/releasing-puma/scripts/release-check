@@ -16,14 +16,6 @@ code_name = const[/CODE_NAME = "([^"]*)"/, 1].to_s
 placeholders = ["", "TODO", "TBD", "FIXME", "PLACEHOLDER", "CODENAME", "???", "To Be Named", "INSERT CODENAME HERE"]
 check.("lib/puma/const.rb", !placeholders.include?(code_name), "CODE_NAME is missing or a placeholder: #{code_name.inspect}")
 
-heading = File.read("History.md")[/^## #{Regexp.escape(version)} \/.*$/]
-check.("History.md", heading, "No changelog entry for #{version}")
-check.("History.md", heading.nil? || heading.match?(/\A## \S+ \/ \d{4}-\d{2}-\d{2}\z/), "Entry for #{version} has a missing or malformed date: #{heading.inspect}")
-if heading
-  out, status = Open3.capture2e(File.join(__dir__, "release-notes"), version, "History.md")
-  check.("History.md", status.success?, out.strip)
-end
-
 if major_release
   guide = "docs/upgrading/#{major}.0-Upgrade.md"
   check.(guide, File.size?(guide), "Major release needs a non-empty #{guide}")

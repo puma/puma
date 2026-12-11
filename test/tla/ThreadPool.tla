@@ -97,6 +97,10 @@ TrimThreadIfRequested(t, iov) ==
         THEN TrimThread(t, iov, trimRequested, waiting)
         ELSE WorkLoop(t, iov, trimRequested, waiting)
 
+ThreadStarts(t) ==
+  /\ pc[t] = "start"
+  /\ WorkLoop(t, io, trimRequested, waiting)
+
 ThreadLoopTop(t) ==
   /\ pc[t] = "top"
   /\ IF io[t]
@@ -127,7 +131,7 @@ SpawnThreadIfNeeded(t) ==
   /\ pc[t] = "marking"
   /\ IF waiting < todo /\ CanSpawnProcessor
        THEN LET n == NewId
-            IN /\ pc' = [pc EXCEPT ![t] = "app", ![n] = "top"]
+            IN /\ pc' = [pc EXCEPT ![t] = "app", ![n] = "start"]
                /\ io' = [io EXCEPT ![n] = FALSE]
                /\ spawned' = spawned + 1
        ELSE /\ pc' = [pc EXCEPT ![t] = "app"]
@@ -146,7 +150,7 @@ AcceptAndPush ==
   /\ LET newTodo == todo + 1
          spawn == waiting < newTodo /\ CanSpawnProcessor
          n == NewId
-         pc1 == IF spawn THEN [pc EXCEPT ![n] = "top"] ELSE pc
+         pc1 == IF spawn THEN [pc EXCEPT ![n] = "start"] ELSE pc
      IN /\ todo' = newTodo
         /\ spawned' = IF spawn THEN spawned + 1 ELSE spawned
         /\ io' = IF spawn THEN [io EXCEPT ![n] = FALSE] ELSE io
@@ -193,6 +197,7 @@ SpuriousGateWakeup ==
 
 Next ==
   \/ \E t \in Tid :
+       \/ ThreadStarts(t)
        \/ ThreadLoopTop(t)
        \/ ThreadWakes(t)
        \/ RequestFinishes(t)
@@ -206,7 +211,8 @@ Next ==
   \/ SpuriousGateWakeup
 
 Fairness ==
-  /\ \A t \in Tid : /\ WF_vars(ThreadLoopTop(t))
+  /\ \A t \in Tid : /\ WF_vars(ThreadStarts(t))
+                    /\ WF_vars(ThreadLoopTop(t))
                     /\ WF_vars(ThreadWakes(t))
                     /\ WF_vars(SpawnThreadIfNeeded(t))
   /\ WF_vars(WaitUntilNotFull)
@@ -239,9 +245,13 @@ ResizeSignalsNewRoom ==
       /\ \A t \in Live : pc[t] = "app")
       => acceptLoop' # "sleeping"]_vars
 
-\* Exercise the drain guarantee with work already enqueued before the shrink,
-\* not a producer that obtained admission just before the limit changed.
-ShrinkWithBacklog == max' # max => (max' < max /\ todo > 0)
+\* With queue_requests on, admission does not wait for a worker. Check drain
+\* with one backlog slot and no submissions after the shrink to zero.
+QueueRequestsOn == TRUE
+ShrinkWithBacklog ==
+  /\ (max' # max => (max' < max /\ todo > 0))
+  /\ todo' <= 1
+  /\ (max = 0 => todo' <= todo)
 
 \* A worker can retire while there is queued work, but not the last worker.
 RetirementPreservesBacklog ==

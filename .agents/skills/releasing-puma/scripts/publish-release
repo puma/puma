@@ -8,7 +8,6 @@ pkg=$2
 version=${tag#v}
 prerelease=false
 [[ $version == *.pre* ]] && prerelease=true
-scripts=$(cd "$(dirname "$0")" && pwd)
 gems=("$pkg/puma-$version.gem" "$pkg/puma-$version-java.gem")
 
 rubygems_sha() {
@@ -41,15 +40,10 @@ for gem in "${gems[@]}"; do
 done
 [ "$matched" -eq 0 ] || [ "$missing" -eq 0 ] || { echo "only some gems for $version are on RubyGems" >&2; exit 1; }
 
-notes=$(mktemp)
-history=$(mktemp)
-git show "$tag:History.md" > "$history"
-"$scripts/release-notes" "$version" "$history" > "$notes"
-
 if gh release view "$tag" > /dev/null 2>&1; then
-  gh release edit "$tag" --title "$tag" --notes-file "$notes" --prerelease="$prerelease"
+  gh release edit "$tag" --title "$tag" --prerelease="$prerelease"
 else
-  gh release create "$tag" --draft --verify-tag --prerelease="$prerelease" --title "$tag" --notes-file "$notes"
+  gh release create "$tag" --draft --verify-tag --prerelease="$prerelease" --title "$tag" --generate-notes
 fi
 gh release upload "$tag" "${gems[@]}" --clobber
 

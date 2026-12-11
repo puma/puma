@@ -7,7 +7,6 @@ if ::Puma::HAS_SSL
   require "open3"
   require "openssl"
   require "socket"
-  require "timeout"
   require_relative "helpers/test_puma/puma_socket"
 end
 
@@ -222,12 +221,11 @@ class TestIntegrationSSLLifecycle < TestIntegration
     @config_file.syswrite(config)
     @config_file.close
 
-    # Set LISTEN_PID to the spawned Ruby process's own PID before exec'ing Puma.
-    wrapper = "ENV['LISTEN_FDS'] = '1'; ENV['LISTEN_PID'] = Process.pid.to_s; " \
-              "exec(RbConfig.ruby, '-Ilib', 'bin/puma', '-C', ARGV[0])"
-
+    # exec preserves the PID and fd 3, without booting a second Ruby VM just
+    # to set LISTEN_PID within the server startup deadline.
     @server = IO.popen(
-      [Gem.ruby, "-rrbconfig", "-e", wrapper, @config_file.path, 3 => activated_tcp],
+      [{ "LISTEN_FDS" => "1" }, "sh", "-c", 'export LISTEN_PID=$$; exec "$@"',
+       "sh", Gem.ruby, "-Ilib", "bin/puma", "-C", @config_file.path, 3 => activated_tcp],
       "r"
     )
     @pid = @server.pid
@@ -289,12 +287,20 @@ class TestIntegrationSSLLifecycle < TestIntegration
     skip "curl not available on PATH"
   end
 
+  def test_ssl_session_reuse_before_timeout
+    assert tls1_2_session_reused?(timeout: 60), "Expected TLS 1.2 session to be reused before timeout"
+  end
+
   def test_ssl_session_reuse_timeout_expires_tls1_2_session
+    refute tls1_2_session_reused?(timeout: 1, wait_for_expiry: true), "Expected TLS 1.2 session to expire"
+  end
+
+  def tls1_2_session_reused?(timeout:, wait_for_expiry: false)
     skip_if :jruby
 
     config = <<~RUBY
       threads 1, 2
-      #{ssl_bind_config(extra_opts: "reuse: { size: 100, timeout: 1 }")}
+      #{ssl_bind_config(extra_opts: "reuse: { size: 100, timeout: #{timeout} }")}
       #{set_pumactl_config}
 
       app do |env|
@@ -304,55 +310,35 @@ class TestIntegrationSSLLifecycle < TestIntegration
 
     cli_server "", config: config, no_bind: true
 
-    session_pems = []
-    queue = Queue.new
-    make_client = lambda do |record_cb: false|
+    make_client = lambda do
       ctx = OpenSSL::SSL::SSLContext.new
       ctx.verify_mode = OpenSSL::SSL::VERIFY_NONE
       ctx.min_version = :TLS1_2
       ctx.max_version = :TLS1_2
       ctx.session_cache_mode = OpenSSL::SSL::SSLContext::SESSION_CACHE_CLIENT
-      if record_cb
-        ctx.session_new_cb = lambda do |ary|
-          session_pems << ary.last.to_pem
-          queue << true
-        end
-      end
       skt = OpenSSL::SSL::SSLSocket.new(TCPSocket.new(HOST, bind_port), ctx)
       skt.sync_close = true
       skt
     end
 
-    skt1 = make_client.call(record_cb: true)
+    skt1 = make_client.call
     @ios_to_close << skt1
     skt1.connect
-    created_sec = Time.now.to_i
     skt1.syswrite("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
     assert_includes skt1.read, "https"
+    session = skt1.session
     skt1.close
-    Timeout.timeout(5) { queue.pop }
 
-    # Immediate reuse must succeed.
+    # OpenSSL compares integer seconds and expires a session when its age is
+    # strictly greater than the timeout. Only the expiry case needs to wait.
+    sleep(timeout + 1) if wait_for_expiry
+
     skt2 = make_client.call
     @ios_to_close << skt2
-    skt2.session = OpenSSL::SSL::Session.new(session_pems.first)
+    skt2.session = session
     skt2.connect
     skt2.syswrite("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
     assert_includes skt2.read, "https"
-    assert skt2.session_reused?, "Expected TLS 1.2 session to be reused before timeout"
-    skt2.close
-
-    # OpenSSL checks session expiry at 1-second time_t granularity
-    # (`timeout < now - time`), so wait until at least 2 full integer seconds
-    # have elapsed past creation before verifying expiry.
-    sleep 0.1 until Time.now.to_i >= created_sec + 2
-    skt3 = make_client.call
-    @ios_to_close << skt3
-    skt3.session = OpenSSL::SSL::Session.new(session_pems.first)
-    skt3.connect
-    skt3.syswrite("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
-    assert_includes skt3.read, "https"
-    refute skt3.session_reused?, "Expected TLS 1.2 session to expire after reuse timeout"
-    skt3.close
+    skt2.session_reused?
   end
 end if ::Puma::HAS_SSL

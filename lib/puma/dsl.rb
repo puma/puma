@@ -934,6 +934,8 @@ module Puma
     #   end
     #
     def after_worker_fork(&block)
+      Puma.deprecate_method_change :after_worker_boot, __callee__, __method__
+
       process_hook :after_worker_fork, nil, block, cluster_only: true
     end
 

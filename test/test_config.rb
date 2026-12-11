@@ -1450,6 +1450,22 @@ class TestConfigFileWithFakeEnv < PumaTest
     assert ran, "on_stopped callback should have run"
   end
 
+  def test_after_worker_boot_deprecated_alias_works
+    ran = false
+    err = capture_io do
+      conf = Puma::Configuration.new do |c|
+        c.silence_fork_callback_warning
+        c.after_worker_boot { ran = true }
+      end
+      conf.clamp
+
+      conf.run_hooks(:after_worker_fork, 'ARG', Puma::LogWriter.strings)
+    end.last
+
+    assert_match(/Use 'after_worker_fork', 'after_worker_boot' is deprecated and will be removed in Puma v9/, err)
+    assert ran, "after_worker_boot callback should have run"
+  end
+
   def test_plugin_config_preserves_existing_options
     plugin_class = Class.new(Puma::Plugin) do
       def config(dsl)
