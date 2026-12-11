@@ -460,6 +460,34 @@ class TestPumaServer < PumaServerTestBase
     assert_equal "true", socket.read_body
   end
 
+  def test_closed_socket_nil_tcp_info_state
+    skip "TCP_INFO not supported" unless Socket.const_defined?(:TCP_INFO) && Socket.const_defined?(:IPPROTO_TCP)
+
+    tcp_server = TCPServer.new(@host, 0)
+    client = TCPSocket.new(@host, tcp_server.addr[1])
+    accepted = tcp_server.accept
+
+    empty_opt = Socket::Option.new(Socket::AF_INET, Socket::IPPROTO_TCP, Socket::TCP_INFO, "")
+    getsockopt_calls = 0
+    accepted.define_singleton_method(:getsockopt) do |*_args|
+      getsockopt_calls += 1
+      empty_opt
+    end
+
+    refute @server.closed_socket?(accepted)
+    assert_equal 1, getsockopt_calls
+    assert_includes @log_writer.stdout.string, "WARNING:"
+
+    # Precheck is disabled after empty TCP_INFO, so subsequent calls return false without retrying or re-logging
+    refute @server.closed_socket?(accepted)
+    assert_equal 1, getsockopt_calls
+    assert_equal 1, @log_writer.stdout.string.lines.count { |l| l.include?("WARNING:") }
+  ensure
+    accepted&.close
+    client&.close
+    tcp_server&.close
+  end
+
   def test_very_large_return
     giant = "x" * 2056610
 

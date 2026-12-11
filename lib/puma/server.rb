@@ -217,6 +217,11 @@ module Puma
           false
         else
           state = tcp_info.unpack(UNPACK_TCP_STATE_FROM_TCP_INFO)[0]
+          unless state
+            @precheck_closing = false
+            @log_writer.log "WARNING: Socket#getsockopt(IPPROTO_TCP, TCP_INFO) returned empty data; disabling closed socket precheck"
+            return false
+          end
           # TIME_WAIT: 6, CLOSE: 7, CLOSE_WAIT: 8, LAST_ACK: 9, CLOSING: 11
           (state >= 6 && state <= 9) || state == 11
         end
