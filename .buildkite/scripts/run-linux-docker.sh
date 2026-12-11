@@ -133,10 +133,6 @@ exec docker run --rm --init \
       export RUBYOPT="${RUBYOPT:+$RUBYOPT }--yjit"
     fi
 
-    if [[ "${PUMA_BK_VARIANT}" == "rack2" ]]; then
-      bundle exec ruby -Ilib -rpuma/configuration -e "conf = Puma::Configuration.new { |c| c.rackup \"test/rackup/hello-bind.ru\" }; conf.clamp; conf.app; puts \"rack2 check: Rack=#{Rack.release} binds=#{conf.options[:binds].inspect}\""
-    fi
-
     echo "+++ :test_tube: Run test suite"
     exec test/runner --verbose
   '

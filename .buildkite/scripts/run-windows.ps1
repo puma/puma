@@ -123,12 +123,23 @@ if ($RubySpec -eq "mswin") {
   $env:PATH = "$RubyDir\bin;C:\msys64\$MsysSub\bin;C:\msys64\usr\bin;$CleanPath"
   $env:PKG_CONFIG_PATH = "C:\msys64\$MsysSub\lib\pkgconfig"
 
-  # Ensure MSYS2 toolchain + libffi + openssl are installed for the selected subsystem
+  # Ensure MSYS2 toolchain + libffi + openssl are installed for the selected subsystem (cached + retried)
   if (-not (Test-Path "C:\msys64\$MsysSub\bin\gcc.exe") -or -not (Test-Path "C:\msys64\$MsysSub\lib\pkgconfig\libffi.pc")) {
     Write-Host "--- :package: Install MSYS2 $MsysSub toolchain"
-    & "C:\msys64\usr\bin\pacman.exe" -S --noconfirm --needed `
-      "$PkgPrefix-gcc" "$PkgPrefix-make" "$PkgPrefix-libffi" "$PkgPrefix-pkgconf" "$PkgPrefix-openssl" make
-    if ($LASTEXITCODE -ne 0) { throw "pacman install failed" }
+    $PacmanCache = Join-Path $CacheDir "pacman-pkg"
+    New-Item -ItemType Directory -Force -Path $PacmanCache | Out-Null
+    $PacmanOk = $false
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+      & "C:\msys64\usr\bin\pacman.exe" -S --noconfirm --needed --cachedir "$PacmanCache" `
+        "$PkgPrefix-gcc" "$PkgPrefix-make" "$PkgPrefix-libffi" "$PkgPrefix-pkgconf" "$PkgPrefix-openssl" make
+      if ($LASTEXITCODE -eq 0) {
+        $PacmanOk = $true
+        break
+      }
+      Write-Host "pacman attempt $attempt failed (exit $LASTEXITCODE); retrying..."
+      Start-Sleep -Seconds 5
+    }
+    if (-not $PacmanOk) { throw "pacman install failed after 3 attempts" }
   }
 }
 
