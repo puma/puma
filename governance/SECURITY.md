@@ -48,6 +48,14 @@ If you throw enough traffic at _any_ web server, it eventually will fall over. S
 * **A small effort in Puma can cause outsized harm to Puma or other users**, such as a process crash or restart.
 * **The attack gets around a limit enforced by Puma**, such as timeout on how long a connection can be held.
 
+#### Measuring effort
+
+"Effort" is measured by attacker CPU and memory consumption, versus Puma's CPU and memory consumption.
+
+The baseline is a flood of ordinary requests, which of course Puma must serve. We measure it against a reference app: 5 threads, and a response that waits 20 ms on I/O. In that exact test, the attacker spends about as much CPU as Puma does.
+
+A DoS report meets the "small effort" rule when the attacker spends much less (an order of magnitude or greater) CPU or memory than Puma does, or when the harm outlasts the attack, such as a crash or resources that are never released. A report where the attacker spends about as much as Puma is traffic, not a vulnerability.
+
 ### Slow clients
 
 Puma writes each response from one of its request threads. A client that reads a large response slowly keeps that thread busy until the response is sent, so a few slow readers can occupy every thread. This is a known limitation ([#3110](https://github.com/puma/puma/issues/3110)), not a vulnerability. If untrusted clients can reach Puma, put it behind a reverse proxy that buffers responses.
