@@ -62,4 +62,47 @@ Bind URLs name a socket type, not an HTTP scheme, so use `ssl://`. Puma accepts 
 
 `verify_mode` controls client certificates, not whether HTTPS is on. The default, `none`, is right for an ordinary HTTPS server. `peer` and `force_peer` are for mutual TLS, usually together with `ca`.
 
-See [`Puma::DSL#ssl_bind`](../lib/puma/dsl.rb) for every option, and [Binding TCP / Sockets and SSL](binding.md) for self-signed development certificates, cipher suites, and encrypted keys.
+## Post-Quantum TLS
+
+Most apps do not need to configure post-quantum TLS in Puma:
+
+- If TLS terminates at a reverse proxy, CDN, or load balancer, configure post-quantum key exchange there.
+- If TLS terminates in Puma and Puma is linked against **OpenSSL 3.5+**, OpenSSL already includes and prioritizes the hybrid post-quantum group `X25519MLKEM768` by default, falling back to classical curves for older clients.
+
+Use the `ssl_groups` option (MRI/OpenSSL only) only when you need to override OpenSSL's defaults:
+
+- **Require post-quantum key exchange and reject classical-only clients:**
+
+  ```ruby
+  ssl_bind '0.0.0.0', '9292', {
+    key: 'path_to_key',
+    cert: 'path_to_cert',
+    ssl_groups: 'X25519MLKEM768'
+  }
+  ```
+
+- **Restrict to a specific compliance profile (for example, CNSA 2.0 / FIPS):**
+
+  ```ruby
+  ssl_bind '0.0.0.0', '9292', {
+    key: 'path_to_key',
+    cert: 'path_to_cert',
+    ssl_groups: %w[SecP384r1MLKEM1024 secp384r1]
+  }
+  ```
+
+- **Disable post-quantum key exchange** (for example, if a middlebox or firewall drops the larger ~1.2 KB hybrid handshake):
+
+  ```ruby
+  ssl_bind '0.0.0.0', '9292', {
+    key: 'path_to_key',
+    cert: 'path_to_cert',
+    ssl_groups: %w[X25519 prime256v1]
+  }
+  ```
+
+- **Enable provider-supplied groups** (such as `oqsprovider` on OpenSSL 3.0–3.4) or use different group lists per listener.
+
+`ssl_groups` accepts either an OpenSSL `SSL_CTX_set1_groups_list` string or an `Array` of group names, and raises `Puma::MiniSSL::SSLError` at boot if any requested group is invalid or unsupported by the linked OpenSSL.
+
+See [`Puma::DSL#ssl_bind`](../lib/puma/dsl.rb) for every option, and [Binding TCP / Sockets and SSL](binding.md) for self-signed development certificates, cipher suites, key-exchange groups, and encrypted keys.
