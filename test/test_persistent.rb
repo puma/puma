@@ -199,6 +199,25 @@ class TestPersistent < PumaTest
       "5\r\nhello\r\n0\r\n\r\n", response
   end
 
+  def test_app_non_chunked_transfer_encoding_is_stripped
+    @headers = { 'Transfer-Encoding' => 'gzip' }
+    @body = ["hello"]
+
+    response = send_http_read_response @valid_request
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello", response
+  end
+
+  def test_app_transfer_encoding_chunked_suppresses_content_length
+    @headers = { 'Transfer-Encoding' => 'chunked', 'Content-Length' => '5' }
+    @body = ["5\r\nhello\r\n0\r\n\r\n"]
+
+    response = send_http_read_response @valid_request
+
+    assert_equal "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n" \
+      "5\r\nhello\r\n0\r\n\r\n", response
+  end
+
   def test_two_requests_in_one_chunk
     @server.instance_variable_set(:@persistent_timeout, 3)
 
