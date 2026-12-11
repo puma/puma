@@ -753,10 +753,19 @@ class TestRequestChunkedInvalid < TestRequestBase
       "Chunk size cannot be empty or nil"
   end
 
-  # a size that doesn't fit in a C long raised RangeError, which was answered with 500
-  def test_chunked_size_larger_than_long
+  # chunk sizes exceeding 15 hex digits (including >= 2^64) are rejected as 400
+  def test_chunked_size_too_large
     te = 'Transfer-Encoding: chunked'
-    chunked = "10000000000000000\r\nHello"
+    ['1000000000000000', '10000000000000000'].each do |size|
+      assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{size}\r\nA\r\n0\r\n\r\n",
+        "Invalid chunk size: '#{size}'"
+    end
+  end
+
+  # 15 hex digits is the maximum allowed chunk size and does not raise RangeError
+  def test_chunked_size_max_hex_digits
+    te = 'Transfer-Encoding: chunked'
+    chunked = "fffffffffffffff\r\nHello"
 
     create_client "#{GET_PREFIX}#{te}\r\n\r\n#{chunked}"
 
