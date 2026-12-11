@@ -15,7 +15,7 @@ docker_env=(
   -e "LC_ALL=C.UTF-8"
   -e "PUMA_TEST_DEBUG=true"
   -e "TESTOPTS=${TESTOPTS:--v}"
-  -e "PUMA_NO_RUBOCOP=true"
+  -e "PUMA_BK_IMAGE=${PUMA_BK_IMAGE}"
   -e "PUMA_BK_MODE=${MODE}"
   -e "PUMA_BK_VARIANT=${PUMA_BK_VARIANT:-default}"
   -e "PUMA_BK_OS=${PUMA_BK_OS:-ubuntu}"
@@ -24,6 +24,9 @@ docker_env=(
   -e "PUMA_BK_STEP_KEY=${STEP_KEY}"
   -e "MT_CPU=${MT_CPU:-4}"
 )
+if [[ "${MODE}" != "rubocop" ]]; then
+  docker_env+=(-e "PUMA_NO_RUBOCOP=true")
+fi
 
 exec docker run --rm --init \
   -v "${PWD}:/work" \
@@ -39,7 +42,7 @@ exec docker run --rm --init \
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends \
-      ca-certificates curl git build-essential pkg-config ragel libssl-dev zlib1g-dev
+      ca-certificates curl git build-essential pkg-config ragel libssl-dev zlib1g-dev libffi-dev libyaml-dev
 
     # Optional: install TruffleRuby from ruby/ruby-builder or truffleruby-dev-builder
     if [[ "${PUMA_BK_RUBY}" == "truffleruby" || "${PUMA_BK_RUBY}" == "truffleruby-head" ]]; then

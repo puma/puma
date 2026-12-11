@@ -19,7 +19,12 @@ if [[ ! -x "${RUBY_DIR}/bin/ruby" ]]; then
   curl -fsSL --retry 3 "${URL}" | tar -xz -C "${RUBY_DIR}" --strip-components=1
 fi
 
-export PATH="${RUBY_DIR}/bin:/opt/homebrew/bin:${PATH}"
+# ruby-builder macOS binaries reference /Users/runner/hostedtoolcache/Ruby/<ver>/arm64/lib/libruby.*.dylib
+TOOLCACHE_RUBY="/Users/runner/hostedtoolcache/Ruby/${PUMA_BK_RUBY}/arm64"
+sudo -n mkdir -p "$(dirname "${TOOLCACHE_RUBY}")"
+sudo -n ln -sfn "${RUBY_DIR}" "${TOOLCACHE_RUBY}"
+
+export PATH="${TOOLCACHE_RUBY}/bin:/opt/homebrew/bin:${PATH}"
 export CI=true
 export PUMA_TEST_DEBUG=true
 export TESTOPTS="${TESTOPTS:--v}"

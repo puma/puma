@@ -79,8 +79,11 @@ if ($NeedDownload) {
   Remove-Item -Recurse -Force $TmpExtract
 }
 
-# Prepend Ruby to PATH
-$env:PATH = "$RubyDir\bin;$env:PATH"
+# Scrub conflicting toolchains (Strawberry Perl / standalone mingw64) from PATH
+$CleanPath = ($env:PATH -split ';' | Where-Object {
+  $_ -and ($_ -notmatch 'Strawberry') -and ($_ -notmatch '^C:\\mingw(32|64)')
+}) -join ';'
+$env:PATH = "$RubyDir\bin;$CleanPath"
 
 if ($RubySpec -eq "mswin") {
   Write-Host "--- :wrench: Configure MSVC environment for mswin"
@@ -92,24 +95,32 @@ if ($RubySpec -eq "mswin") {
       [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
     }
   }
+  # Add ruby-mswin's bundled include/lib (includes libffi & openssl from ruby-loco) and vcpkg
   $env:PATH = "$RubyDir\bin;$env:PATH"
+  if (Test-Path "$RubyDir\include") { $env:INCLUDE = "$RubyDir\include;$env:INCLUDE" }
+  if (Test-Path "$RubyDir\lib")     { $env:LIB     = "$RubyDir\lib;$env:LIB" }
   if (Test-Path "C:\vcpkg\installed\x64-windows") {
     $env:INCLUDE = "C:\vcpkg\installed\x64-windows\include;$env:INCLUDE"
     $env:LIB = "C:\vcpkg\installed\x64-windows\lib;$env:LIB"
     $env:PATH = "C:\vcpkg\installed\x64-windows\bin;$env:PATH"
   }
 } else {
-  Write-Host "--- :wrench: Configure MSYS2/RIDK environment"
-  $Ridk = Join-Path $RubyDir "bin\ridk.cmd"
-  if (Test-Path $Ridk) {
-    $ridkEnv = cmd.exe /c "`"$Ridk`" enable >nul && set"
-    foreach ($line in $ridkEnv) {
-      if ($line -match "^([^=]+)=(.*)$") {
-        [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
-      }
+  Write-Host "--- :wrench: Configure MSYS2 environment"
+  if ($RubySpec -eq "3.0") {
+    $MsysSub = "mingw64"
+  } else {
+    $MsysSub = "ucrt64"
+  }
+  $env:RI_DEVKIT = "C:\msys64"
+  $env:MSYSTEM = $MsysSub.ToUpper()
+  $env:PATH = "$RubyDir\bin;C:\msys64\$MsysSub\bin;C:\msys64\usr\bin;$CleanPath"
+  $env:PKG_CONFIG_PATH = "C:\msys64\$MsysSub\lib\pkgconfig"
+  if ($RubySpec -ne "3.0") {
+    # Ensure libffi + pkg-config are installed for fiddle on Ruby 4.0 / ucrt
+    if (-not (Test-Path "C:\msys64\ucrt64\lib\pkgconfig\libffi.pc")) {
+      & "C:\msys64\usr\bin\pacman.exe" -S --noconfirm --needed mingw-w64-ucrt-x86_64-libffi mingw-w64-ucrt-x86_64-pkgconf
     }
   }
-  $env:PATH = "$RubyDir\bin;$env:PATH"
 }
 
 $env:CI = "true"
