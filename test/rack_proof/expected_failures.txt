@@ -10,6 +10,22 @@
 # To regenerate after intentionally bumping the pinned rack-proof commit:
 #   ruby test/rack_proof/check_ratchet.rb --results results.json --baseline test/rack_proof/expected_failures.txt --update
 
+HTTP-NO-CONTENT-STATUS # http | RFC 9112 §6.3; RFC 9110 §8.6; RFC 9112 §6.1; RFC 1945 §7.2
+HTTP-PIPELINE-ORDER # http | RFC 9112 §9.3.2; RFC 9112 §9.5; RFC 2119 §5
+HTTP-RESPONSE-205-NO-CONTENT # http | RFC 9110 §15.3.6
+HTTP-RESPONSE-304-FIELDS # http | RFC 9110 §15.4.5
+HTTP-RESPONSE-NO-CONTENT-LENGTH-WITH-TE # http | RFC 9112 §6.2
+HTTP-RESPONSE-SYNTAX # http | RFC 9110 §2.2; RFC 9110 §5.6.3; RFC 9112 §2.2; RFC 9112 §4; RFC 9112 §5.2; RFC 1945 §2.2; RFC 1945 §3.6; RFC 1945 §3.6.1
+HTTP-RESPONSE-TE-NEGOTIATED # http | RFC 9110 §10.1.4; RFC 9112 §7.4
+HTTP-RESPONSE-TRANSFER-CODING-FINAL # http | RFC 9112 §6.1
+HTTP-RESPONSE-VERSION-CONFORMANT # http | RFC 9110 §6.2; RFC 1945 §3.1
+HTTP-TRANSFER-ENCODING-CLOSE # http | RFC 9112 §6.1
+HTTP-TRANSFER-ENCODING-IN-1.0 # http | RFC 9112 §6.1; RFC 1945 §7.2.2; RFC 1945 §8.3; RFC 1945 §10.4
+RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application
+RACK-EARLY-HINTS-PAYLOAD # rack | Rack SPEC (rack 3.2.9), Early Hints; Rack SPEC (rack 3.2.9), rack.early_hints; RFC 8297 §2
+RACK-ENV-NO-HTTP-CONTENT # rack | Rack SPEC (rack 3.2.9), HTTP_ Headers; RFC 3875 §3.1
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
 RACK-ENV-RACK-PREFIX-RESERVED # rack | Rack SPEC (rack 3.2.9), CGI Variables; Rack SPEC (rack 3.2.9), Rack-Specific Variables
+RACK-RESPONSE-DELIVERED # rack | Rack SPEC (rack 3.2.9), The Response; RFC 3875 §6.4
+RACK-RFC3875-SERVER-PORT # rack | RFC 3875 §4.1.15; Rack SPEC (rack 3.2.9), SERVER_PORT
 SEC-REQUEST-STREAMING-NOT-BUFFERED # security | Rack Proof Security Policy (provisional) §23; cf. Rack SPEC (rack 3.2.9), The Input Stream; RFC 9112 §9.6
