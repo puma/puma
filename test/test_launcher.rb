@@ -270,6 +270,66 @@ class TestLauncher < PumaTest
     launcher&.binder&.close_listeners
   end
 
+  def test_control_server_unix_umask_option
+    skip_unless :unix
+
+    sock_path = tmp_path('.sock')
+    conf = Puma::Configuration.new do |c|
+      c.app ->(_env) { [200, {}, ['ok']] }
+      c.activate_control_app "unix://#{sock_path}", auth_token: 'none', umask: 0077
+    end
+
+    launcher = create_launcher(conf)
+    runner = Puma::Single.new(launcher)
+    runner.start_control
+
+    assert_equal 0o700, File.stat(sock_path).mode & 0o777
+  ensure
+    runner&.stop_control
+    runner&.close_control_listeners
+    File.unlink(sock_path) if sock_path && File.exist?(sock_path)
+  end
+
+  def test_control_server_unix_umask_option_with_query_params
+    skip_unless :unix
+
+    sock_path = tmp_path('.sock')
+    conf = Puma::Configuration.new do |c|
+      c.app ->(_env) { [200, {}, ['ok']] }
+      c.activate_control_app "unix://#{sock_path}?backlog=16", auth_token: 'none', umask: 0077
+    end
+
+    launcher = create_launcher(conf)
+    runner = Puma::Single.new(launcher)
+    runner.start_control
+
+    assert_equal 0o700, File.stat(sock_path).mode & 0o777
+  ensure
+    runner&.stop_control
+    runner&.close_control_listeners
+    File.unlink(sock_path) if sock_path && File.exist?(sock_path)
+  end
+
+  def test_control_server_unix_umask_url_param_takes_precedence
+    skip_unless :unix
+
+    sock_path = tmp_path('.sock')
+    conf = Puma::Configuration.new do |c|
+      c.app ->(_env) { [200, {}, ['ok']] }
+      c.activate_control_app "unix://#{sock_path}?umask=0022", auth_token: 'none', umask: 0077
+    end
+
+    launcher = create_launcher(conf)
+    runner = Puma::Single.new(launcher)
+    runner.start_control
+
+    assert_equal 0o755, File.stat(sock_path).mode & 0o777
+  ensure
+    runner&.stop_control
+    runner&.close_control_listeners
+    File.unlink(sock_path) if sock_path && File.exist?(sock_path)
+  end
+
   private
 
   def create_launcher(config = Puma::Configuration.new, lw = Puma::LogWriter.strings, **kw)
