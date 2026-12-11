@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
+require "json"
 require "open3"
 require "tmpdir"
 
 SPEC = File.join(__dir__, "ThreadPool.tla")
 MODELS = Dir[File.join(__dir__, "models", "*.cfg")].sort
+KNOWN = JSON.parse(File.read(File.join(__dir__, "known_violations.json")))
 CHECKER = ENV.fetch("TLA_CHECKER", "tla-rs")
 
 def command(cfg)
@@ -17,34 +19,49 @@ def command(cfg)
   end
 end
 
-def expected_violation(cfg)
-  File.read(cfg)[/^\\\* expect: (\S+) violated by (\S+)/] && [$1, $2]
+# TLC does not name a violated liveness property. Attribute it only when the
+# config ends with a single PROPERTY/PROPERTIES declaration naming one check.
+def sole_property(cfg)
+  sections = File.read(cfg).gsub(/\\\*[^\n]*/, "").split(/^\s*PROPERT(?:Y|IES)\b/, -1)
+  sections.last[/\A\s*(\w+)\s*\z/, 1] if sections.size == 2
 end
 
-def verdict(output, cfg)
-  return [:pass, nil] if output.include?("Model checking completed. No error has been found.")
+unknown = KNOWN.keys - MODELS.map { |cfg| File.basename(cfg, ".cfg") }
+abort "Unknown models in known_violations.json: #{unknown.join(', ')}" unless unknown.empty?
+KNOWN.each do |name, entry|
+  property = sole_property(File.join(__dir__, "models", "#{name}.cfg"))
+  next if property && entry.is_a?(Hash) && entry["property"] == property &&
+    entry["issue"].is_a?(Integer) && entry["issue"].positive?
+
+  abort "#{name}: known_violations.json requires the config's sole property and a positive issue number"
+end
+
+def verdict(output, status, property)
+  return [:pass, nil] if status == 0 && output.include?("Model checking completed. No error has been found.")
+  return [:error, nil] unless [12, 13].include?(status) # TLC invariant / property violation
 
   violated = output[/(?:Invariant|Temporal property|Action property) (\w+) (?:is|was) violated/, 1]
-  violated ||= File.read(cfg)[/^PROPERTIES\s+(\w+)\s*\z/, 1] if output.include?("Temporal properties were violated")
+  violated ||= property if output.include?("Temporal properties were violated")
   violated ? [:violated, violated] : [:error, nil]
 end
 
 failures = MODELS.filter_map do |cfg|
   name = File.basename(cfg, ".cfg")
-  output, = Open3.capture2e(*command(cfg))
-  result, property = verdict(output, cfg)
-  expected, reference = expected_violation(cfg)
+  output, process = Open3.capture2e(*command(cfg))
+  result, property = verdict(output, process.exitstatus, sole_property(cfg))
+  expected = KNOWN.dig(name, "property")
+  issue = KNOWN.dig(name, "issue")
 
   message =
     case [result, expected]
     in [:pass, nil] then nil
     in [:violated, String] if property == expected then nil
-    in [:pass, String] then "#{expected} now holds. #{reference} may be fixed: remove the expect line from #{name}.cfg"
+    in [:pass, String] then "#{expected} now holds. Verify ##{issue} and remove #{name} from known_violations.json"
     in [:violated, _] then "#{property} violated"
     else "checker did not finish:\n#{output.lines.last(20).join}"
     end
 
-  status = message ? "FAIL" : (expected ? "ok (known violation, #{reference})" : "ok")
+  status = message ? "FAIL" : (expected ? "XFAIL #{expected} (##{issue})" : "PASS")
   puts "#{name}: #{status}"
   "#{name}: #{message}\n#{output if result == :violated}" if message
 end
@@ -54,3 +71,5 @@ if failures.any?
   puts failures
   exit 1
 end
+
+puts "#{MODELS.size - KNOWN.size} configurations passed, #{KNOWN.size} known violations reproduced."
