@@ -38,7 +38,7 @@ A Tier 1 regression fails the Perf run; read the numbers in the Duel job's log o
 
 Apply two hard rules to the results. Skip rows marked † (diagnostic only):
 - **Regression gate (≥25% worse):** If any benchmark metric is worse by **25% or more** than the previous release, **stop the release** and report the regression to the maintainer as a blocker before proceeding.
-- **Release-notes callout (>25% better):** If any benchmark metric improves by **more than 25%** over the previous release, mention it in the release notes (`History.md` and the GitHub release notes) with the workload and measured delta.
+- **Release-notes callout (>25% better):** If any benchmark metric improves by **more than 25%** over the previous release, mention it in the GitHub release notes with the workload and measured delta.
 
 **Release commit.** Done when `release-check X.Y.Z origin/X-Y-stable` (or `origin/main`) passes; `.github/workflows/release-checks.yml` runs the same script against your branch. Before pushing, also run `build-gems release-vX.Y.Z` as a smoke build; the gems you publish are rebuilt from the signed tag.
 
@@ -53,7 +53,7 @@ Done when every job has finished (the maintainer may waive slow ones) and every 
 
 ## Publish
 
-Each of these steps in RELEASING.md needs a **go**: merging, pushing the tag, pushing the gems, and the PR to `main`. Run the `release` workflow yourself with `workflow_dispatch` on `main`, once after the tag push and once after the gem push; it runs from `main`, so it works for tags on stable branches. Then read the release back: two assets, the notes, and latest only on the highest version.
+Each of these steps in RELEASING.md needs a **go**: merging, pushing the tag, pushing the gems, and any `VERSION` bump PR to `main`. Run the `release` workflow yourself with `workflow_dispatch` on `main` after the tag push; it runs from `main`, so it works for tags on stable branches, and creates a draft release with both gems attached. Edit the draft GitHub release notes to match RELEASING.md's format (the second run preserves existing notes). After pushing the gems, run the `release` workflow again to publish, then read the release back: two assets, the notes, and latest only on the highest version.
 
 To push the gems, ask the maintainer where their RubyGems API key is stored, then hand them one command that sets `GEM_HOST_API_KEY` from that source for this run only, e.g. `env GEM_HOST_API_KEY=(<read secret>) .agents/skills/releasing-puma/scripts/push-gems vX.Y.Z tmp/release/build-<sha>/pkg/*.gem`. If its key check fails with a 401, the key is revoked; the maintainer makes a new one scoped to push `puma`. If RubyGems already lists a gem, its SHA256 must match yours; leave it off the command.
 
@@ -65,7 +65,7 @@ The maintainer can publish an advisory only after its fix is on `main`. Plan thi
 
 1. After the gems are pushed, push each fix commit to `puma/puma` as branch `ghsa-<id>`. Open one PR per fix into `main`, starting "This PR puts the fix for [GHSA-…](link) on `main`" and naming the releases that have it.
 2. Squash-merge each with its fix commit's message, so `Reported-by:` trailers survive.
-3. Merge the **Patch releases** History PR from RELEASING.md after the fixes.
+3. If `VERSION` on `main` is in the released series, merge the **Patch releases** version-bump PR from RELEASING.md after the fixes.
 4. Tell the maintainer the advisories are ready to publish.
 
 ## Gotchas
