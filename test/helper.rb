@@ -35,6 +35,52 @@ $debugging_info = []
 
 require "puma"
 require "puma/detect"
+require "puma/response"
+require "puma/client"
+
+# Wire-level guard: fail any test where Puma emits an HTTP response header
+# name containing uppercase ASCII letters.
+module LowercaseResponseHeadersGuard
+  def self.assert_lowercase_headers!(str)
+    return unless str.is_a?(String)
+
+    bytes = str.b
+    return unless bytes.start_with?("HTTP/1.")
+
+    head_end = bytes.index("\r\n\r\n")
+    return unless head_end
+
+    lines = bytes.byteslice(0, head_end).split("\r\n")
+    lines.drop(1).each do |line|
+      name, = line.split(":", 2)
+      if name && /[A-Z]/.match?(name)
+        raise "Uppercase response header emitted: #{line.inspect}"
+      end
+    end
+    nil
+  end
+
+  module Response
+    private
+
+    def fast_write_str(socket, str)
+      LowercaseResponseHeadersGuard.assert_lowercase_headers!(str)
+      super
+    end
+  end
+
+  module Client
+    private
+
+    def write_interim(str)
+      LowercaseResponseHeadersGuard.assert_lowercase_headers!(str)
+      super
+    end
+  end
+end
+
+Puma::Response.prepend LowercaseResponseHeadersGuard::Response
+Puma::Client.prepend LowercaseResponseHeadersGuard::Client
 
 unless ::Puma::HAS_NATIVE_IO_WAIT
   require "io/wait"

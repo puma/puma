@@ -1,4 +1,6 @@
-require: ../../cops/tests_puma.rb
+require:
+  - ../../cops/tests_puma.rb
+  - ../../cops/lowercase_response_headers.rb
 
 plugins: rubocop-performance
 
@@ -92,3 +94,8 @@ Style/WhileUntilModifier:
 
 TestsMustUsePumaTest:
   Enabled: true
+
+Puma/LowercaseResponseHeaders:
+  Enabled: true
+  Include:
+    - 'lib/**/*.rb'

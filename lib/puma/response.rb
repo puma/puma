@@ -491,10 +491,11 @@ module Puma
       headers.each_pair do |k, vs|
         next if illegal_header_key?(k)
 
+        key = k.downcase
         if vs.respond_to?(:to_s) && !vs.to_s.empty?
           vs.to_s.split(NEWLINE).each do |v|
             next if illegal_header_value?(v)
-            eh_str << "#{k}: #{v}\r\n"
+            eh_str << "#{key}: #{v}\r\n"
           end
         end
       end
