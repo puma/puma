@@ -68,3 +68,36 @@ Any of the following will cause a Puma server to perform a phased restart:
 * Phased restarts can be slow for Puma clusters with many workers. Hot restarts often complete more quickly, but at the cost of increased latency during the restart.
 * Phased restarts cannot be used to upgrade any gems loaded by the Puma master process, including `puma` itself, anything in `extra_runtime_dependencies`, or dependencies thereof. Upgrading other gems is safe.
 * If you remove the gems from old releases as part of your deployment strategy, there are additional considerations. Do not put any gems into `extra_runtime_dependencies` that have native extensions or have dependencies that have native extensions (one common example is `puma_worker_killer` and its dependency on `ffi`). Workers will fail on boot during a phased restart. The underlying issue is recorded in [an issue on the rubygems project](https://github.com/rubygems/rubygems/issues/4004). Hot restarts are your only option here if you need these dependencies.
+
+## WebSockets and Action Cable
+
+WebSocket servers such as Rails's Action Cable use Rack socket hijacking (`rack.hijack`) to take ownership of the client socket outside Puma's thread pool. Puma does not track hijacked sockets during graceful shutdown, so existing WebSocket connections close when a server or worker exits.
+
+Because keeping old workers alive indefinitely across deploys risks unbounded memory growth and stale code running against newer database schemas, the recommended approach with Puma and Action Cable is a brief, clean disconnect that clients recover from transparently.
+
+### Cluster mode
+
+In cluster mode, call `ActionCable.server.restart` in a `before_worker_shutdown` hook:
+
+```ruby
+before_worker_shutdown do
+  ActionCable.server.restart
+end
+```
+
+`ActionCable.server.restart` sends a protocol-level `disconnect` message (`reason: "server_restart"`, `reconnect: true`) and a WebSocket close frame before the worker exits. Clients reconnect immediately instead of waiting for stale-connection detection. During a phased restart, Puma replaces workers one at a time, which staggers reconnections onto already-booted workers.
+
+### Single mode
+
+`before_worker_shutdown` only runs in cluster mode and logs a warning in single mode. In single mode, register `ActionCable.server.restart` on both `after_stopped` (for `SIGTERM` and `SIGINT`) and `before_restart` (for hot restarts via `SIGUSR2`):
+
+```ruby
+after_stopped  { ActionCable.server.restart }
+before_restart { ActionCable.server.restart }
+```
+
+### Caveats and client handling
+
+* `ActionCable.server.restart` halts Action Cable's internal worker pool immediately after closing sockets, so channel `unsubscribed` callbacks are not guaranteed to finish during shutdown.
+* On the client, debounce offline UI indicators so brief restart disconnects are invisible to users, add jitter to reconnect backoff to avoid reconnection storms, and backfill missed state on reconnect.
+* If your application cannot drop WebSocket connections during deploys, decouple WebSocket termination from Puma (for example, with [AnyCable](https://anycable.io/) or a separate standalone Action Cable server).
