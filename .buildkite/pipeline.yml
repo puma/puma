@@ -1,0 +1,75 @@
+steps:
+  - label: ":linux: Probe Linux AMD64"
+    key: "probe-linux-amd64"
+    agents:
+      queue: "linux-amd64"
+    command: |
+      echo "=== uname ==="
+      uname -a
+      echo "=== os-release ==="
+      cat /etc/os-release || true
+      echo "=== cpu/mem ==="
+      nproc; free -h
+      echo "=== docker ==="
+      docker version || true
+      docker info --format '{{.ServerVersion}} {{.OSType}}/{{.Architecture}}' || true
+      echo "=== kvm ==="
+      ls -la /dev/kvm 2>&1 || true
+      echo "=== tools ==="
+      for cmd in ruby mise rbenv git curl jq java valgrind ragel wrk hey; do
+        printf "%-10s %s\n" "$cmd:" "$(command -v "$cmd" 2>/dev/null || echo 'not found')"
+      done
+      echo "=== buildkite env ==="
+      env | grep -E '^(BUILDKITE|CACHE|DOCKER)' | sort || true
+
+  - label: ":linux: Probe Linux ARM64"
+    key: "probe-linux-arm64"
+    agents:
+      queue: "linux-arm64"
+    command: |
+      uname -a
+      nproc; free -h
+      docker version --format '{{.Server.Version}}' || true
+      ruby -v || true
+
+  - label: ":macos: Probe macOS M4"
+    key: "probe-macos-arm64"
+    agents:
+      queue: "macos-arm64"
+    command: |
+      echo "=== sw_vers / uname ==="
+      sw_vers
+      uname -a
+      sysctl -n hw.ncpu hw.memsize
+      echo "=== sysctl tcp.msl ==="
+      sysctl net.inet.tcp.msl
+      sudo -n sysctl -w net.inet.tcp.msl=1000 2>&1 || echo "sudo sysctl failed"
+      echo "=== tools ==="
+      for cmd in brew ruby mise rbenv chruby ruby-install git curl openssl; do
+        printf "%-14s %s\n" "$cmd:" "$(command -v "$cmd" 2>/dev/null || echo 'not found')"
+      done
+      ruby -v || true
+      brew --version || true
+      ls -la /opt/homebrew/opt/ 2>/dev/null | head -n 30 || true
+      echo "=== rosetta ==="
+      arch -x86_64 uname -m 2>&1 || echo "rosetta not installed"
+      echo "=== buildkite env ==="
+      env | grep -E '^(BUILDKITE|CACHE|HOMEBREW)' | sort || true
+
+  - label: ":windows: Probe Windows AMD64"
+    key: "probe-windows-amd64"
+    agents:
+      queue: "windows-amd64"
+    command: |
+      echo "=== system ==="
+      powershell -NoProfile -Command "[System.Environment]::OSVersion; (Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors; [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)"
+      echo "=== tools ==="
+      for %%C in (ruby gem bundle git choco scoop winget mise ridk gcc cl nmake bash pwsh) do (
+        where %%C 2>nul && echo %%C: found || echo %%C: not found
+      )
+      echo "=== C:\ dirs ==="
+      dir C:\ /b
+      echo "=== Program Files ==="
+      if exist "C:\msys64" echo MSYS64 exists
+      if exist "C:\Program Files\Microsoft Visual Studio" dir "C:\Program Files\Microsoft Visual Studio" /b
+      if exist "C:\Program Files (x86)\Microsoft Visual Studio" dir "C:\Program Files (x86)\Microsoft Visual Studio" /b
