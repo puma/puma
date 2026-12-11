@@ -1,0 +1,26 @@
+# Duel performance regression guard on Buildkite
+# Runs on dedicated Linux AMD64 Large (8 vCPU, 32 GB) for low-noise measurements.
+
+steps:
+  - label: ":crossed_swords: Duel perf guard"
+    key: "duel"
+    command: ".buildkite/scripts/run-duel.sh"
+    agents:
+      queue: "linux-amd64-large"
+    cache:
+      paths:
+        - ".bk-cache"
+    timeout_in_minutes: 30
+    soft_fail:
+      - exit_status: 3
+    artifact_paths:
+      - "duel.md"
+      - "duel.env"
+    if_changed:
+      include:
+        - ".buildkite/perf.yml"
+        - ".buildkite/scripts/run-duel.sh"
+        - ".config/duel.rb"
+        - "duel/**"
+        - "ext/**"
+        - "lib/**"

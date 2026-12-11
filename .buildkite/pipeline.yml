@@ -319,7 +319,7 @@ steps:
           - "ext/puma_http11/org/jruby/puma/Http11Parser.java"
         env:
           PUMA_BK_VERIFY: "ragel"
-          PUMA_BK_IMAGE: "rubylang/ruby:master-resolute"
+          PUMA_BK_IMAGE: "rubylang/ruby:master-jammy"
 
       - label: ":microscope: Memcheck (Valgrind)"
         key: "verify-memcheck"

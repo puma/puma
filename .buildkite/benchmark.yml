@@ -1,0 +1,16 @@
+# Interleaved A/B Macrobenchmarks on Buildkite
+# Runs on dedicated Linux AMD64 Large (8 vCPU, 32 GB) when a PR has the `perf` label,
+# or on manual trigger.
+
+steps:
+  - label: ":stopwatch: A/B Macrobenchmark"
+    key: "ab-macro"
+    command: ".buildkite/scripts/run-benchmark.sh"
+    agents:
+      queue: "linux-amd64-large"
+    cache:
+      paths:
+        - ".bk-cache"
+    timeout_in_minutes: 30
+    artifact_paths:
+      - "ab-macro-comment/*"

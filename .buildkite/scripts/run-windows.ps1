@@ -147,14 +147,10 @@ bundle -v
 
 Write-Host "--- :bundler: Bundle install"
 if ($RubySpec -eq "3.0") {
-  $PrevCflags = $env:CFLAGS
-  $env:CFLAGS = "-Wno-incompatible-pointer-types"
+  bundle config set --local build.prism --with-cflags="-Wno-incompatible-pointer-types"
 }
 bundle install --jobs=4 --retry=3
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if ($RubySpec -eq "3.0") {
-  $env:CFLAGS = $PrevCflags
-}
 
 Write-Host "--- :hammer: Compile Puma"
 bundle exec rake compile

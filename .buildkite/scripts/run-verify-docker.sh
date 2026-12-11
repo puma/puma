@@ -137,9 +137,11 @@ exec docker run --rm --init \
         ;;
 
       turbo_rails)
-        echo "--- :package: Install headless Chromium & SQLite for turbo-rails"
-        apt-get install -y -qq --no-install-recommends chromium libsqlite3-dev || \
-          apt-get install -y -qq --no-install-recommends chromium-browser libsqlite3-dev || true
+        echo "--- :package: Install Node.js, Yarn, Chromium & SQLite for turbo-rails"
+        apt-get install -y -qq --no-install-recommends nodejs npm libsqlite3-dev
+        npm install -g yarn --silent
+        apt-get install -y -qq --no-install-recommends chromium || \
+          apt-get install -y -qq --no-install-recommends chromium-browser || true
         rm -rf tmp/turbo-rails
         git clone --quiet https://github.com/hotwired/turbo-rails.git tmp/turbo-rails
         git -C tmp/turbo-rails checkout --quiet 37530c08780fa6f6dbb56a633de4b81169bdd174
