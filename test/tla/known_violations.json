@@ -1,0 +1,3 @@
+{
+  "accept_loop_wakes": { "property": "AcceptLoopWakesWithRoom", "issue": 4304 }
+}
