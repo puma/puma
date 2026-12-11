@@ -371,7 +371,13 @@ module Puma
       @options[:persistent_timeout] = Integer(seconds)
     end
 
-    # If a new request is not received within this number of seconds, begin shutting down.
+    # If a new request is not received within this number of seconds and no
+    # requests are currently running or queued in the thread pool, begin
+    # shutting down.
+    #
+    # Note that a request that never finishes will prevent the server from
+    # reaching the idle timeout; consider pairing +idle_timeout+ with an
+    # application-level request timeout such as Rack::Timeout.
     #
     # The default is +nil+.
     #

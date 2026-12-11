@@ -1243,6 +1243,34 @@ class TestPumaServer < PumaServerTestBase
     end
   end
 
+  def test_idle_timeout_while_request_running
+    started = Queue.new
+    finish = Queue.new
+
+    server_run(idle_timeout: 1) do |_env|
+      started << true
+      finish.pop
+      [200, {}, ["ok"]]
+    end
+
+    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    started.pop
+
+    sleep 1.5
+    refute @server.shutting_down?, "Server should not shut down while a request is running"
+
+    finish << true
+    response = socket.read_response
+    assert_equal "HTTP/1.1 200 OK", response.status
+
+    assert @server.thread.join(2.5), "server did not stop after the idle timeout"
+    assert @server.shutting_down?
+
+    assert_raises Errno::ECONNREFUSED do
+      send_http "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    end
+  end
+
   def test_http_11_keep_alive_with_body
     server_run { [200, {"Content-Type" => "plain/text"}, ["hello\n"]] }
 
