@@ -21,6 +21,7 @@
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#spawn_thread",
       "tla": [
+        "ThreadStarts",
         "ThreadLoopTop",
         "ThreadWakes",
         "WorkLoop",
@@ -28,7 +29,7 @@
         "WaitForWork",
         "RequestFinishes"
       ],
-      "sha256": "82db6a690603b0bf"
+      "sha256": "00446eec889bfe53"
     },
     {
       "file": "lib/puma/thread_pool.rb",

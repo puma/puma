@@ -197,6 +197,8 @@ module Puma
         not_empty = @not_empty
         not_full = @not_full
 
+        first_run = true
+
         while true
           work = nil
 
@@ -211,7 +213,11 @@ module Puma
               end
             end
 
-            trim_thread_if_requested(processor)
+            if first_run
+              first_run = false
+            else
+              trim_thread_if_requested(processor)
+            end
 
             while todo.empty?
               # Thread trimming could be requested when process is idle, when

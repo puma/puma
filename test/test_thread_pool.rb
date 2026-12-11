@@ -311,6 +311,32 @@ class TestThreadPool < PumaTest
     waiter&.join(1)
   end
 
+  def test_pending_trim_does_not_strand_newly_spawned_thread_work
+    started = Queue.new
+    release = Queue.new
+    pool = new_pool(0, 2) do |_, work|
+      started << work
+      release.pop if work == :first
+    end
+
+    pool << :warmup
+    assert_equal :warmup, Timeout.timeout(1) { started.pop }
+    wait_until { pool.waiting == 1 }
+
+    pool.with_mutex do
+      pool.trim
+      pool << :first
+    end
+    assert_equal :first, Timeout.timeout(1) { started.pop }
+
+    pool << :second
+    assert_equal :second, Timeout.timeout(1) { started.pop }
+
+    wait_until { pool.spawned == 1 && pool.trim_requested == 0 }
+  ensure
+    release << true
+  end
+
   def test_update_min_max_shrinks_idle_pool_without_auto_trim
     pool = new_pool(4, 4)
     assert_equal 4, pool.spawned
