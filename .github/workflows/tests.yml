@@ -5,7 +5,8 @@ on:
     branches:
       - main
       - '*-stable'
-    paths: &test_paths
+    # Keep in sync with the pull_request path filter in the `changes` job below.
+    paths:
       - '.config/**'
       - '.github/scripts/approve_contributor.rb'
       - '.github/scripts/build-legacy-openssl.sh'
@@ -26,7 +27,6 @@ on:
       - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: *test_paths
   workflow_dispatch:
 
 concurrency:
@@ -37,8 +37,63 @@ permissions:
   contents: read # to fetch code (actions/checkout)
 
 jobs:
+  changes:
+    name: Detect test-relevant changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_tests: ${{ steps.filter.outputs.run_tests }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run_tests=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            diff_args=(HEAD^1 HEAD)
+          else
+            diff_args=("$BASE_SHA...HEAD")
+          fi
+
+          run_tests=false
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.md) continue ;;
+              .config/*|bin/*|cops/*|duel/*|ext/*|lib/*|test/*|\
+              .github/scripts/approve_contributor.rb|\
+              .github/scripts/build-legacy-openssl.sh|\
+              .github/scripts/check-legacy-openssl.sh|\
+              .github/scripts/github_actions_info.rb|\
+              .github/scripts/github_client.rb|\
+              .github/scripts/pr_gate.rb|\
+              .github/workflows/tests.yml|\
+              Gemfile|Rakefile|puma.gemspec)
+                run_tests=true
+                break
+                ;;
+            esac
+          done < <(git diff -z --name-only "${diff_args[@]}")
+
+          echo "run_tests=$run_tests" >> "$GITHUB_OUTPUT"
+
   rubocop:
     name: RuboCop linting
+    needs: changes
+    if: needs.changes.outputs.run_tests == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -61,8 +116,10 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    needs: changes
     if: |
-      github.event.pull_request.draft != true
+      needs.changes.outputs.run_tests == 'true'
+      && github.event.pull_request.draft != true
       && !(   contains(github.event.pull_request.title,  '[ci skip]')
            || contains(github.event.pull_request.title,  '[skip ci]'))
     strategy:
@@ -180,8 +237,10 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    needs: changes
     if: |
-      github.event.pull_request.draft != true
+      needs.changes.outputs.run_tests == 'true'
+      && github.event.pull_request.draft != true
       && !(   contains(github.event.pull_request.title,  '[ci skip]')
            || contains(github.event.pull_request.title,  '[skip ci]'))
     strategy:
@@ -216,3 +275,37 @@ jobs:
       - name: test
         timeout-minutes: 8
         run: test/runner --verbose
+
+  tests_passed:
+    name: Tests passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, rubocop, test_mri, test_non_mri]
+    if: always()
+    steps:
+      - name: Check test results
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_TESTS: ${{ needs.changes.outputs.run_tests }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          RUBOCOP_RESULT: ${{ needs.rubocop.result }}
+          MRI_RESULT: ${{ needs.test_mri.result }}
+          NON_MRI_RESULT: ${{ needs.test_non_mri.result }}
+        run: |
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "Path filter job did not succeed ($CHANGES_RESULT)."
+            exit 1
+          fi
+
+          if [ "$RUN_TESTS" = "true" ] && [ "$IS_DRAFT" = "true" ]; then
+            echo "Draft PR: mark ready for review to run the full test suite."
+            exit 1
+          fi
+
+          for result in "$RUBOCOP_RESULT" "$MRI_RESULT" "$NON_MRI_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "One or more test jobs failed or were cancelled (rubocop=$RUBOCOP_RESULT, test_mri=$MRI_RESULT, test_non_mri=$NON_MRI_RESULT)."
+              exit 1
+            fi
+          done
