@@ -60,6 +60,9 @@ exec docker run --rm --init \
           | tar -xz -C "${RUBY30_DIR}" --strip-components=1
       fi
       export PATH="${RUBY30_DIR}/bin:${PATH}"
+      export LD_LIBRARY_PATH="${RUBY30_DIR}/lib:${LD_LIBRARY_PATH:-}"
+      mkdir -p "/opt/hostedtoolcache/Ruby/3.0.7"
+      ln -sfn "${RUBY30_DIR}" "/opt/hostedtoolcache/Ruby/3.0.7/${ARCH}"
     fi
 
     # Optional: install TruffleRuby from ruby/ruby-builder or truffleruby-dev-builder

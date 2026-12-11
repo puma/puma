@@ -275,3 +275,244 @@ steps:
         <<: *windows_amd64_step
         env:
           PUMA_BK_RUBY: "mswin"
+
+  - group: ":shield: Verification & Downstream CI"
+    key: "verification"
+    steps:
+      - label: ":mag: Flay duplication ratchet"
+        key: "verify-flay"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 10
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - "lib/**/*.rb"
+            - ".github/scripts/flay_ratchet.rb"
+        env:
+          PUMA_BK_VERIFY: "flay"
+          PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
+
+      - label: ":gear: Ragel check"
+        key: "verify-ragel"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 15
+        if: "!(build.message =~ /\\[(ci skip|skip ci)\\]/)"
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - "ext/puma_http11/*.rl"
+            - "ext/puma_http11/http11_parser.c"
+            - "ext/puma_http11/org/jruby/puma/Http11Parser.java"
+            - "Rakefile"
+        artifact_paths:
+          - "ext/puma_http11/http11_parser.c"
+          - "ext/puma_http11/org/jruby/puma/Http11Parser.java"
+        env:
+          PUMA_BK_VERIFY: "ragel"
+          PUMA_BK_IMAGE: "rubylang/ruby:master-resolute"
+
+      - label: ":microscope: Memcheck (Valgrind)"
+        key: "verify-memcheck"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 15
+        if: "!(build.message =~ /\\[(ci skip|skip ci)\\]/)"
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - "ext/**"
+            - "Gemfile"
+            - "Rakefile"
+        env:
+          PUMA_BK_VERIFY: "memcheck"
+          PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
+
+      - label: ":checkered_flag: TLA+ (tla-rs)"
+        key: "verify-tla-rs"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 10
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - "lib/puma/thread_pool.rb"
+            - "lib/puma/server.rb"
+            - "test/tla/**"
+        env:
+          PUMA_BK_VERIFY: "tla"
+          TLA_CHECKER: "tla-rs"
+          PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
+
+      - label: ":checkered_flag: TLA+ (tlc)"
+        key: "verify-tla-tlc"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 10
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - "lib/puma/thread_pool.rb"
+            - "lib/puma/server.rb"
+            - "test/tla/**"
+        env:
+          PUMA_BK_VERIFY: "tla"
+          TLA_CHECKER: "tlc"
+          PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
+
+      - label: ":classical_building: rack-proof (Lean 4)"
+        key: "verify-rack-proof"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 15
+        if: *run_tests_if
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - "bin/**"
+            - "ext/**"
+            - "lib/**"
+            - "test/categories.rb"
+            - "test/gem_manifest.rb"
+            - "test/rack_proof/**"
+            - "Gemfile"
+            - "Rakefile"
+            - "puma.gemspec"
+          exclude:
+            - "**/*.md"
+        env:
+          PUMA_BK_VERIFY: "rack_proof"
+          PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
+
+      - label: ":link: rack-conform (Ruby 4.0)"
+        key: "verify-rack-conform-4-0"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 20
+        if: "build.branch == 'main' || build.branch == 'ci/buildkite-migration'"
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - ".github/scripts/patch_downstream.rb"
+            - "bin/**"
+            - "ext/**"
+            - "lib/**"
+            - "test/gem_manifest.rb"
+            - "puma.gemspec"
+          exclude:
+            - "**/*.md"
+        env:
+          PUMA_BK_VERIFY: "rack_conform"
+          PUMA_BK_IMAGE: "rubylang/ruby:4.0-resolute"
+
+      - label: ":link: rack-conform (Ruby head)"
+        key: "verify-rack-conform-head"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 20
+        if: "build.branch == 'main' || build.branch == 'ci/buildkite-migration'"
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - ".github/scripts/patch_downstream.rb"
+            - "bin/**"
+            - "ext/**"
+            - "lib/**"
+            - "test/gem_manifest.rb"
+            - "puma.gemspec"
+          exclude:
+            - "**/*.md"
+        env:
+          PUMA_BK_VERIFY: "rack_conform"
+          PUMA_BK_IMAGE: "rubylang/ruby:master-resolute"
+
+      - label: ":train: turbo-rails (Rails 8.1)"
+        key: "verify-turbo-rails"
+        command: ".buildkite/scripts/run-verify-docker.sh"
+        agents:
+          queue: "linux-amd64"
+        cache:
+          paths:
+            - ".bk-cache"
+        timeout_in_minutes: 25
+        if: *run_tests_if
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - ".github/scripts/patch_downstream.rb"
+            - "bin/**"
+            - "ext/**"
+            - "lib/**"
+            - "test/gem_manifest.rb"
+            - "puma.gemspec"
+          exclude:
+            - "**/*.md"
+        env:
+          PUMA_BK_VERIFY: "turbo_rails"
+          PUMA_BK_IMAGE: "rubylang/ruby:4.0-resolute"
+
+      - label: ":package: build-gems (reproducible)"
+        key: "verify-build-gems"
+        command: |
+          set -euo pipefail
+          .agents/skills/releasing-puma/scripts/build-gems HEAD
+          cat tmp/release/build-*/pkg/SHA256SUMS
+        agents:
+          queue: "linux-amd64"
+        timeout_in_minutes: 20
+        artifact_paths:
+          - "tmp/release/build-*/pkg/*"
+        if_changed:
+          include:
+            - ".buildkite/**"
+            - ".agents/skills/releasing-puma/scripts/**"
+            - "Rakefile"
+            - "puma.gemspec"
+            - "test/gem_manifest.rb"
+
+      - label: ":white_check_mark: Pre-release sanity checks"
+        key: "verify-release-checks"
+        command: |
+          set -euo pipefail
+          git fetch --quiet origin main "${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-main}"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          git archive origin/main .agents/skills/releasing-puma/scripts | tar -x -C "$TMPDIR"
+          "$TMPDIR/.agents/skills/releasing-puma/scripts/release-check" "${BUILDKITE_BRANCH#release-v}" "origin/${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-main}"
+        agents:
+          queue: "default"
+        timeout_in_minutes: 5
+        if: "build.branch =~ /^release-v/"
