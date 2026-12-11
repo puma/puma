@@ -211,6 +211,40 @@ class TestResponseHeader < PumaTest
     assert data.end_with?("\r\n\r\nhello")
   end
 
+  def test_205_response_forces_zero_content_length_and_no_body
+    app = ->(_env) { [205, { 'content-length' => '5' }, ['hello']] }
+
+    server_run(app: app)
+    data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    assert_includes data, "HTTP/1.1 205 Reset Content\r\n"
+    assert_includes data, "content-length: 0\r\n"
+    assert data.end_with?("\r\n\r\n")
+  end
+
+  def test_205_response_strips_transfer_encoding
+    app = ->(_env) { [205, { 'transfer-encoding' => 'chunked' }, ['hello']] }
+
+    server_run(app: app)
+    data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    assert_includes data, "HTTP/1.1 205 Reset Content\r\n"
+    assert_includes data, "content-length: 0\r\n"
+    refute_includes data.downcase, "transfer-encoding:"
+    assert data.end_with?("\r\n\r\n")
+  end
+
+  def test_101_response_without_hijack_sends_no_body_or_content_length
+    app = ->(_env) { [101, { 'connection' => 'upgrade', 'upgrade' => 'custom', 'content-length' => '5' }, ['hello']] }
+
+    server_run(app: app)
+    data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: upgrade\r\nUpgrade: custom\r\n\r\n"
+
+    assert_includes data, "HTTP/1.1 101 Switching Protocols\r\n"
+    refute_includes data.downcase, "content-length:"
+    assert data.end_with?("\r\n\r\n")
+  end
+
   def test_early_hints_headers_are_lowercased
     app = ->(env) do
       env['rack.early_hints'].call('Link' => '</app.css>; rel=preload', 'X-Custom-Hint' => 'Val')

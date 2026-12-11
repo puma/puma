@@ -10,11 +10,8 @@
 # To regenerate after intentionally bumping the pinned rack-proof commit:
 #   ruby test/rack_proof/check_ratchet.rb --results results.json --baseline test/rack_proof/expected_failures.txt --update
 
-HTTP-NO-CONTENT-STATUS # http | RFC 9112 §6.3; RFC 9110 §8.6; RFC 9112 §6.1; RFC 1945 §7.2
 HTTP-PIPELINE-ORDER # http | RFC 9112 §9.3.2; RFC 9112 §9.5; RFC 2119 §5
-HTTP-RESPONSE-205-NO-CONTENT # http | RFC 9110 §15.3.6
 HTTP-RESPONSE-SYNTAX # http | RFC 9110 §2.2; RFC 9110 §5.6.3; RFC 9112 §2.2; RFC 9112 §4; RFC 9112 §5.2; RFC 1945 §2.2; RFC 1945 §3.6; RFC 1945 §3.6.1
-HTTP-RESPONSE-VERSION-CONFORMANT # http | RFC 9110 §6.2; RFC 1945 §3.1
 RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
 RACK-ENV-RACK-PREFIX-RESERVED # rack | Rack SPEC (rack 3.2.9), CGI Variables; Rack SPEC (rack 3.2.9), Rack-Specific Variables
