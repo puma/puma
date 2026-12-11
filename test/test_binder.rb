@@ -187,6 +187,13 @@ class TestBinderParallel < TestBinderBase
     assert_parsing_logs_uri [:tcp, :unix]
   end
 
+  def test_unix_unsupported
+    skip_if :unix
+
+    error = assert_raises(RuntimeError) { @binder.parse ['unix://puma.sock'], @log_writer }
+    assert_equal "UNIX sockets are not supported on #{RUBY_PLATFORM}", error.message
+  end
+
   def test_pre_existing_unix
     skip_unless :unix
 

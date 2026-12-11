@@ -180,6 +180,8 @@ module Puma
 
           @listeners << [str, io] if io
         when "unix"
+          raise "UNIX sockets are not supported on #{RUBY_PLATFORM}" unless HAS_UNIX_SOCKET
+
           path = "#{uri.host}#{uri.path}".gsub("%20", " ")
           abstract = false
           if str.start_with? 'unix://@'
