@@ -2,7 +2,6 @@
 
 module PumaGemManifest
   SHIPPED = %w[
-    History.md
     LICENSE
     README.md
     bin/puma
@@ -22,6 +21,7 @@ module PumaGemManifest
     .gitignore
     AGENTS.md
     Gemfile
+    History.md
     Rakefile
     benchmarks/**/*
     cops/**/*

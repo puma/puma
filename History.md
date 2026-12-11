@@ -1,3 +1,5 @@
+> **Note:** This file is an archive of releases up to 8.2.0. New releases are only documented on the [GitHub Releases](https://github.com/puma/puma/releases) page.
+
 ## 8.2.0 / 2026-12-09
 
 * Features
