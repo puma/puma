@@ -107,6 +107,9 @@ module Puma
           else
             @earliest&.timeout
           end
+          # Java NIO (JRuby nio4r) truncates sub-millisecond timeouts to 0ms
+          # and calls selectNow(), causing a busy spin for the last millisecond.
+          timeout = 0.001 if timeout && timeout > 0 && timeout < 0.001
 
           @selector.select(timeout) do |monitor|
             monitor.interests = interests(monitor.value) unless wakeup!(monitor.value)

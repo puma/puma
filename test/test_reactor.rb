@@ -156,6 +156,33 @@ class TestReactor < PumaTest
     assert_operator c.timeout_calls, :<, 100
   end
 
+  def test_submillisecond_timeout_does_not_spin_with_millisecond_truncation
+    woken = Queue.new
+    reactor = Puma::Reactor.new(:auto) do |client|
+      woken << client
+      true
+    end
+
+    # Mirror JRuby nio4r Selector.java, which truncates sub-millisecond
+    # timeouts to 0ms and calls selectNow().
+    selector = reactor.instance_variable_get(:@selector)
+    selector.define_singleton_method(:select) do |timeout = nil, &block|
+      if timeout && timeout > 0
+        ms = (timeout * 1000).to_i
+        timeout = ms == 0 ? 0 : (ms / 1000.0)
+      end
+      super(timeout, &block)
+    end
+
+    reactor.run
+    c = client(0.0009)
+    assert reactor.add(c)
+    assert_same c, woken.pop(timeout: WAIT)
+    assert_operator c.timeout_calls, :<, 100
+  ensure
+    reactor&.shutdown
+  end
+
   def test_mixed_out_of_order_deadlines_each_wake_once_and_never_early
     rng = Random.new(4288)
     short = Array.new(30) { client(0.05 + rng.rand * 0.3) }
