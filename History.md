@@ -1,3 +1,9 @@
+## 8.1.5 / 2026-12-23
+
+* Security
+  * Trimming whitespace in request parsing no longer takes quadratic time on JRuby, Ruby 3.0 and Ruby 3.1, where one request could stall other connections. ([GHSA-9qvr-mjr2-xx79](https://github.com/puma/puma/security/advisories/GHSA-9qvr-mjr2-xx79))
+  * Read chunked request bodies one socket read at a time, so that a client streaming very small chunks can no longer keep other connections from being read, answered or timed out. ([GHSA-g9rf-rjhq-wqqj](https://github.com/puma/puma/security/advisories/GHSA-g9rf-rjhq-wqqj))
+
 ## 8.1.4 / 2026-12-01
 
 * Bugfixes
