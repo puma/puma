@@ -56,6 +56,7 @@ module Puma
           ctx.ca = params['ca'] if params['ca']
           ctx.ssl_cipher_filter = params['ssl_cipher_filter'] if params['ssl_cipher_filter']
           ctx.ssl_ciphersuites = params['ssl_ciphersuites'] if params['ssl_ciphersuites'] && HAS_TLS1_3
+          ctx.ssl_groups = params['ssl_groups'] if params['ssl_groups']
 
           ctx.reuse = params['reuse'] if params['reuse']
         end

@@ -233,7 +233,7 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
 #ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
   VALUE ssl_ciphersuites;
 #endif
-  VALUE key, cert, ca, verify_mode, ssl_cipher_filter, no_tlsv1, no_tlsv1_1,
+  VALUE key, cert, ca, verify_mode, ssl_cipher_filter, ssl_groups, no_tlsv1, no_tlsv1_1,
     verification_flags, session_id_bytes, cert_pem, key_pem, key_password_command, key_password;
   BIO *bio;
   X509 *x509 = NULL;
@@ -276,6 +276,8 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
 #ifdef HAVE_SSL_CTX_SET_CIPHERSUITES
   ssl_ciphersuites = rb_funcall(mini_ssl_ctx, rb_intern_const("ssl_ciphersuites"), 0);
 #endif
+
+  ssl_groups = rb_funcall(mini_ssl_ctx, rb_intern_const("ssl_groups"), 0);
 
   no_tlsv1 = rb_funcall(mini_ssl_ctx, rb_intern_const("no_tlsv1"), 0);
 
@@ -469,6 +471,21 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
     SSL_CTX_set_ciphersuites(ctx, RSTRING_PTR(ssl_ciphersuites));
   }
 #endif
+
+  if (!NIL_P(ssl_groups)) {
+    StringValue(ssl_groups);
+#ifdef HAVE_SSL_CTX_SET1_GROUPS_LIST
+    if (RSTRING_LEN(ssl_groups) == 0) {
+      rb_raise(eError, "SSL_CTX_set1_groups_list: ssl_groups cannot be empty");
+    }
+    ERR_clear_error();
+    if (SSL_CTX_set1_groups_list(ctx, RSTRING_PTR(ssl_groups)) != 1) {
+      raise_param_error("SSL_CTX_set1_groups_list", "ssl_groups");
+    }
+#else
+    rb_raise(eError, "ssl_groups is not supported by this OpenSSL build");
+#endif
+  }
 
 #if OPENSSL_VERSION_NUMBER < 0x10002000L
   ecdh = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);

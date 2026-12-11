@@ -50,6 +50,7 @@ unless ENV["PUMA_DISABLE_SSL"]
 
     puts "\n──── Below is yes for 1.1.1 & later ────"
     have_func "SSL_CTX_set_ciphersuites(NULL, \"\")"   , ssl_h
+    have_func "SSL_CTX_set1_groups_list(NULL, \"\")"   , ssl_h
 
     puts "\n──── Below is yes for 3.0.0 & later ────"
     have_func "SSL_get1_peer_certificate"              , ssl_h

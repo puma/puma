@@ -327,6 +327,7 @@ module Puma
         attr_reader :key_pem
         attr_accessor :ssl_cipher_filter
         attr_accessor :ssl_ciphersuites
+        attr_reader :ssl_groups
         attr_accessor :verification_flags
 
         attr_reader :reuse, :reuse_cache_size, :reuse_timeout
@@ -358,6 +359,18 @@ module Puma
         def key_pem=(key_pem)
           raise ArgumentError, "'key_pem' is not a String" unless key_pem.is_a? String
           @key_pem = key_pem
+        end
+
+        def ssl_groups=(groups)
+          @ssl_groups =
+            case groups
+            when nil, String
+              groups
+            when Array
+              groups.map(&:to_s).join(':')
+            else
+              raise ArgumentError, "'ssl_groups' must be a String or Array"
+            end
         end
 
         def check

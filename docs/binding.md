@@ -90,6 +90,12 @@ $ puma -b 'ssl://127.0.0.1:9292?key=path_to_key&cert=path_to_cert&ssl_ciphersuit
 
 See https://www.openssl.org/docs/man1.1.1/man1/ciphers.html for cipher filter format and full list of cipher suites.
 
+To configure TLS key exchange groups (not available for JRuby), use the `ssl_groups` option. See [Post-Quantum TLS](ssl.md#post-quantum-tls) for when this is needed.
+
+```
+$ puma -b 'ssl://127.0.0.1:9292?key=path_to_key&cert=path_to_cert&ssl_groups=X25519MLKEM768:X25519:prime256v1'
+```
+
 Disable TLS v1 with the `no_tlsv1` option:
 
 ```
