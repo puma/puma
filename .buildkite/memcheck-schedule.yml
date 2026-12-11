@@ -1,0 +1,16 @@
+# Scheduled weekly memcheck (Mondays 06:00 UTC)
+# Runs unconditionally without if_changed to catch upstream Ruby/OpenSSL changes.
+
+steps:
+  - label: ":microscope: Memcheck (Valgrind)"
+    key: "verify-memcheck"
+    command: ".buildkite/scripts/run-verify-docker.sh"
+    agents:
+      queue: "linux-amd64"
+    cache:
+      paths:
+        - ".bk-cache"
+    timeout_in_minutes: 15
+    env:
+      PUMA_BK_VERIFY: "memcheck"
+      PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"

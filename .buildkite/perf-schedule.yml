@@ -1,0 +1,18 @@
+# Scheduled / forced Duel perf guard (daily 04:00 UTC vs last release)
+# Runs unconditionally without if_changed.
+
+steps:
+  - label: ":crossed_swords: Duel perf guard"
+    key: "duel"
+    command: ".buildkite/scripts/run-duel.sh"
+    agents:
+      queue: "linux-amd64-large"
+    cache:
+      paths:
+        - ".bk-cache"
+    timeout_in_minutes: 30
+    soft_fail:
+      - exit_status: 3
+    artifact_paths:
+      - "duel.md"
+      - "duel.env"
