@@ -209,6 +209,10 @@ module Puma
 
     attr_reader :plugins, :events, :hooks, :_options
 
+    def clamped?
+      @clamped
+    end
+
     def options
       raise NotClampedError, "ensure clamp is called before accessing options" unless @clamped
 

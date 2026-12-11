@@ -116,6 +116,17 @@ class TestLauncher < PumaTest
     refute_match(/Configuration:/, create_launcher.log_writer.stdout.string)
   end
 
+  def test_accepts_already_clamped_config
+    conf = Puma::Configuration.new
+    conf.clamp
+
+    launcher = nil
+    _, err = capture_io { launcher = create_launcher(conf) }
+
+    assert_equal "", err
+    assert_same conf, launcher.config
+  end
+
   # The kernel ignores default-action signals sent to PID 1 (containers),
   # so an unhandled SIGTERM is converted to exit 143 in an at_exit hook
   # while still letting rescue blocks and app at_exit hooks see SignalException.

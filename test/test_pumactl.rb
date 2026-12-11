@@ -400,6 +400,117 @@ class TestPumaControlCli < PumaTest
     assert_kind_of Thread, t.join, "server didn't stop"
   end
 
+  def test_start_evaluates_config_once
+    Dir.mktmpdir do |dir|
+      marker = File.join(dir, "evals.txt")
+      cfg = File.join(dir, "puma.rb")
+      File.write(cfg, <<~RUBY)
+        port 0
+        app { [200, {}, ["OK"]] }
+        File.open(#{marker.inspect}, "a") { |f| f.puts(Puma.cli_config ? "with_cli_config" : "without_cli_config") }
+      RUBY
+
+      url = "tcp://127.0.0.1:0"
+      opts = [
+        "--control-url", url,
+        "--control-token", "ctrl",
+        "--config-file", cfg
+      ]
+
+      t = start_control_server opts
+      wait_booted
+      bound_url = control_url_with_bound_port url
+
+      assert_command_cli_output ["--control-url", bound_url, "--control-token", "ctrl", "stop"], "Command stop sent success"
+      assert_kind_of Thread, t.join, "server didn't stop"
+
+      assert_equal ["with_cli_config\n"], File.readlines(marker)
+    end
+  end
+
+  def test_restart_fallback_to_start_evaluates_config_once
+    skip_if :windows
+    skip_if :jruby
+
+    Dir.mktmpdir do |dir|
+      dead_pid = Process.spawn(RbConfig.ruby, "-e", "")
+      Process.wait(dead_pid)
+
+      pidfile = File.join(dir, "puma.pid")
+      File.write(pidfile, dead_pid.to_s)
+
+      marker = File.join(dir, "evals.txt")
+      cfg = File.join(dir, "puma.rb")
+      File.write(cfg, <<~RUBY)
+        port 0
+        pidfile #{pidfile.inspect}
+        app { [200, {}, ["OK"]] }
+        File.open(#{marker.inspect}, "a") { |f| f.puts("starting") }
+        at_exit { File.open(#{marker.inspect}, "a") { |f| f.puts("exiting") } }
+      RUBY
+
+      out_r, out_w = IO.pipe
+      pid = Process.spawn(
+        RbConfig.ruby, "-Ilib", "bin/pumactl", "-F", cfg, "restart",
+        out: out_w, err: out_w
+      )
+      out_w.close
+
+      booted = false
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+      output = +""
+      while Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+        if out_r.wait_readable(0.1)
+          line = out_r.gets
+          break unless line
+          output << line
+          if line.include?("Use Ctrl-C to stop")
+            booted = true
+            break
+          end
+        end
+      end
+
+      assert booted, "pumactl restart fallback did not boot:\n#{output}"
+
+      Process.kill("INT", pid)
+      Process.wait(pid)
+      out_r.close
+
+      assert_equal ["starting\n", "exiting\n"], File.readlines(marker)
+    ensure
+      if pid
+        begin
+          Process.kill("KILL", pid)
+          Process.wait(pid)
+        rescue Errno::ESRCH, Errno::ECHILD
+        end
+      end
+      out_r.close if out_r && !out_r.closed?
+      out_w.close if out_w && !out_w.closed?
+    end
+  end
+
+  def test_start_control_token_flag_overrides_config
+    Dir.mktmpdir do |dir|
+      cfg = File.join(dir, "puma.rb")
+      File.write(cfg, <<~RUBY)
+        port 0
+        activate_control_app "tcp://127.0.0.1:0", { auth_token: "from_config" }
+        app { [200, {}, ["OK"]] }
+      RUBY
+
+      opts = ["--control-token", "from_cli", "--config-file", cfg]
+      t = start_control_server opts
+      wait_booted
+
+      url = control_url_with_bound_port("tcp://127.0.0.1:0")
+      assert_command_cli_output ["--control-url", url, "--control-token", "from_cli", "status"], "Puma is started"
+      assert_command_cli_output ["--control-url", url, "--control-token", "from_cli", "stop"], "Command stop sent success"
+      assert_kind_of Thread, t.join, "server didn't stop"
+    end
+  end
+
   private
 
   def assert_command_cli_output(options, expected_out)
