@@ -22,14 +22,16 @@ module Puma
         @options = options
         @first_term_sent = nil
         @started_at = Time.now
-        @last_checkin = Time.now
+        @started_at_monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        @last_checkin = @started_at
+        @last_checkin_monotonic = @started_at_monotonic
         @last_status = {}
         @term = false
         @mold = false
         @worker_max = Array.new WORKER_MAX_KEYS.length, 0
       end
 
-      attr_reader :index, :pid, :phase, :signal, :last_checkin, :last_status, :started_at, :process_status
+      attr_reader :index, :pid, :phase, :signal, :last_checkin, :last_status, :started_at, :started_at_monotonic, :process_status
 
       # @version 5.0.0
       attr_writer :pid, :phase, :process_status
@@ -39,11 +41,12 @@ module Puma
       end
 
       def uptime
-        Time.now - started_at
+        Process.clock_gettime(Process::CLOCK_MONOTONIC) - @started_at_monotonic
       end
 
       def boot!
         @last_checkin = Time.now
+        @last_checkin_monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @stage = :booted
       end
 
@@ -98,6 +101,7 @@ module Puma
           end
         end
         @last_checkin = Time.now
+        @last_checkin_monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @last_status = hsh
       end
 
@@ -109,7 +113,7 @@ module Puma
       # @see Puma::Cluster#check_workers
       # @version 5.0.0
       def ping_timeout
-        @last_checkin +
+        @last_checkin_monotonic +
           (booted? ?
             @options[:worker_timeout] :
             @options[:worker_boot_timeout]
@@ -118,11 +122,12 @@ module Puma
 
       def term
         begin
-          if @first_term_sent && (Time.now - @first_term_sent) > @options[:worker_shutdown_timeout]
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          if @first_term_sent && (now - @first_term_sent) > @options[:worker_shutdown_timeout]
             @signal = "KILL"
           else
             @term ||= true
-            @first_term_sent ||= Time.now
+            @first_term_sent ||= now
           end
           Process.kill @signal, @pid if @pid
         rescue Errno::ESRCH
