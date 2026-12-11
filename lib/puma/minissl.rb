@@ -456,7 +456,7 @@ module Puma
       def initialize(socket, ctx)
         @socket = socket
         @ctx = ctx
-        @eng_ctx = IS_JRUBY ? @ctx : SSLContext.new(ctx)
+        @eng_ctx = SSLContext.new(ctx)
       end
 
       def accept

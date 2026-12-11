@@ -29,7 +29,7 @@ class TestMiniSSLSocket < PumaTest
     raw_client = TCPSocket.new "127.0.0.1", listener.addr[1]
     @raw_server = listener.accept
     listener.close
-    eng_ctx = Puma.jruby? ? ctx : Puma::MiniSSL::SSLContext.new(ctx)
+    eng_ctx = Puma::MiniSSL::SSLContext.new(ctx)
     @server = Puma::MiniSSL::Socket.new @raw_server, Puma::MiniSSL::Engine.server(eng_ctx)
 
     client_ctx = OpenSSL::SSL::SSLContext.new
