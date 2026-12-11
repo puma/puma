@@ -395,10 +395,7 @@ module Puma
             unless ios
               unless shutting_down?
                 if pool.busy_threads > 0
-                  if @idle_timeout_reached && @clustered
-                    @idle_timeout_reached = false
-                    @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n" rescue nil
-                  end
+                  clear_idle_timeout_reached
                   next
                 end
 
@@ -419,10 +416,7 @@ module Puma
               break
             end
 
-            if @idle_timeout_reached && @clustered
-              @idle_timeout_reached = false
-              @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n" rescue nil
-            end
+            clear_idle_timeout_reached
 
             ios.first.each do |sock|
               if sock == check
@@ -506,6 +500,14 @@ module Puma
 
       @events.fire :state, :done
     end
+
+    def clear_idle_timeout_reached
+      return unless @idle_timeout_reached && @clustered
+
+      @idle_timeout_reached = false
+      @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n" rescue nil
+    end
+    private :clear_idle_timeout_reached
 
     # :nodoc:
     def new_client(io, sock)
