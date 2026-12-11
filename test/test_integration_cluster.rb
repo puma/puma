@@ -329,6 +329,41 @@ class TestIntegrationCluster < TestIntegration
     end
   end
 
+  def test_idle_timeout_while_requests_running
+    cli_server "-w 2 -t 1:1 test/rackup/sleep.ru", config: <<~CONFIG
+      idle_timeout 1
+      worker_shutdown_timeout 2
+    CONFIG
+
+    get_worker_pids(0, 2)
+
+    req1 = Thread.new do
+      conn = fast_connect("sleep5")
+      body = read_body(conn, 10)
+      conn.close
+      body
+    end
+
+    sleep 2.3
+
+    req2 = Thread.new do
+      conn = fast_connect("sleep8")
+      body = read_body(conn, 15)
+      conn.close
+      body
+    end
+
+    assert_equal "Slept 5.0", req1.value
+    assert_equal "Slept 8.0", req2.value
+
+    assert wait_for_server_to_include '- All workers reached idle timeout'
+    wait_server
+
+    assert_raises Errno::ECONNREFUSED, "Connection refused" do
+      connect
+    end
+  end
+
   def test_queue_requests_disabled
     cli_server "-w #{workers} test/rackup/hello.ru", config: "queue_requests false"
 

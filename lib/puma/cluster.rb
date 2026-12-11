@@ -552,11 +552,9 @@ module Puma
                     booted = true
                   end
                 when PIPE_IDLE
-                  if idle_workers[pid]
-                    idle_workers.delete pid
-                  else
-                    idle_workers[pid] = true
-                  end
+                  idle_workers[pid] = true
+                when PIPE_NOT_IDLE
+                  idle_workers.delete pid
                 when PIPE_MOLD
                   activate_mold(w)
                   @next_check = Process.clock_gettime(Process::CLOCK_MONOTONIC)

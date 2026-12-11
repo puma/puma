@@ -394,6 +394,14 @@ module Puma
             ios = IO.select sockets, nil, nil, (shutting_down? ? 0 : @idle_timeout)
             unless ios
               unless shutting_down?
+                if pool.busy_threads > 0
+                  if @idle_timeout_reached && @clustered
+                    @idle_timeout_reached = false
+                    @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n" rescue nil
+                  end
+                  next
+                end
+
                 if @clustered
                   unless @idle_timeout_reached
                     @idle_timeout_reached = true
@@ -413,7 +421,7 @@ module Puma
 
             if @idle_timeout_reached && @clustered
               @idle_timeout_reached = false
-              @worker_write << "#{PipeRequest::PIPE_IDLE}#{Process.pid}\n" rescue nil
+              @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n" rescue nil
             end
 
             ios.first.each do |sock|
