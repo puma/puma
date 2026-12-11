@@ -17,6 +17,7 @@ module PumaTestCategories
     test_integration_pumactl.rb
     test_integration_single.rb
     test_integration_ssl.rb
+    test_integration_ssl_lifecycle.rb
     test_integration_ssl_session.rb
     test_plugin.rb
     test_plugin_systemd.rb
