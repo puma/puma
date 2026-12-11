@@ -537,6 +537,40 @@ class TestBinderSingle < TestBinderBase
 
     assert_equal 2048, Thread.current[:backlog]
   end
+
+  def test_tcp_listener_eacces_includes_hint
+    TCPServer.stub(:new, ->(*) { raise Errno::EACCES, 'bind(2) for "127.0.0.1" port 3000' }) do
+      error = assert_raises(Errno::EACCES) { @binder.add_tcp_listener("127.0.0.1", 3000) }
+      assert_equal(
+        'Permission denied - bind(2) for "127.0.0.1" port 3000 (the port may be privileged or reserved by the OS)',
+        error.message
+      )
+    end
+  end
+
+  def test_tcp_listener_localhost_eacces_appends_hint_once
+    TCPServer.stub(:new, ->(*) { raise Errno::EACCES, 'bind(2) for "::1" port 3000' }) do
+      error = assert_raises(Errno::EACCES) { @binder.add_tcp_listener("localhost", 3000) }
+      assert_equal(
+        'Permission denied - bind(2) for "::1" port 3000 (the port may be privileged or reserved by the OS)',
+        error.message
+      )
+    end
+  end
+
+  def test_ssl_listener_eacces_includes_hint
+    skip_unless :ssl
+
+    TCPServer.stub(:new, ->(*) { raise Errno::EACCES, 'bind(2) for "127.0.0.1" port 3000' }) do
+      error = assert_raises(Errno::EACCES) do
+        @binder.parse ["ssl://127.0.0.1:3000?#{ssl_query}"], @log_writer
+      end
+      assert_equal(
+        'Permission denied - bind(2) for "127.0.0.1" port 3000 (the port may be privileged or reserved by the OS)',
+        error.message
+      )
+    end
+  end
 end
 
 class TestBinderJRuby < TestBinderBase

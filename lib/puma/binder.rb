@@ -348,7 +348,7 @@ module Puma
       end
 
       host = host[1..-2] if host&.start_with? '['
-      tcp_server = TCPServer.new(host, port)
+      tcp_server = new_tcp_server(host, port)
 
       if optimize_for_latency
         tcp_server.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
@@ -382,7 +382,7 @@ module Puma
       end
 
       host = host[1..-2] if host&.start_with? '['
-      s = TCPServer.new(host, port)
+      s = new_tcp_server(host, port)
       if optimize_for_latency
         s.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
       end
@@ -492,6 +492,12 @@ module Puma
     end
 
     private
+
+    def new_tcp_server(host, port)
+      TCPServer.new(host, port)
+    rescue Errno::EACCES => e
+      raise e, "#{e.message} (the port may be privileged or reserved by the OS)", e.backtrace
+    end
 
     def activated_keys_for(url)
       uri = URI.parse url
