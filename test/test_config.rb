@@ -1549,4 +1549,15 @@ class TestConfigFileWithFakeEnv < PumaTest
     assert_equal 'admin', conf_none_str.options[:control_auth_token]
     assert_equal 'none', conf_none_str.options[:control_data_token]
   end
+
+  def test_rewrite_unavailable_ipv6_binds_does_not_promote_default_binds_to_user_options
+    Puma::Configuration.stub(:ipv6_interface_available?, false) do
+      conf = Puma::Configuration.new
+      conf.clamp
+
+      assert_nil conf.options.user_options[:binds]
+      conf.options.file_options[:binds] = ["tcp://127.0.0.1:9292"]
+      assert_equal ["tcp://127.0.0.1:9292"], conf.options[:binds]
+    end
+  end
 end
