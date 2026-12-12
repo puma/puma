@@ -180,6 +180,8 @@ module Puma
 
         new_k = k.tr(",", "_")
         next if @env.key?(new_k)
+        # Rack SPEC forbids HTTP_CONTENT_TYPE and HTTP_CONTENT_LENGTH in env.
+        next if new_k == "HTTP_CONTENT_TYPE" || new_k == "HTTP_CONTENT_LENGTH"
 
         (to_add ||= {})[new_k] = v
       end

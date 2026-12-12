@@ -362,6 +362,18 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal ["X_FORWARDED_FOR"], @client.env[PUMA_UNDERSCORE_HEADERS]
   end
 
+  def test_underscore_content_type_not_mapped_to_http_content_type
+    request = "GET / HTTP/1.1\r\nHost: test.com\r\n" \
+      "Content_Type: application/json\r\n\r\n"
+
+    create_client request
+
+    refute_operator @client.env, :key?, 'HTTP_CONTENT_TYPE'
+    refute_operator @client.env, :key?, 'HTTP_CONTENT,TYPE'
+    refute_operator @client.env, :key?, 'CONTENT_TYPE'
+    assert_equal ["CONTENT_TYPE"], @client.env[PUMA_UNDERSCORE_HEADERS]
+  end
+
   def test_underscore_header_1
     request = <<~REQ.gsub("\n", "\r\n").rstrip
       GET / HTTP/1.1

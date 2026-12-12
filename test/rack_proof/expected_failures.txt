@@ -19,7 +19,6 @@ HTTP-RESPONSE-TE-NEGOTIATED # http | RFC 9110 §10.1.4; RFC 9112 §7.4
 HTTP-RESPONSE-TRANSFER-CODING-FINAL # http | RFC 9112 §6.1
 HTTP-RESPONSE-VERSION-CONFORMANT # http | RFC 9110 §6.2; RFC 1945 §3.1
 RACK-APP-INVOKED-ONCE # rack | Rack SPEC (rack 3.2.9), The Application
-RACK-ENV-NO-HTTP-CONTENT # rack | Rack SPEC (rack 3.2.9), HTTP_ Headers; RFC 3875 §3.1
 RACK-ENV-OWN-KEYS-DOTTED # rack | Rack SPEC (rack 3.2.9), CGI Variables
 RACK-ENV-RACK-PREFIX-RESERVED # rack | Rack SPEC (rack 3.2.9), CGI Variables; Rack SPEC (rack 3.2.9), Rack-Specific Variables
 RACK-RESPONSE-DELIVERED # rack | Rack SPEC (rack 3.2.9), The Response; RFC 3875 §6.4
