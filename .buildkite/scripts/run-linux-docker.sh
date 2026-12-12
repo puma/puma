@@ -34,8 +34,12 @@ exec docker run --rm --init \
   "${docker_env[@]}" \
   "${PUMA_BK_IMAGE}" \
   bash -euo pipefail -c '
-    export BUNDLE_PATH="/bk-cache/bundle/${PUMA_BK_STEP_KEY}"
-    mkdir -p "${BUNDLE_PATH}"
+    CACHE_BUNDLE_PATH="/bk-cache/bundle/${PUMA_BK_STEP_KEY}"
+    export BUNDLE_PATH="/tmp/bundle"
+    mkdir -p "${CACHE_BUNDLE_PATH}" "${BUNDLE_PATH}"
+    if [[ -n "$(ls -A "${CACHE_BUNDLE_PATH}" 2>/dev/null)" ]]; then
+      cp -a "${CACHE_BUNDLE_PATH}/." "${BUNDLE_PATH}/"
+    fi
 
     echo "--- :package: Install OS build dependencies"
     export DEBIAN_FRONTEND=noninteractive
@@ -51,13 +55,15 @@ exec docker run --rm --init \
         aarch64) ARCH="arm64" ;;
         *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
       esac
-      RUBY30_DIR="/bk-cache/rubies/ruby-3.0.7-ubuntu-22.04-${ARCH}"
-      if [[ ! -x "${RUBY30_DIR}/bin/ruby" ]]; then
-        rm -rf "${RUBY30_DIR}"
-        mkdir -p "${RUBY30_DIR}"
+      RUBY30_CACHE="/bk-cache/rubies/ruby-3.0.7-ubuntu-22.04-${ARCH}"
+      if [[ ! -x "${RUBY30_CACHE}/bin/ruby" ]]; then
+        rm -rf "${RUBY30_CACHE}"
+        mkdir -p "${RUBY30_CACHE}"
         curl -fsSL --retry 3 "https://github.com/ruby/ruby-builder/releases/download/ruby-3.0.7/ruby-3.0.7-ubuntu-22.04-${ARCH}.tar.gz" \
-          | tar -xz -C "${RUBY30_DIR}" --strip-components=1
+          | tar -xz -C "${RUBY30_CACHE}" --strip-components=1
       fi
+      RUBY30_DIR="/tmp/ruby-3.0.7"
+      cp -a "${RUBY30_CACHE}" "${RUBY30_DIR}"
       export PATH="${RUBY30_DIR}/bin:${PATH}"
       export LD_LIBRARY_PATH="${RUBY30_DIR}/lib:${LD_LIBRARY_PATH:-}"
       mkdir -p "/opt/hostedtoolcache/Ruby/3.0.7"
@@ -101,6 +107,7 @@ exec docker run --rm --init \
 
     echo "--- :bundler: Bundle install"
     bundle install --jobs=4 --retry=3
+    cp -au "${BUNDLE_PATH}/." "${CACHE_BUNDLE_PATH}/"
 
     if [[ "${PUMA_BK_MODE}" == "rubocop" ]]; then
       echo "+++ :rubocop: Run RuboCop"
