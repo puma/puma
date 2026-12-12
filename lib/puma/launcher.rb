@@ -524,8 +524,17 @@ module Puma
     def log_config
       log "Configuration:"
 
-      @config.final_options
-        .each { |config_key, value| log "- #{config_key}: #{value}" }
+      @config.final_options.each do |config_key, value|
+        case config_key
+        when :control_auth_token, :control_data_token, :store
+          value = '[REDACTED]'
+        when :binds
+          value = value.map { |bind| Binder.log_url(bind) }
+        when :control_url
+          value = Binder.log_url(value)
+        end
+        log "- #{config_key}: #{value}"
+      end
 
       log "\n"
     end

@@ -144,6 +144,11 @@ module Puma
       end
     end
 
+    # SSL queries can contain passwords and key password commands.
+    def self.log_url(url)
+      /\Assl:/i.match?(url) ? url.partition('?').first : url
+    end
+
     def before_parse(&block)
       @before_parse ||= []
       @before_parse << block if block
@@ -253,11 +258,11 @@ module Puma
             end
 
           if fd = @inherited_fds.delete(str)
-            log_writer.log "* Inherited #{str}"
+            log_writer.log "* Inherited #{Binder.log_url(str)}"
             io = inherit_ssl_listener fd, ctx
           elsif sock = @activated_sockets.delete([ :tcp, uri.host, uri.port ])
             io = inherit_ssl_listener sock, ctx
-            log_writer.log "* Activated #{str}"
+            log_writer.log "* Activated #{Binder.log_url(str)}"
           else
             ios_len = @ios.length
             backlog = params.fetch('backlog', 1024).to_i
@@ -266,7 +271,7 @@ module Puma
 
             @ios[ios_len..-1].each do |i|
               addr = loc_addr_str i
-              log_writer.log "* #{log_msg} on ssl://#{addr}?#{uri.query}"
+              log_writer.log "* #{log_msg} on ssl://#{addr}"
             end
           end
 
@@ -279,7 +284,7 @@ module Puma
       # If we inherited fds but didn't use them (because of a
       # configuration change), then be sure to close them.
       @inherited_fds.each do |str, fd|
-        log_writer.log "* Closing unused inherited connection: #{str}"
+        log_writer.log "* Closing unused inherited connection: #{Binder.log_url(str)}"
 
         begin
           IO.for_fd(fd).close
