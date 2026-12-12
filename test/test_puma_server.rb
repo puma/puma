@@ -604,6 +604,30 @@ class TestPumaServer < PumaServerTestBase
     assert_equal expected_resp, response
   end
 
+  def test_early_hints_array_values
+    server_run(early_hints: true) do |env|
+      env['rack.early_hints'].call(
+        "link" => ["</style.css>; rel=preload; as=style", "</script.js>; rel=preload"]
+      )
+      [200, { "x-hello" => "World" }, ["Hello world!"]]
+    end
+
+    response = send_http_read_all "HEAD / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    expected_resp = <<~EOF.gsub("\n", "\r\n") + "\r\n"
+      HTTP/1.1 103 Early Hints
+      link: </style.css>; rel=preload; as=style
+      link: </script.js>; rel=preload
+
+      HTTP/1.1 200 OK
+      x-hello: World
+      connection: close
+      content-length: 12
+    EOF
+
+    assert_equal expected_resp, response
+  end
+
   def test_early_hints_not_sent_for_http_10
     server_run(early_hints: true) do |env|
       env['rack.early_hints'].call("Link" => "</style.css>; rel=preload; as=style")
