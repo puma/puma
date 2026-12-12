@@ -236,8 +236,7 @@ module Puma
       cork_socket socket
 
       http_10_keep_alive = resp_info[:http_10_keep_alive]
-      if http_10_keep_alive && !resp_info[:no_body] && !content_length &&
-          !resp_info[:transfer_encoding] && !response_hijack
+      if http_10_keep_alive && !resp_info[:no_body] && !content_length && !response_hijack
         # a body of unknown length can only be delimited by closing the
         # connection (RFC 9112 §6.3), so it cannot be kept alive
         keep_alive = http_10_keep_alive = false
@@ -592,6 +591,7 @@ module Puma
         key = k.downcase
         case key
         when CONTENT_LENGTH2
+          next if resp_info[:transfer_encoding]
           if vs.is_a?(::Array)
             next if vs.empty? || vs.uniq.size != 1
             vs = vs.first
@@ -601,10 +601,11 @@ module Puma
           resp_info[:content_length] = vs&.to_i
           next
         when TRANSFER_ENCODING
+          next unless http_11 && !resp_info[:transfer_encoding] && vs.is_a?(::String) && vs.downcase == CHUNKED
+          next if status == 204 || status == 205 || status == 304 || status < 200
           resp_info[:allow_chunked] = false
           resp_info[:content_length] = nil
           resp_info[:transfer_encoding] = vs
-          next if status == 204 || status < 200
         when HIJACK
           resp_info[:response_hijack] = vs
           next
