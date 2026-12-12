@@ -1,0 +1,17 @@
+# Pre-bake Puma CI Docker images into Buildkite's Hosted Registry
+# Triggered via weekly schedule (PUMA_BK_SCHEDULE=bake-images) or on demand.
+
+steps:
+  - label: ":docker: Bake Linux AMD64 CI images"
+    key: "bake-amd64"
+    command: ".buildkite/scripts/bake-images.sh"
+    agents:
+      queue: "linux-amd64"
+    timeout_in_minutes: 25
+
+  - label: ":docker: Bake Linux ARM64 CI images"
+    key: "bake-arm64"
+    command: ".buildkite/scripts/bake-images.sh"
+    agents:
+      queue: "linux-arm64"
+    timeout_in_minutes: 25

@@ -8,6 +8,23 @@ STEP_KEY="${BUILDKITE_STEP_KEY:-verify-${PUMA_BK_VERIFY}}"
 mkdir -p .bk-cache
 CACHE_DIR="$(realpath .bk-cache)"
 
+# Prefer pre-baked image from Buildkite's Hosted Registry when available.
+RUN_IMAGE="${PUMA_BK_IMAGE}"
+if [[ -n "${BUILDKITE_HOSTED_REGISTRY_URL:-}" ]]; then
+  case "$(uname -m)" in
+    x86_64|amd64)  BK_ARCH="amd64" ;;
+    aarch64|arm64) BK_ARCH="arm64" ;;
+    *)             BK_ARCH="" ;;
+  esac
+  if [[ -n "${BK_ARCH}" ]]; then
+    PREBAKED_REF="${BUILDKITE_HOSTED_REGISTRY_URL}/puma-ci:$(echo "${PUMA_BK_IMAGE}" | tr '/:' '-')-${BK_ARCH}"
+    if docker pull -q "${PREBAKED_REF}" >/dev/null 2>&1; then
+      echo "--- :docker: Using pre-baked image ${PREBAKED_REF}"
+      RUN_IMAGE="${PREBAKED_REF}"
+    fi
+  fi
+fi
+
 exec docker run --rm --init \
   -v "${PWD}:/work" \
   -v "${CACHE_DIR}:/bk-cache" \
@@ -22,22 +39,24 @@ exec docker run --rm --init \
   -e "TLA_CHECKER=${TLA_CHECKER:-tla-rs}" \
   -e "BUILDKITE_COMMIT=${BUILDKITE_COMMIT:-HEAD}" \
   -e "BUILDKITE_PULL_REQUEST_BASE_BRANCH=${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-}" \
-  "${PUMA_BK_IMAGE}" \
+  "${RUN_IMAGE}" \
   bash -euo pipefail -c '
     export BUNDLE_PATH="/bk-cache/bundle/${PUMA_BK_STEP_KEY}"
     mkdir -p "${BUNDLE_PATH}"
     export DEBIAN_FRONTEND=noninteractive
 
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends \
-      ca-certificates curl git build-essential pkg-config ragel libssl-dev zlib1g-dev libffi-dev libyaml-dev
+    if [[ "${PUMA_BK_PREBAKED:-0}" != "1" ]]; then
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends \
+        ca-certificates curl git build-essential pkg-config ragel libssl-dev zlib1g-dev libffi-dev libyaml-dev
+    fi
 
     git config --global --add safe.directory /work
 
     case "${PUMA_BK_VERIFY}" in
       memcheck)
         echo "--- :package: Install Valgrind"
-        apt-get install -y -qq --no-install-recommends valgrind libc6-dbg
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends valgrind libc6-dbg
         export PUMA_MEMCHECK=true
         bundle install --jobs=4 --retry=3
         valgrind --version
@@ -46,6 +65,9 @@ exec docker run --rm --init \
         ;;
 
       ragel)
+        if ! command -v ragel >/dev/null 2>&1; then
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends ragel
+        fi
         bundle install --jobs=4 --retry=3
         echo "+++ :gear: Check ragel generation"
         exec bundle exec rake ragel:check
@@ -81,7 +103,7 @@ exec docker run --rm --init \
           fi
           export PATH="${BIN_DIR}:${PATH}"
         else
-          apt-get install -y -qq --no-install-recommends openjdk-21-jre-headless
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends openjdk-21-jre-headless
           TLA2TOOLS_VERSION="v1.7.4"
           TLA2TOOLS_SHA256="936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
           JAR="${TLA_CACHE}/tla2tools-${TLA2TOOLS_VERSION}.jar"
@@ -138,6 +160,7 @@ exec docker run --rm --init \
 
       turbo_rails)
         echo "--- :package: Install Node.js, Yarn, Google Chrome & SQLite for turbo-rails"
+        apt-get update -qq
         apt-get install -y -qq --no-install-recommends nodejs npm libsqlite3-dev gnupg
         npm install -g yarn --silent
         CHROME_DEB="/bk-cache/google-chrome-stable_current_amd64.deb"

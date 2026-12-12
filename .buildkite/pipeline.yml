@@ -7,7 +7,8 @@ env:
 
 x-test-paths: &test_paths
   include:
-    - ".buildkite/**"
+    - ".buildkite/pipeline.yml"
+    - ".buildkite/scripts/run-linux-docker.sh"
     - ".config/**"
     - ".github/scripts/approve_contributor.rb"
     - ".github/scripts/build-legacy-openssl.sh"
@@ -26,15 +27,51 @@ x-test-paths: &test_paths
     - "puma.gemspec"
   exclude:
     - "**/*.md"
+    - "docs/**"
+    - "governance/**"
+
+x-macos-test-paths: &macos_test_paths
+  include:
+    - ".buildkite/pipeline.yml"
+    - ".buildkite/scripts/run-macos.sh"
+    - ".config/**"
+    - "bin/**"
+    - "ext/**"
+    - "lib/**"
+    - "test/**"
+    - "Gemfile"
+    - "Rakefile"
+    - "puma.gemspec"
+  exclude:
+    - "**/*.md"
+    - "docs/**"
+    - "governance/**"
+
+x-windows-test-paths: &windows_test_paths
+  include:
+    - ".buildkite/pipeline.yml"
+    - ".buildkite/scripts/run-windows.ps1"
+    - ".config/**"
+    - "bin/**"
+    - "ext/**"
+    - "lib/**"
+    - "test/**"
+    - "Gemfile"
+    - "Rakefile"
+    - "puma.gemspec"
+  exclude:
+    - "**/*.md"
+    - "docs/**"
+    - "governance/**"
 
 x-run-tests-if: &run_tests_if >-
   build.pull_request.draft != true &&
   !(build.message =~ /\[(ci skip|skip ci)\]/)
 
-x-linux-amd64-step: &linux_amd64_step
+x-linux-amd64-small-step: &linux_amd64_small_step
   command: ".buildkite/scripts/run-linux-docker.sh"
   agents:
-    queue: "linux-amd64"
+    queue: "default"
   cache:
     paths:
       - ".bk-cache"
@@ -42,8 +79,13 @@ x-linux-amd64-step: &linux_amd64_step
   if_changed: *test_paths
   if: *run_tests_if
 
+x-linux-amd64-step: &linux_amd64_step
+  <<: *linux_amd64_small_step
+  agents:
+    queue: "linux-amd64"
+
 x-linux-arm64-step: &linux_arm64_step
-  <<: *linux_amd64_step
+  <<: *linux_amd64_small_step
   agents:
     queue: "linux-arm64"
 
@@ -55,7 +97,7 @@ x-macos-arm64-step: &macos_arm64_step
     paths:
       - ".bk-cache"
   timeout_in_minutes: 20
-  if_changed: *test_paths
+  if_changed: *macos_test_paths
   if: *run_tests_if
 
 x-windows-amd64-step: &windows_amd64_step
@@ -66,13 +108,13 @@ x-windows-amd64-step: &windows_amd64_step
     paths:
       - ".bk-cache"
   timeout_in_minutes: 25
-  if_changed: *test_paths
+  if_changed: *windows_test_paths
   if: *run_tests_if
 
 steps:
   - label: ":rubocop: RuboCop linting"
     key: "rubocop"
-    <<: *linux_amd64_step
+    <<: *linux_amd64_small_step
     timeout_in_minutes: 10
     if: "true"
     env:
@@ -84,7 +126,7 @@ steps:
     steps:
       - label: ":ruby: ubuntu-22.04 3.0"
         key: "mri-u22-3-0"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04"
@@ -92,7 +134,7 @@ steps:
 
       - label: ":ruby: ubuntu-22.04 3.0 no SSL"
         key: "mri-u22-3-0-no-ssl"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04"
@@ -101,7 +143,7 @@ steps:
 
       - label: ":ruby: ubuntu-22.04 3.0 rack2"
         key: "mri-u22-3-0-rack2"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04"
@@ -110,7 +152,7 @@ steps:
 
       - label: ":ruby: ubuntu-24.04 3.1"
         key: "mri-u24-3-1"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:3.1-noble"
           PUMA_BK_OS: "ubuntu-24.04"
@@ -118,7 +160,7 @@ steps:
 
       - label: ":ruby: ubuntu-24.04 3.2"
         key: "mri-u24-3-2"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:3.2-noble"
           PUMA_BK_OS: "ubuntu-24.04"
@@ -126,7 +168,7 @@ steps:
 
       - label: ":ruby: ubuntu-24.04 3.3"
         key: "mri-u24-3-3"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:3.3-noble"
           PUMA_BK_OS: "ubuntu-24.04"
@@ -134,7 +176,7 @@ steps:
 
       - label: ":ruby: ubuntu-24.04 3.4 (+ legacy OpenSSL 1.0.2u)"
         key: "mri-u24-3-4"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:3.4-noble"
           PUMA_BK_OS: "ubuntu-24.04"
@@ -143,7 +185,7 @@ steps:
 
       - label: ":ruby: ubuntu-24.04 4.0"
         key: "mri-u24-4-0"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
           PUMA_BK_OS: "ubuntu-24.04"
@@ -151,7 +193,7 @@ steps:
 
       - label: ":ruby: ubuntu-26.04 4.0"
         key: "mri-u26-4-0"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-resolute"
           PUMA_BK_OS: "ubuntu-26.04"
@@ -159,7 +201,7 @@ steps:
 
       - label: ":ruby: ubuntu-26.04 head yjit"
         key: "mri-u26-head-yjit"
-        <<: *linux_amd64_step
+        <<: *linux_amd64_small_step
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:master-resolute"
           PUMA_BK_OS: "ubuntu-26.04"
@@ -172,6 +214,7 @@ steps:
       - label: ":ruby: ubuntu-22.04-arm 3.0"
         key: "mri-arm-3-0"
         <<: *linux_arm64_step
+        parallelism: 2
         env:
           PUMA_BK_IMAGE: "ubuntu:22.04"
           PUMA_BK_OS: "ubuntu-22.04-arm"
@@ -180,6 +223,7 @@ steps:
       - label: ":ruby: ubuntu-26.04-arm 4.0"
         key: "mri-arm-4-0"
         <<: *linux_arm64_step
+        parallelism: 2
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-resolute"
           PUMA_BK_OS: "ubuntu-26.04-arm"
@@ -273,6 +317,7 @@ steps:
       - label: ":windows: windows mswin"
         key: "mri-win-mswin"
         <<: *windows_amd64_step
+        parallelism: 2
         env:
           PUMA_BK_RUBY: "mswin"
 
@@ -283,14 +328,15 @@ steps:
         key: "verify-flay"
         command: ".buildkite/scripts/run-verify-docker.sh"
         agents:
-          queue: "linux-amd64"
+          queue: "default"
         cache:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 10
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - "lib/**/*.rb"
             - ".github/scripts/flay_ratchet.rb"
         env:
@@ -301,7 +347,7 @@ steps:
         key: "verify-ragel"
         command: ".buildkite/scripts/run-verify-docker.sh"
         agents:
-          queue: "linux-amd64"
+          queue: "default"
         cache:
           paths:
             - ".bk-cache"
@@ -309,7 +355,8 @@ steps:
         if: "!(build.message =~ /\\[(ci skip|skip ci)\\]/)"
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - "ext/puma_http11/*.rl"
             - "ext/puma_http11/http11_parser.c"
             - "ext/puma_http11/org/jruby/puma/Http11Parser.java"
@@ -325,7 +372,7 @@ steps:
         key: "verify-memcheck"
         command: ".buildkite/scripts/run-verify-docker.sh"
         agents:
-          queue: "linux-amd64"
+          queue: "default"
         cache:
           paths:
             - ".bk-cache"
@@ -333,7 +380,8 @@ steps:
         if: "!(build.message =~ /\\[(ci skip|skip ci)\\]/)"
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - "ext/**"
             - "Gemfile"
             - "Rakefile"
@@ -345,14 +393,15 @@ steps:
         key: "verify-tla-rs"
         command: ".buildkite/scripts/run-verify-docker.sh"
         agents:
-          queue: "linux-amd64"
+          queue: "default"
         cache:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 10
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - "lib/puma/thread_pool.rb"
             - "lib/puma/server.rb"
             - "test/tla/**"
@@ -365,14 +414,15 @@ steps:
         key: "verify-tla-tlc"
         command: ".buildkite/scripts/run-verify-docker.sh"
         agents:
-          queue: "linux-amd64"
+          queue: "default"
         cache:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 10
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - "lib/puma/thread_pool.rb"
             - "lib/puma/server.rb"
             - "test/tla/**"
@@ -385,7 +435,7 @@ steps:
         key: "verify-rack-proof"
         command: ".buildkite/scripts/run-verify-docker.sh"
         agents:
-          queue: "linux-amd64"
+          queue: "default"
         cache:
           paths:
             - ".bk-cache"
@@ -393,7 +443,8 @@ steps:
         if: *run_tests_if
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - "bin/**"
             - "ext/**"
             - "lib/**"
@@ -418,10 +469,11 @@ steps:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 20
-        if: "build.branch == 'main' || build.branch == 'ci/buildkite-migration'"
+        if: "build.branch == 'main'"
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - ".github/scripts/patch_downstream.rb"
             - "bin/**"
             - "ext/**"
@@ -443,10 +495,11 @@ steps:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 20
-        if: "build.branch == 'main' || build.branch == 'ci/buildkite-migration'"
+        if: "build.branch == 'main'"
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - ".github/scripts/patch_downstream.rb"
             - "bin/**"
             - "ext/**"
@@ -471,7 +524,8 @@ steps:
         if: *run_tests_if
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-verify-docker.sh"
             - ".github/scripts/patch_downstream.rb"
             - "bin/**"
             - "ext/**"
@@ -491,13 +545,13 @@ steps:
           .agents/skills/releasing-puma/scripts/build-gems HEAD
           cat tmp/release/build-*/pkg/SHA256SUMS
         agents:
-          queue: "linux-amd64"
+          queue: "default"
         timeout_in_minutes: 20
         artifact_paths:
           - "tmp/release/build-*/pkg/*"
         if_changed:
           include:
-            - ".buildkite/**"
+            - ".buildkite/pipeline.yml"
             - ".agents/skills/releasing-puma/scripts/**"
             - "Rakefile"
             - "puma.gemspec"
