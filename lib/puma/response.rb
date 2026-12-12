@@ -244,10 +244,11 @@ module Puma
       io_buffer << CONNECTION_KEEP_ALIVE if http_10_keep_alive
 
       if resp_info[:no_body]
-        # 101 (Switching Protocols) doesn't return here or have content_length,
-        # it should be using `response_hijack`
-        unless status == 101
-          if content_length && status != 204 && status >= 200
+        # 101 (Switching Protocols) with response_hijack hands the socket to the app
+        unless status == 101 && response_hijack
+          if status == 205
+            io_buffer.append CONTENT_LENGTH_S, "0", line_ending
+          elsif content_length && status != 204 && status >= 200
             io_buffer.append CONTENT_LENGTH_S, content_length.to_s, line_ending
           end
 
@@ -255,7 +256,7 @@ module Puma
           fast_write_str socket, io_buffer.read_and_reset
 
           uncork_socket socket.flush
-          return keep_alive ? :keep_alive : :close
+          return status == 101 ? :close : (keep_alive ? :keep_alive : :close)
         end
       else
         if content_length
