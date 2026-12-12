@@ -77,12 +77,12 @@ exec docker run --rm --init \
       TRUFFLE_DIR="/bk-cache/rubies/${PUMA_BK_RUBY}"
       if [[ "${PUMA_BK_RUBY}" == "truffleruby" ]]; then
         TRUFFLE_VER="40.1.1"
-        TRUFFLE_URL="https://github.com/ruby/ruby-builder/releases/download/truffleruby-${TRUFFLE_VER}/truffleruby-${TRUFFLE_VER}-ubuntu-24.04-x64.tar.gz"
-        MARKER="${TRUFFLE_DIR}/.version-${TRUFFLE_VER}"
+        TRUFFLE_URL="https://github.com/ruby/ruby-builder/releases/download/truffleruby-${TRUFFLE_VER}/truffleruby-${TRUFFLE_VER}-${PUMA_BK_OS}-x64.tar.gz"
+        MARKER="${TRUFFLE_DIR}/.version-${TRUFFLE_VER}-${PUMA_BK_OS}"
       else
         TRUFFLE_TAG="$(curl -fsSL https://api.github.com/repos/ruby/truffleruby-dev-builder/releases/latest | sed -n "s/.*\"tag_name\": *\"\([^\"]*\)\".*/\1/p" | head -n1)"
-        TRUFFLE_URL="https://github.com/ruby/truffleruby-dev-builder/releases/download/${TRUFFLE_TAG}/truffleruby-head-ubuntu-24.04-x64.tar.gz"
-        MARKER="${TRUFFLE_DIR}/.version-${TRUFFLE_TAG}"
+        TRUFFLE_URL="https://github.com/ruby/truffleruby-dev-builder/releases/download/${TRUFFLE_TAG}/truffleruby-head-${PUMA_BK_OS}-x64.tar.gz"
+        MARKER="${TRUFFLE_DIR}/.version-${TRUFFLE_TAG}-${PUMA_BK_OS}"
       fi
       if [[ ! -f "${MARKER}" ]]; then
         rm -rf "${TRUFFLE_DIR}"
