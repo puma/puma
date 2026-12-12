@@ -78,10 +78,11 @@ jobs:
             fi
             mkdir -p "$RUNNER_TEMP/duel-report"
             curl -fsSL "https://buildkite.com${DUEL_MD_PATH}" -o "$RUNNER_TEMP/duel-report/duel.md"
+            DUEL_COMMENT="none"
             if [[ -n "$DUEL_ENV_PATH" ]]; then
               curl -fsSL "https://buildkite.com${DUEL_ENV_PATH}" -o "$RUNNER_TEMP/duel-report/duel.env"
-              # shellcheck disable=SC1091
-              source "$RUNNER_TEMP/duel-report/duel.env"
+              DUEL_COMMENT="$(awk -F= '/^(export[[:space:]]+)?DUEL_COMMENT=/ { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); gsub(/^["'\'']|["'\'']$/, ""); print; exit }' "$RUNNER_TEMP/duel-report/duel.env")"
+              DUEL_COMMENT="${DUEL_COMMENT:-none}"
             fi
             if [[ "${DUEL_COMMENT:-none}" == "none" ]]; then
               echo "Duel set DUEL_COMMENT=none; skipping comment."
