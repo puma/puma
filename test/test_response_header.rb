@@ -200,6 +200,17 @@ class TestResponseHeader < PumaTest
     assert_includes data, "x-custom-empty: \r\n"
   end
 
+  def test_array_content_length_header
+    app = ->(_env) { [200, { 'content-type' => 'text/plain', 'content-length' => ['5'] }, ['hello']] }
+
+    server_run(app: app)
+    data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    assert_includes data, "HTTP/1.1 200 OK\r\n"
+    assert_includes data, "content-length: 5\r\n"
+    assert data.end_with?("\r\n\r\nhello")
+  end
+
   def test_early_hints_headers_are_lowercased
     app = ->(env) do
       env['rack.early_hints'].call('Link' => '</app.css>; rel=preload', 'X-Custom-Hint' => 'Val')
