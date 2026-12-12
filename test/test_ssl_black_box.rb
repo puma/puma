@@ -1001,6 +1001,11 @@ class TestSSLConfigAndErrors < PumaTest
     skip_if :jruby
     skip "OpenSSL::SSL::SSLContext#groups= unavailable" unless OpenSSL::SSL::SSLContext.method_defined?(:groups=)
 
+    minissl_ver = Puma::MiniSSL::OPENSSL_LIBRARY_VERSION[/\AOpenSSL (\d+\.\d+\.\d+)/, 1]
+    if minissl_ver && Gem::Version.new(minissl_ver) < Gem::Version.new("3.5.0")
+      skip "X25519MLKEM768 requires OpenSSL >= 3.5 for Puma::MiniSSL (got #{Puma::MiniSSL::OPENSSL_LIBRARY_VERSION})"
+    end
+
     begin
       probe = OpenSSL::SSL::SSLContext.new
       probe.groups = "X25519MLKEM768"

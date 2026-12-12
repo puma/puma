@@ -211,8 +211,8 @@ steps:
         <<: *linux_amd64_step
         timeout_in_minutes: 15
         env:
-          PUMA_BK_IMAGE: "ubuntu:24.04"
-          PUMA_BK_OS: "ubuntu-24.04"
+          PUMA_BK_IMAGE: "ubuntu:26.04"
+          PUMA_BK_OS: "ubuntu-26.04"
           PUMA_BK_RUBY: "truffleruby"
 
       - label: ":ruby: linux truffleruby-head"
@@ -223,8 +223,8 @@ steps:
           build.pull_request.id == null &&
           !(build.message =~ /\[(ci skip|skip ci)\]/)
         env:
-          PUMA_BK_IMAGE: "ubuntu:24.04"
-          PUMA_BK_OS: "ubuntu-24.04"
+          PUMA_BK_IMAGE: "ubuntu:26.04"
+          PUMA_BK_OS: "ubuntu-26.04"
           PUMA_BK_RUBY: "truffleruby-head"
 
   - group: ":macos: macOS (Apple Silicon M4)"
