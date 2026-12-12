@@ -172,5 +172,13 @@ if ($RubySpec -eq "3.0") {
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "+++ :test_tube: Run test suite"
-ruby test/runner --verbose
+$ParallelCount = if ($env:BUILDKITE_PARALLEL_JOB_COUNT) { [int]$env:BUILDKITE_PARALLEL_JOB_COUNT } else { 1 }
+$ParallelIdx = if ($env:BUILDKITE_PARALLEL_JOB) { [int]$env:BUILDKITE_PARALLEL_JOB } else { 0 }
+if ($ParallelCount -gt 1) {
+  $ShardFiles = ruby -e "idx = $ParallelIdx; cnt = $ParallelCount; files = Dir['test_*.rb', base: 'test'].sort; print files.each_with_index.select { |_, i| i % cnt == idx }.map(&:first).join(File::PATH_SEPARATOR)"
+  Write-Host "Running shard $($ParallelIdx + 1)/$ParallelCount"
+  ruby test/runner --verbose $ShardFiles
+} else {
+  ruby test/runner --verbose
+}
 exit $LASTEXITCODE
