@@ -1,0 +1,98 @@
+name: Buildkite Perf & Benchmark Comment
+
+# Thin GitHub-admin shim (~5s): when Buildkite finishes a `puma-perf` (Duel) or
+# `puma-benchmark` (A/B Macro) build, downloads the public markdown artifact from
+# Buildkite and posts it as a GitHub PR or commit comment using GITHUB_TOKEN.
+# Zero secrets are needed on Buildkite, and zero Buildkite tokens are needed here.
+on:
+  status:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.context }}-${{ github.event.sha }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  comment:
+    if: >-
+      (github.event.context == 'buildkite/puma-perf' || github.event.context == 'buildkite/puma-benchmark') &&
+      (github.event.state == 'success' || github.event.state == 'failure' || github.event.state == 'error')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Fetch public Buildkite report and post GitHub comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BK_CONTEXT: ${{ github.event.context }}
+          BK_TARGET_URL: ${{ github.event.target_url }}
+          COMMIT_SHA: ${{ github.event.sha }}
+        run: |
+          set -euo pipefail
+          BUILD_URL="${BK_TARGET_URL%%\?*}"
+          BUILD_URL="${BUILD_URL%%#*}"
+          echo "Inspecting Buildkite build: ${BUILD_URL}"
+
+          # Public Buildkite build JSON lists jobs; fetch the job's artifacts JSON
+          BUILD_JSON="$(curl -fsSL "${BUILD_URL}.json")"
+          JOB_ID="$(printf '%s' "$BUILD_JSON" | jq -r '[.jobs[] | select(.command != null and (.command | test("pipeline upload") | not))][0].id // empty')"
+          if [[ -z "$JOB_ID" ]]; then
+            echo "No non-upload job found; skipping."
+            exit 0
+          fi
+
+          # Convert https://buildkite.com/puma/<slug>/builds/<n> -> organizations URL for public artifacts
+          SLUG="${BK_CONTEXT#buildkite/}"
+          BUILD_NUM="${BUILD_URL##*/}"
+          ARTIFACTS_JSON="$(curl -fsSL "https://buildkite.com/organizations/puma/pipelines/${SLUG}/builds/${BUILD_NUM}/jobs/${JOB_ID}/artifacts.json" 2>/dev/null || echo '[]')"
+
+          if [[ "$BK_CONTEXT" == "buildkite/puma-benchmark" ]]; then
+            REPORT_PATH="$(printf '%s' "$ARTIFACTS_JSON" | jq -r '.[] | select(.path == "ab-macro-comment/report.md") | .url // empty' | head -n1)"
+            PR_PATH="$(printf '%s' "$ARTIFACTS_JSON" | jq -r '.[] | select(.path == "ab-macro-comment/pr_number.txt") | .url // empty' | head -n1)"
+            if [[ -z "$REPORT_PATH" || -z "$PR_PATH" ]]; then
+              echo "No benchmark comment artifacts found; skipping."
+              exit 0
+            fi
+            mkdir -p "$RUNNER_TEMP/ab-macro-comment"
+            curl -fsSL "https://buildkite.com${REPORT_PATH}" -o "$RUNNER_TEMP/ab-macro-comment/report.md"
+            curl -fsSL "https://buildkite.com${PR_PATH}" -o "$RUNNER_TEMP/ab-macro-comment/pr_number.txt"
+            ruby .github/scripts/post_benchmark_comment.rb \
+              --repo "$GITHUB_REPOSITORY" \
+              --dir "$RUNNER_TEMP/ab-macro-comment" \
+              --require-label "perf"
+          elif [[ "$BK_CONTEXT" == "buildkite/puma-perf" ]]; then
+            DUEL_MD_PATH="$(printf '%s' "$ARTIFACTS_JSON" | jq -r '.[] | select(.path == "duel.md") | .url // empty' | head -n1)"
+            DUEL_ENV_PATH="$(printf '%s' "$ARTIFACTS_JSON" | jq -r '.[] | select(.path == "duel.env") | .url // empty' | head -n1)"
+            if [[ -z "$DUEL_MD_PATH" ]]; then
+              echo "No duel.md artifact found; skipping."
+              exit 0
+            fi
+            mkdir -p "$RUNNER_TEMP/duel-report"
+            curl -fsSL "https://buildkite.com${DUEL_MD_PATH}" -o "$RUNNER_TEMP/duel-report/duel.md"
+            DUEL_COMMENT="none"
+            if [[ -n "$DUEL_ENV_PATH" ]]; then
+              curl -fsSL "https://buildkite.com${DUEL_ENV_PATH}" -o "$RUNNER_TEMP/duel-report/duel.env"
+              DUEL_COMMENT="$(awk -F= '/^(export[[:space:]]+)?DUEL_COMMENT=/ { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); gsub(/^["'\'']|["'\'']$/, ""); print; exit }' "$RUNNER_TEMP/duel-report/duel.env")"
+              DUEL_COMMENT="${DUEL_COMMENT:-none}"
+            fi
+            if [[ "${DUEL_COMMENT:-none}" == "none" ]]; then
+              echo "Duel set DUEL_COMMENT=none; skipping comment."
+              exit 0
+            fi
+            PR_NUMBER="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/pulls" --jq '.[0].number // empty' || true)"
+            if [[ -n "$PR_NUMBER" ]]; then
+              gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/duel-report/duel.md"
+            else
+              gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/comments" \
+                -F "body=@${RUNNER_TEMP}/duel-report/duel.md"
+            fi
+          fi

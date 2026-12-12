@@ -15,6 +15,7 @@ module PumaGemManifest
 
   NOT_SHIPPED = %w[
     .agents/**/*
+    .buildkite/**/*
     .config/**/*
     .gitattributes
     .github/**/*
