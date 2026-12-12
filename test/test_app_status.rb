@@ -90,9 +90,19 @@ class TestAppStatus < PumaTest
     assert_equal ['{}'], app.enum_for.to_a
   end
 
-  def test_alternate_location
-    status, _ , _ = lint('__alternatE_location_/stats')
-    assert_equal 200, status
+  def test_nested_command_does_not_stop_server
+    status, _, body = lint('/stats/stop')
+
+    assert_equal :running, @server.status
+    assert_equal 404, status
+    assert_equal ['Unsupported action'], body.enum_for.to_a
+  end
+
+  def test_nested_command_requires_authentication_before_rejection
+    @app = Puma::App::Status.new(@server, token: 'admin')
+
+    assert_equal 403, lint('/a/b/stats').first
+    assert_equal 404, lint('/a/b/stats?token=admin').first
   end
 
   def test_disabled_command

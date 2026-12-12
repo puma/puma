@@ -31,7 +31,7 @@ module Puma
       def call(env)
         # resp_type is processed by following case statement, return
         # is a number (status) or a string used as the body of a 200 response
-        command = env['PATH_INFO'][/\/([^\/]+)$/, 1]
+        command = env['PATH_INFO'][%r{\A/([^/]+)\z}, 1]
 
         unless authenticate(env, command)
           return rack_response(403, 'Invalid auth token', 'text/plain')
