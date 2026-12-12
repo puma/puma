@@ -136,6 +136,7 @@ module Puma
       sf.pid = Process.pid
       sf.control_url = @options[:control_url]
       sf.control_auth_token = @options[:control_auth_token]
+      sf.control_data_only = 1 if @options[:control_data_only]
       sf.running_from = File.expand_path('.')
 
       sf.save path, permission

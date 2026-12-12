@@ -257,6 +257,10 @@ class TestCLI < PumaTest
     data = Psych.load_file @tmp_path
 
     Puma::StateFile::ALLOWED_FIELDS.each do |key|
+      if key == 'control_data_only'
+        refute data.key?(key)
+        next
+      end
       val =
         case key
         when 'pid'          then Process.pid
