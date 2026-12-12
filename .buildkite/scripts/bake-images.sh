@@ -25,8 +25,7 @@ bake_image() {
   local dockerfile="$2"
   local full="${REPO}:${tag}"
   echo "--- :docker: Bake ${full}"
-  docker build --pull -t "${full}" - <<< "${dockerfile}"
-  docker push "${full}"
+  docker build --pull --push -t "${full}" - <<< "${dockerfile}"
 }
 
 if [[ "${BK_ARCH}" == "amd64" ]]; then
