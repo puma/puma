@@ -112,6 +112,22 @@ class TestLauncher < PumaTest
     assert_equal 'Configuration:', log.strip
   end
 
+  def test_log_config_redacts_secrets
+    bind = 'ssl://127.0.0.1:9292?key_password_command=echo%20secret'
+    control = 'ssl://127.0.0.1:9293?keystore-pass=secret&truststore-pass=secret'
+    conf = Puma::Configuration.new(binds: [bind], store: ['secret-key'],
+      control_url: control, control_auth_token: 'secret-token', control_data_token: 'secret-data')
+
+    launcher = create_launcher(conf, env: { 'PUMA_LOG_CONFIG' => '1' })
+    log = launcher.log_writer.stdout.string
+
+    refute_includes log, 'secret'
+    assert_includes log, '- binds: ["ssl://127.0.0.1:9292"'
+    assert_includes log, '- control_url: ssl://127.0.0.1:9293'
+    assert_includes launcher.options[:binds], bind
+    assert_equal ['secret-key'], launcher.options[:store]
+  end
+
   def test_log_config_disabled
     refute_match(/Configuration:/, create_launcher.log_writer.stdout.string)
   end

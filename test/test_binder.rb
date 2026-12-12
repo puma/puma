@@ -510,6 +510,7 @@ class TestBinderParallel < TestBinderBase
       }
 
     expected_logs = prepared_paths.dup.tap do |logs|
+      logs[:ssl] = logs[:ssl].partition('?').first
       logs[:tcp] = logs[:tcp].gsub('tcp://', 'http://')
     end
 
@@ -518,6 +519,7 @@ class TestBinderParallel < TestBinderBase
     @binder.parse tested_paths, @log_writer
     stdout = @log_writer.stdout.string
 
+    refute_includes stdout, ssl_query if order.include?(:ssl)
     order.each do |prot|
       assert_match expected_logs[prot], stdout
     end

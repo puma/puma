@@ -144,6 +144,11 @@ module Puma
       end
     end
 
+    # SSL queries can contain passwords and key password commands.
+    def self.log_url(url)
+      /\Assl:/i.match?(url) ? url.partition('?').first : url
+    end
+
     def before_parse(&block)
       @before_parse ||= []
       @before_parse << block if block
@@ -172,10 +177,7 @@ module Puma
 
             io = add_tcp_listener uri.host, uri.port, low_latency, backlog
 
-            @ios[ios_len..-1].each do |i|
-              addr = loc_addr_str i
-              log_writer.log "* #{log_msg} on http://#{addr}"
-            end
+            log_listeners(log_writer, log_msg, 'http', ios_len)
           end
 
           @listeners << [str, io] if io
@@ -253,21 +255,18 @@ module Puma
             end
 
           if fd = @inherited_fds.delete(str)
-            log_writer.log "* Inherited #{str}"
+            log_writer.log "* Inherited #{Binder.log_url(str)}"
             io = inherit_ssl_listener fd, ctx
           elsif sock = @activated_sockets.delete([ :tcp, uri.host, uri.port ])
             io = inherit_ssl_listener sock, ctx
-            log_writer.log "* Activated #{str}"
+            log_writer.log "* Activated #{Binder.log_url(str)}"
           else
             ios_len = @ios.length
             backlog = params.fetch('backlog', 1024).to_i
             low_latency = params['low_latency'] != 'false'
             io = add_ssl_listener uri.host, uri.port, ctx, low_latency, backlog
 
-            @ios[ios_len..-1].each do |i|
-              addr = loc_addr_str i
-              log_writer.log "* #{log_msg} on ssl://#{addr}?#{uri.query}"
-            end
+            log_listeners(log_writer, log_msg, 'ssl', ios_len)
           end
 
           @listeners << [str, io] if io
@@ -279,7 +278,7 @@ module Puma
       # If we inherited fds but didn't use them (because of a
       # configuration change), then be sure to close them.
       @inherited_fds.each do |str, fd|
-        log_writer.log "* Closing unused inherited connection: #{str}"
+        log_writer.log "* Closing unused inherited connection: #{Binder.log_url(str)}"
 
         begin
           IO.for_fd(fd).close
@@ -529,6 +528,12 @@ module Puma
         addrinfo.ipv6_loopback? || addrinfo.ipv4_loopback?
       end
       t.map! { |addrinfo| addrinfo.ip_address }; t.uniq!; t
+    end
+
+    def log_listeners(log_writer, log_msg, scheme, start)
+      @ios[start..-1].each do |io|
+        log_writer.log "* #{log_msg} on #{scheme}://#{loc_addr_str(io)}"
+      end
     end
 
     def loc_addr_str(io)
