@@ -212,6 +212,44 @@ class TestPumaControlCli < PumaTest
     assert_kind_of Thread, t.join, "server didn't stop"
   end
 
+  def test_data_only_control_command_routing
+    skip_if :windows
+    require 'puma/cli'
+
+    Dir.mktmpdir do |dir|
+      config = File.join(dir, 'puma.rb')
+      state = File.join(dir, 'puma.state')
+      pidfile = File.join(dir, 'puma.pid')
+      File.write(pidfile, Process.pid.to_s)
+      File.write(config, <<~CONFIG)
+        pidfile #{pidfile.inspect}
+        activate_control_app 'tcp://127.0.0.1:9394', no_token: true, data_only: true
+      CONFIG
+      Puma::CLI.new(['-C', config, '-S', state]).launcher.write_state
+
+      control = Class.new(Puma::ControlCLI) do
+        def send_signal
+          [:signal, @pid]
+        end
+
+        def send_request
+          [:request, @control_url]
+        end
+      end
+
+      signal_commands = %w[phased-restart restart stop halt refork]
+      request_commands = %w[stats gc-stats status gc]
+      [['-S', state], ['-F', config]].each do |opts|
+        signal_commands.each do |command|
+          assert_equal [:signal, Process.pid], control.new(opts + [command]).run, "#{opts.first} #{command}"
+        end
+        request_commands.each do |command|
+          assert_equal [:request, 'tcp://127.0.0.1:9394'], control.new(opts + [command]).run, "#{opts.first} #{command}"
+        end
+      end
+    end
+  end
+
   # This checks that a 'signal only' command is sent
   # they are defined by the `Puma::ControlCLI::NO_REQ_COMMANDS` array
   # test is skipped unless NO_REQ_COMMANDS is defined

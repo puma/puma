@@ -152,6 +152,7 @@ module Puma
           @config.clamp
 
           @state              ||= @config.options[:state]
+          @control_data_only = @config.options[:control_data_only] unless @control_url
           @control_url        ||= @config.options[:control_url]
           @control_auth_token ||= @config.options[:control_auth_token]
           @pidfile            ||= @config.options[:pidfile]
@@ -179,6 +180,7 @@ module Puma
 
         @control_url = sf.control_url
         @control_auth_token = sf.control_auth_token
+        @control_data_only = sf.control_data_only == 1
         @pid = sf.pid
       elsif @pidfile
         # get pid from pid_file
@@ -306,7 +308,7 @@ module Puma
       return start if @command == 'start'
       prepare_configuration
 
-      if Puma.windows? || @control_url && !NO_REQ_COMMANDS.include?(@command)
+      if Puma.windows? || (@control_url && !NO_REQ_COMMANDS.include?(@command) && !data_only_signal?)
         send_request
       else
         send_signal
@@ -318,6 +320,11 @@ module Puma
     end
 
     private
+    def data_only_signal?
+      @control_data_only && @pid.is_a?(Integer) && @pid.positive? &&
+        CMD_PATH_SIG_MAP[@command]&.start_with?('SIG')
+    end
+
     def start
       require_relative 'cli'
 

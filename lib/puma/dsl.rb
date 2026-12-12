@@ -213,6 +213,10 @@ module Puma
     # will need to include that token as a query parameter. This allows for
     # simple authentication.
     #
+    # With `data_only: true`, the control app only serves `stats` and `gc-stats`.
+    # On Unix, `pumactl -S` and `pumactl -F` use signals for commands such as
+    # `stop` and `phased-restart` when the server PID is available.
+    #
     # Check out {Puma::App::Status} to see what the app has available.
     #
     # @example
