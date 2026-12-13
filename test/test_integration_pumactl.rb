@@ -16,6 +16,13 @@ class TestIntegrationPumactl < TestIntegration
     @state_path = tmp_path('.state')
   end
 
+  def test_stats_with_numeric_control_token
+    cli_server "-q test/rackup/hello.ru --control-url tcp://#{HOST}:#{control_port} --control-token 0123 -S #{@state_path}"
+
+    out = cli_pumactl_spawn "-S #{@state_path} stats", no_bind: true
+    assert_includes out.read, "Command stats sent success"
+  end
+
   def test_stop_tcp
     skip_if :jruby, :truffleruby # Undiagnose thread race. TODO fix
 
