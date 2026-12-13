@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'json_serialization'
+
 module Puma
 
   # Puma::Launcher uses StateFile to write a yaml file for use with Puma::ControlCLI.
@@ -28,8 +30,7 @@ module Puma
           contents << "#{k}: #{v}\n"
         when String
           next if v.strip.empty?
-          contents << (k == 'running_from' || v.to_s.include?(' ') ?
-            "#{k}: \"#{v}\"\n" : "#{k}: #{v}\n")
+          contents << "#{k}: #{JSONSerialization.generate(v)}\n"
         end
       end
 
@@ -47,11 +48,18 @@ module Puma
         next unless v && ALLOWED_FIELDS.include?(k)
         v = v.strip
         @options[k] =
-          case v
-          when ''              then nil
-          when /\A\d+\z/       then v.to_i
-          when /\A\d+\.\d+\z/  then v.to_f
-          else                      v.gsub(/\A"|"\z/, '')
+          if v.empty?
+            nil
+          elsif (k == 'pid' || k == 'control_data_only') && v.match?(/\A\d+\z/)
+            v.to_i
+          elsif v.start_with?('"') && v.end_with?('"')
+            # Decode only the escapes emitted by JSONSerialization.
+            v[1...-1].gsub(/\\(["\\]|u00[01][0-9A-F])/) do
+              escape = Regexp.last_match(1)
+              escape.length == 1 ? escape : escape[1..-1].hex.chr
+            end
+          else
+            v
           end
       end
     end
