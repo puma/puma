@@ -696,6 +696,14 @@ module Puma
         response_to_error(client, requests, e, 500)
         @log_writer.unknown_error e, nil, "Read"
       end
+    rescue ConnectionError
+      # The client is already gone, so the error response could not be
+      # delivered either. Without this rescue, the ConnectionError raised
+      # while writing the error response escapes through the caller's
+      # rescue handler (an exception raised inside a rescue is not caught
+      # by that same rescue) and ends up in the thread pool's catch-all
+      # STDERR print, flooding the log with "Error reached top of
+      # thread-pool: Socket timeout writing data (Puma::ConnectionError)".
     end
 
     # A fallback rack response if +@app+ raises as exception.

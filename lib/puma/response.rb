@@ -31,6 +31,10 @@ module Puma
     IO_BUFFER_LEN_MAX = 1_024 * 512
 
     SOCKET_WRITE_ERR_MSG = "Socket timeout writing data"
+    # The client is already gone (EPIPE & friends): the write can never
+    # succeed. Separate message so the log does not claim a timeout that
+    # did not happen (see #3618).
+    SOCKET_CLIENT_GONE_MSG = "Client disconnected while writing response"
 
     CUSTOM_STAT = 'CUSTOM'
 
@@ -334,7 +338,9 @@ module Puma
             raise ConnectionError, SOCKET_WRITE_ERR_MSG
           end
           retry
-        rescue  Errno::EPIPE, SystemCallError, IOError
+        rescue Errno::EPIPE, Errno::ECONNRESET, Errno::ESHUTDOWN, Errno::ENOTCONN
+          raise ConnectionError, SOCKET_CLIENT_GONE_MSG
+        rescue SystemCallError, IOError
           raise ConnectionError, SOCKET_WRITE_ERR_MSG
         end
       end
@@ -461,7 +467,9 @@ module Puma
       [remaining, truncated]
     rescue Errno::EAGAIN, Errno::EWOULDBLOCK
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
-    rescue  Errno::EPIPE, SystemCallError, IOError
+    rescue Errno::EPIPE, Errno::ECONNRESET, Errno::ESHUTDOWN, Errno::ENOTCONN
+      raise ConnectionError, SOCKET_CLIENT_GONE_MSG
+    rescue SystemCallError, IOError
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
     end
 
