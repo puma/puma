@@ -20,7 +20,12 @@ class TestIntegrationPumactl < TestIntegration
     cli_server "-q test/rackup/hello.ru --control-url tcp://#{HOST}:#{control_port} --control-token 0123 -S #{@state_path}"
 
     out = cli_pumactl_spawn "-S #{@state_path} stats", no_bind: true
-    assert_includes out.read, "Command stats sent success"
+    response = out.read
+
+    # Windows teardown would try to stop this server with the default token.
+    cli_pumactl "-C tcp://#{HOST}:#{control_port} -T 0123 stop", no_bind: true
+    wait_server
+    assert_includes response, "Command stats sent success"
   end
 
   def test_stop_tcp
