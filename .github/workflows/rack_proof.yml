@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Lean
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           working_directory: tmp/rack-proof
           install_args: github:leanprover/lean4
