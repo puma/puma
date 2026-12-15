@@ -7,11 +7,17 @@ on:
     paths:
       - '.github/scripts/patch_downstream.rb'
       - '.github/workflows/rack_conform.yml'
-      - 'bin/**'
+      - 'bin/puma'
       - 'ext/**'
       - 'lib/**'
       - 'test/gem_manifest.rb'
       - 'puma.gemspec'
+      - '!ext/puma_http11/**/*.java'
+      - '!ext/puma_http11/http11_parser.java.rl'
+      - '!lib/puma/control_cli.rb'
+      - '!lib/puma/jruby_restart.rb'
+      - '!lib/puma/plugin/systemd.rb'
+      - '!lib/puma/sd_notify.rb'
       - '!**/*.md'
   workflow_dispatch:
 

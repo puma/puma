@@ -1,17 +1,14 @@
 name: ragel
 
 on:
-  push:
-    branches:
-      - main
-    paths: &ragel_paths
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
       - 'ext/puma_http11/*.rl'
       - 'ext/puma_http11/http11_parser.c'
       - 'ext/puma_http11/org/jruby/puma/Http11Parser.java'
       - 'Rakefile'
       - '.github/workflows/ragel.yml'
-  pull_request:
-    paths: *ragel_paths
   workflow_dispatch:
 
 concurrency:
@@ -32,8 +29,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     if: |
-      !(   contains(github.event.pull_request.title,  '[ci skip]')
-        || contains(github.event.pull_request.title,  '[skip ci]'))
+      github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title,  '[ci skip]')
+           || contains(github.event.pull_request.title,  '[skip ci]'))
     strategy:
       fail-fast: false
       matrix:

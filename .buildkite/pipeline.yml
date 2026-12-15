@@ -5,20 +5,33 @@ env:
   LANG: "C.UTF-8"
   LC_ALL: "C.UTF-8"
 
+x-rubocop-paths: &rubocop_paths
+  include:
+    - ".buildkite/pipeline.yml"
+    - ".buildkite/scripts/run-linux-docker.sh"
+    - ".config/rubocop/**"
+    - ".config/duel.rb"
+    - "cops/**"
+    - "**/*.rb"
+    - "bin/**"
+    - "Gemfile"
+    - "puma.gemspec"
+    - "test/local-ci"
+    - "test/runner"
+  exclude:
+    - "**/*.md"
+    - "docs/**"
+    - "governance/**"
+
 x-test-paths: &test_paths
   include:
     - ".buildkite/pipeline.yml"
     - ".buildkite/scripts/run-linux-docker.sh"
-    - ".config/**"
     - ".github/scripts/approve_contributor.rb"
-    - ".github/scripts/build-legacy-openssl.sh"
-    - ".github/scripts/check-legacy-openssl.sh"
     - ".github/scripts/github_actions_info.rb"
     - ".github/scripts/github_client.rb"
     - ".github/scripts/pr_gate.rb"
     - "bin/**"
-    - "cops/**"
-    - "duel/**"
     - "ext/**"
     - "lib/**"
     - "test/**"
@@ -29,12 +42,64 @@ x-test-paths: &test_paths
     - "**/*.md"
     - "docs/**"
     - "governance/**"
+    - "ext/puma_http11/**/*.java"
+    - "ext/puma_http11/http11_parser.java.rl"
+    - "lib/puma/jruby_restart.rb"
+    - "test/ci_freebsd.sh"
+    - "test/local-ci"
+    - "test/local_ci/**"
+    - "test/rack_proof/run"
+    - "test/rack_proof/expected_failures.txt"
+    - "test/tla/**"
+
+x-jruby-paths: &jruby_paths
+  include:
+    - ".buildkite/pipeline.yml"
+    - ".buildkite/scripts/run-linux-docker.sh"
+    - ".github/scripts/approve_contributor.rb"
+    - ".github/scripts/github_client.rb"
+    - ".github/scripts/pr_gate.rb"
+    - "bin/**"
+    - "ext/**"
+    - "lib/**"
+    - "test/**"
+    - "Gemfile"
+    - "Rakefile"
+    - "puma.gemspec"
+  exclude:
+    - "**/*.md"
+    - "docs/**"
+    - "governance/**"
+    - "ext/puma_http11/*.c"
+    - "ext/puma_http11/*.h"
+    - "ext/puma_http11/extconf.rb"
+    - "ext/puma_http11/http11_parser.rl"
+    - "test/ci_freebsd.sh"
+    - "test/local-ci"
+    - "test/local_ci/**"
+    - "test/rack_proof/run"
+    - "test/rack_proof/expected_failures.txt"
+    - "test/tla/**"
+
+x-arch-test-paths: &arch_test_paths
+  include:
+    - ".buildkite/pipeline.yml"
+    - ".buildkite/scripts/run-linux-docker.sh"
+    - ".github/scripts/github_actions_info.rb"
+    - "ext/puma_http11/*.c"
+    - "ext/puma_http11/*.h"
+    - "ext/puma_http11/extconf.rb"
+    - "ext/puma_http11/http11_parser.rl"
+    - "ext/puma_http11/http11_parser_common.rl"
+    - "lib/puma/detect.rb"
+    - "Gemfile"
+    - "Rakefile"
+    - "puma.gemspec"
 
 x-macos-test-paths: &macos_test_paths
   include:
     - ".buildkite/pipeline.yml"
     - ".buildkite/scripts/run-macos.sh"
-    - ".config/**"
     - "bin/**"
     - "ext/**"
     - "lib/**"
@@ -46,12 +111,20 @@ x-macos-test-paths: &macos_test_paths
     - "**/*.md"
     - "docs/**"
     - "governance/**"
+    - "ext/puma_http11/**/*.java"
+    - "ext/puma_http11/http11_parser.java.rl"
+    - "lib/puma/jruby_restart.rb"
+    - "test/ci_freebsd.sh"
+    - "test/local-ci"
+    - "test/local_ci/**"
+    - "test/rack_proof/run"
+    - "test/rack_proof/expected_failures.txt"
+    - "test/tla/**"
 
 x-windows-test-paths: &windows_test_paths
   include:
     - ".buildkite/pipeline.yml"
     - ".buildkite/scripts/run-windows.ps1"
-    - ".config/**"
     - "bin/**"
     - "ext/**"
     - "lib/**"
@@ -63,8 +136,22 @@ x-windows-test-paths: &windows_test_paths
     - "**/*.md"
     - "docs/**"
     - "governance/**"
+    - "ext/puma_http11/**/*.java"
+    - "ext/puma_http11/http11_parser.java.rl"
+    - "lib/puma/jruby_restart.rb"
+    - "test/ci_freebsd.sh"
+    - "test/local-ci"
+    - "test/local_ci/**"
+    - "test/rack_proof/run"
+    - "test/rack_proof/expected_failures.txt"
+    - "test/tla/**"
 
 x-run-tests-if: &run_tests_if >-
+  build.pull_request.draft != true &&
+  !(build.message =~ /\[(ci skip|skip ci)\]/)
+
+x-run-pr-if: &run_pr_if >-
+  build.pull_request.id != null &&
   build.pull_request.draft != true &&
   !(build.message =~ /\[(ci skip|skip ci)\]/)
 
@@ -86,6 +173,7 @@ x-linux-amd64-step: &linux_amd64_step
 
 x-linux-arm64-step: &linux_arm64_step
   <<: *linux_amd64_small_step
+  if_changed: *arch_test_paths
   agents:
     queue: "linux-arm64"
 
@@ -115,6 +203,7 @@ steps:
   - label: ":rubocop: RuboCop linting"
     key: "rubocop"
     <<: *linux_amd64_small_step
+    if_changed: *rubocop_paths
     timeout_in_minutes: 10
     if: "true"
     env:
@@ -177,6 +266,36 @@ steps:
       - label: ":ruby: ubuntu-24.04 3.4 (+ legacy OpenSSL 1.0.2u)"
         key: "mri-u24-3-4"
         <<: *linux_amd64_small_step
+        if_changed:
+          include:
+            - ".buildkite/pipeline.yml"
+            - ".buildkite/scripts/run-linux-docker.sh"
+            - ".github/scripts/approve_contributor.rb"
+            - ".github/scripts/build-legacy-openssl.sh"
+            - ".github/scripts/check-legacy-openssl.sh"
+            - ".github/scripts/github_actions_info.rb"
+            - ".github/scripts/github_client.rb"
+            - ".github/scripts/pr_gate.rb"
+            - "bin/**"
+            - "ext/**"
+            - "lib/**"
+            - "test/**"
+            - "Gemfile"
+            - "Rakefile"
+            - "puma.gemspec"
+          exclude:
+            - "**/*.md"
+            - "docs/**"
+            - "governance/**"
+            - "ext/puma_http11/**/*.java"
+            - "ext/puma_http11/http11_parser.java.rl"
+            - "lib/puma/jruby_restart.rb"
+            - "test/ci_freebsd.sh"
+            - "test/local-ci"
+            - "test/local_ci/**"
+            - "test/rack_proof/run"
+            - "test/rack_proof/expected_failures.txt"
+            - "test/tla/**"
         env:
           PUMA_BK_IMAGE: "rubylang/ruby:3.4-noble"
           PUMA_BK_OS: "ubuntu-24.04"
@@ -235,6 +354,7 @@ steps:
       - label: ":ruby: linux jruby"
         key: "non-mri-jruby"
         <<: *linux_amd64_step
+        if_changed: *jruby_paths
         timeout_in_minutes: 15
         env:
           PUMA_BK_IMAGE: "jruby:10-jdk21"
@@ -244,6 +364,7 @@ steps:
       - label: ":ruby: linux jruby-head"
         key: "non-mri-jruby-head"
         <<: *linux_amd64_step
+        if_changed: *jruby_paths
         timeout_in_minutes: 15
         env:
           PUMA_BK_IMAGE: "jruby:10.1-dev-jdk21"
@@ -333,6 +454,7 @@ steps:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 10
+        if: *run_pr_if
         if_changed:
           include:
             - ".buildkite/pipeline.yml"
@@ -352,7 +474,7 @@ steps:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 15
-        if: "!(build.message =~ /\\[(ci skip|skip ci)\\]/)"
+        if: *run_pr_if
         if_changed:
           include:
             - ".buildkite/pipeline.yml"
@@ -377,14 +499,24 @@ steps:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 15
-        if: "!(build.message =~ /\\[(ci skip|skip ci)\\]/)"
+        if: *run_pr_if
         if_changed:
           include:
             - ".buildkite/pipeline.yml"
             - ".buildkite/scripts/run-verify-docker.sh"
             - "ext/**"
+            - "test/test_http10.rb"
+            - "test/test_http11.rb"
+            - "test/test_minissl.rb"
+            - "test/test_minissl_socket.rb"
+            - "test/test_puma_server_ssl.rb"
+            - "test/test_request_single.rb"
+            - "test/test_ssl_cert_expiration.rb"
             - "Gemfile"
             - "Rakefile"
+          exclude:
+            - "ext/puma_http11/**/*.java"
+            - "ext/puma_http11/http11_parser.java.rl"
         env:
           PUMA_BK_VERIFY: "memcheck"
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
@@ -398,6 +530,7 @@ steps:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 10
+        if: *run_pr_if
         if_changed:
           include:
             - ".buildkite/pipeline.yml"
@@ -419,6 +552,7 @@ steps:
           paths:
             - ".bk-cache"
         timeout_in_minutes: 10
+        if: *run_pr_if
         if_changed:
           include:
             - ".buildkite/pipeline.yml"
@@ -445,7 +579,7 @@ steps:
           include:
             - ".buildkite/pipeline.yml"
             - ".buildkite/scripts/run-verify-docker.sh"
-            - "bin/**"
+            - "bin/puma"
             - "ext/**"
             - "lib/**"
             - "test/categories.rb"
@@ -456,6 +590,12 @@ steps:
             - "puma.gemspec"
           exclude:
             - "**/*.md"
+            - "ext/puma_http11/**/*.java"
+            - "ext/puma_http11/http11_parser.java.rl"
+            - "lib/puma/control_cli.rb"
+            - "lib/puma/jruby_restart.rb"
+            - "lib/puma/plugin/systemd.rb"
+            - "lib/puma/sd_notify.rb"
         env:
           PUMA_BK_VERIFY: "rack_proof"
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
@@ -470,18 +610,24 @@ steps:
             - ".bk-cache"
         timeout_in_minutes: 20
         if: "build.branch == 'main'"
-        if_changed:
+        if_changed: &downstream_paths
           include:
             - ".buildkite/pipeline.yml"
             - ".buildkite/scripts/run-verify-docker.sh"
             - ".github/scripts/patch_downstream.rb"
-            - "bin/**"
+            - "bin/puma"
             - "ext/**"
             - "lib/**"
             - "test/gem_manifest.rb"
             - "puma.gemspec"
           exclude:
             - "**/*.md"
+            - "ext/puma_http11/**/*.java"
+            - "ext/puma_http11/http11_parser.java.rl"
+            - "lib/puma/control_cli.rb"
+            - "lib/puma/jruby_restart.rb"
+            - "lib/puma/plugin/systemd.rb"
+            - "lib/puma/sd_notify.rb"
         env:
           PUMA_BK_VERIFY: "rack_conform"
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-resolute"
@@ -496,18 +642,7 @@ steps:
             - ".bk-cache"
         timeout_in_minutes: 20
         if: "build.branch == 'main'"
-        if_changed:
-          include:
-            - ".buildkite/pipeline.yml"
-            - ".buildkite/scripts/run-verify-docker.sh"
-            - ".github/scripts/patch_downstream.rb"
-            - "bin/**"
-            - "ext/**"
-            - "lib/**"
-            - "test/gem_manifest.rb"
-            - "puma.gemspec"
-          exclude:
-            - "**/*.md"
+        if_changed: *downstream_paths
         env:
           PUMA_BK_VERIFY: "rack_conform"
           PUMA_BK_IMAGE: "rubylang/ruby:master-resolute"
@@ -522,18 +657,7 @@ steps:
             - ".bk-cache"
         timeout_in_minutes: 25
         if: *run_tests_if
-        if_changed:
-          include:
-            - ".buildkite/pipeline.yml"
-            - ".buildkite/scripts/run-verify-docker.sh"
-            - ".github/scripts/patch_downstream.rb"
-            - "bin/**"
-            - "ext/**"
-            - "lib/**"
-            - "test/gem_manifest.rb"
-            - "puma.gemspec"
-          exclude:
-            - "**/*.md"
+        if_changed: *downstream_paths
         env:
           PUMA_BK_VERIFY: "turbo_rails"
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-resolute"
@@ -547,6 +671,7 @@ steps:
         agents:
           queue: "default"
         timeout_in_minutes: 20
+        if: *run_pr_if
         artifact_paths:
           - "tmp/release/build-*/pkg/*"
         if_changed:

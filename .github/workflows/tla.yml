@@ -1,17 +1,13 @@
 name: TLA+
 
 on:
-  push:
-    branches:
-      - main
-    paths: &tla_paths
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
       - 'lib/puma/thread_pool.rb'
       - 'lib/puma/server.rb'
       - 'test/tla/**'
       - '.github/workflows/tla.yml'
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: *tla_paths
   workflow_dispatch:
 
 concurrency:
@@ -32,6 +28,10 @@ jobs:
     name: ThreadPool model (${{ matrix.checker }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    if: |
+      github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title, '[ci skip]')
+           || contains(github.event.pull_request.title, '[skip ci]'))
     strategy:
       fail-fast: false
       matrix:

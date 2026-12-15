@@ -1,11 +1,6 @@
 name: jactionlint
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/**'
-      - '!.github/APPROVED_CONTRIBUTORS'
   pull_request:
     paths:
       - '.github/**'

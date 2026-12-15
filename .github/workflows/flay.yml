@@ -21,6 +21,10 @@ jobs:
     name: Flay duplication ratchet
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    if: |
+      github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title, '[ci skip]')
+           || contains(github.event.pull_request.title, '[skip ci]'))
     env:
       PUMA_NO_RUBOCOP: true
     steps:

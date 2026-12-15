@@ -5,6 +5,7 @@ on:
     tags:
       - 'v*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.agents/skills/releasing-puma/scripts/**'
       - '.github/workflows/build-gems.yml'
@@ -28,6 +29,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    if: github.event.pull_request.draft != true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

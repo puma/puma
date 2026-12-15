@@ -24,3 +24,7 @@ steps:
         - "duel/**"
         - "ext/**"
         - "lib/**"
+      exclude:
+        - "ext/puma_http11/**/*.java"
+        - "ext/puma_http11/http11_parser.java.rl"
+        - "lib/puma/jruby_restart.rb"

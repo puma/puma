@@ -5,9 +5,10 @@ on:
     branches:
       - main
       - '*-stable'
-    # Keep in sync with the pull_request path filter in the `changes` job below.
+    # Keep in sync with the path classifier in the `changes` job below.
     paths:
-      - '.config/**'
+      - '.config/rubocop/**'
+      - '.config/duel.rb'
       - '.github/scripts/approve_contributor.rb'
       - '.github/scripts/build-legacy-openssl.sh'
       - '.github/scripts/check-legacy-openssl.sh'
@@ -17,13 +18,19 @@ on:
       - '.github/workflows/tests.yml'
       - 'bin/**'
       - 'cops/**'
-      - 'duel/**'
+      - 'duel/**/*.rb'
       - 'ext/**'
       - 'lib/**'
       - 'test/**'
       - 'Gemfile'
       - 'Rakefile'
       - 'puma.gemspec'
+      - '!test/ci_freebsd.sh'
+      - '!test/rack_proof/run'
+      - '!test/rack_proof/expected_failures.txt'
+      - '!test/tla/*.tla'
+      - '!test/tla/*.cfg'
+      - '!test/tla/*.json'
       - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -43,9 +50,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_tests: ${{ steps.filter.outputs.run_tests }}
+      run_rubocop: ${{ steps.filter.outputs.run_rubocop }}
+      run_mri: ${{ steps.filter.outputs.run_mri }}
+      run_arch: ${{ steps.filter.outputs.run_arch }}
+      run_jruby: ${{ steps.filter.outputs.run_jruby }}
+      run_legacy_openssl: ${{ steps.filter.outputs.run_legacy_openssl }}
     steps:
       - name: Checkout repository
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -57,43 +69,119 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "run_tests=true" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              diff_args=(HEAD^1 HEAD)
+            else
+              diff_args=("$BASE_SHA...HEAD")
+            fi
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            diff_args=("$BEFORE_SHA..HEAD")
+          else
+            {
+              echo "run_tests=true"
+              echo "run_rubocop=true"
+              echo "run_mri=true"
+              echo "run_arch=true"
+              echo "run_jruby=true"
+              echo "run_legacy_openssl=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
-            diff_args=(HEAD^1 HEAD)
-          else
-            diff_args=("$BASE_SHA...HEAD")
-          fi
+          run_rubocop=false
+          run_mri=false
+          run_arch=false
+          run_jruby=false
+          run_legacy_openssl=false
 
-          run_tests=false
           while IFS= read -r -d '' file; do
             case "$file" in
               *.md) continue ;;
-              .config/*|bin/*|cops/*|duel/*|ext/*|lib/*|test/*|\
-              .github/scripts/approve_contributor.rb|\
+            esac
+
+            case "$file" in
+              *.rb|bin/*|Gemfile|puma.gemspec|test/local-ci|test/runner|\
+              .config/rubocop/*|cops/*|.github/workflows/tests.yml)
+                run_rubocop=true
+                ;;
+            esac
+
+            case "$file" in
+              ext/puma_http11/*.c|ext/puma_http11/*.h|ext/puma_http11/extconf.rb|\
+              ext/puma_http11/http11_parser.rl|ext/puma_http11/http11_parser_common.rl|\
               .github/scripts/build-legacy-openssl.sh|\
               .github/scripts/check-legacy-openssl.sh|\
+              .github/workflows/tests.yml)
+                run_legacy_openssl=true
+                ;;
+            esac
+
+            case "$file" in
+              ext/puma_http11/*.c|ext/puma_http11/*.h|ext/puma_http11/extconf.rb|\
+              ext/puma_http11/http11_parser.rl|ext/puma_http11/http11_parser_common.rl|\
+              lib/puma/detect.rb|\
+              .github/scripts/github_actions_info.rb|\
+              .github/workflows/tests.yml|\
+              Gemfile|Rakefile|puma.gemspec)
+                run_arch=true
+                ;;
+            esac
+
+            case "$file" in
+              ext/puma_http11/*.java|ext/puma_http11/http11_parser.java.rl|\
+              lib/puma/jruby_restart.rb|\
+              test/ci_freebsd.sh|test/local-ci|test/local_ci/*|test/tla/*|\
+              test/rack_proof/run|test/rack_proof/expected_failures.txt)
+                ;;
+              bin/*|ext/*|lib/*|test/*|\
+              .github/scripts/approve_contributor.rb|\
               .github/scripts/github_actions_info.rb|\
               .github/scripts/github_client.rb|\
               .github/scripts/pr_gate.rb|\
               .github/workflows/tests.yml|\
               Gemfile|Rakefile|puma.gemspec)
-                run_tests=true
-                break
+                run_mri=true
+                ;;
+            esac
+
+            case "$file" in
+              ext/puma_http11/*.c|ext/puma_http11/*.h|ext/puma_http11/extconf.rb|\
+              ext/puma_http11/http11_parser.rl|\
+              test/ci_freebsd.sh|test/local-ci|test/local_ci/*|test/tla/*|\
+              test/rack_proof/run|test/rack_proof/expected_failures.txt)
+                ;;
+              bin/*|ext/*|lib/*|test/*|\
+              .github/scripts/approve_contributor.rb|\
+              .github/scripts/github_client.rb|\
+              .github/scripts/pr_gate.rb|\
+              .github/workflows/tests.yml|\
+              Gemfile|Rakefile|puma.gemspec)
+                run_jruby=true
                 ;;
             esac
           done < <(git diff -z --name-only "${diff_args[@]}")
 
-          echo "run_tests=$run_tests" >> "$GITHUB_OUTPUT"
+          run_tests=false
+          if [ "$run_mri" = "true" ] || [ "$run_arch" = "true" ] || [ "$run_jruby" = "true" ] || [ "$run_legacy_openssl" = "true" ]; then
+            run_tests=true
+          fi
+
+          {
+            echo "run_tests=$run_tests"
+            echo "run_rubocop=$run_rubocop"
+            echo "run_mri=$run_mri"
+            echo "run_arch=$run_arch"
+            echo "run_jruby=$run_jruby"
+            echo "run_legacy_openssl=$run_legacy_openssl"
+          } >> "$GITHUB_OUTPUT"
 
   rubocop:
     name: RuboCop linting
     needs: changes
-    if: needs.changes.outputs.run_tests == 'true'
+    if: needs.changes.outputs.run_rubocop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -105,10 +193,49 @@ jobs:
       - name: rubocop
         run: bundle exec rake rubocop
 
+  legacy_openssl:
+    name: OpenSSL 1.0.2u MiniSSL build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: changes
+    if: |
+      needs.changes.outputs.run_legacy_openssl == 'true'
+      && github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title,  '[ci skip]')
+           || contains(github.event.pull_request.title,  '[skip ci]'))
+    steps:
+      - name: repo checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: load ruby
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: '3.4'
+
+      - name: Identify runner image for OpenSSL cache
+        run: echo "OPENSSL_CACHE_IMAGE=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_ENV"
+
+      - name: Cache OpenSSL 1.0.2u
+        id: openssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/legacy-openssl
+          key: openssl-${{ env.OPENSSL_CACHE_IMAGE }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/build-legacy-openssl.sh') }}
+
+      - name: Build OpenSSL 1.0.2u
+        if: steps.openssl.outcome == 'success' && steps.openssl.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/build-legacy-openssl.sh"
+
+      - name: Build and load MiniSSL with OpenSSL 1.0.2u
+        run: .github/scripts/check-legacy-openssl.sh "$RUNNER_TEMP/legacy-openssl"
+
   test_mri:
     name: >-
       ${{ matrix.os }} ${{ matrix.ruby }}${{ matrix.no-ssl }}${{ matrix.yjit }}${{ matrix.rack-v }}
-    env:
+    env: &test_env
       CI: true
       PUMA_TEST_DEBUG: true
       TESTOPTS: -v
@@ -118,7 +245,7 @@ jobs:
     timeout-minutes: 30
     needs: changes
     if: |
-      needs.changes.outputs.run_tests == 'true'
+      needs.changes.outputs.run_mri == 'true'
       && github.event.pull_request.draft != true
       && !(   contains(github.event.pull_request.title,  '[ci skip]')
            || contains(github.event.pull_request.title,  '[skip ci]'))
@@ -137,19 +264,13 @@ jobs:
           - { os: ubuntu-24.04    , ruby: '4.0' }
           - { os: ubuntu-26.04    , ruby: '4.0' }
           - { os: ubuntu-26.04    , ruby:  head , yjit: ' yjit'     }
-          - { os: ubuntu-22.04-arm, ruby: '3.0' }
-          - { os: ubuntu-26.04-arm, ruby: '4.0' }
           - { os: macos-15        , ruby: '3.0' }
           - { os: macos-26        , ruby: '4.0' }
-          - { os: macos-15-intel  , ruby: '3.0' }
-          - { os: macos-26-intel  , ruby: '4.0' }
           - { os: windows-2022    , ruby: '3.0' }
           - { os: windows-2022    , ruby: '3.0' , no-ssl: ' no SSL' }
           - { os: windows-2025    , ruby: '4.0' }
           - { os: windows-2025    , ruby:  ucrt }
           - { os: windows-2025    , ruby:  mswin }
-          - { os: windows-11-arm  , ruby:  3.4  }
-          - { os: windows-11-arm  , ruby: '4.0' }
 
     steps:
       - name: repo checkout
@@ -181,34 +302,11 @@ jobs:
         run: ruby .github/scripts/github_actions_info.rb
 
       - name: set WERRORFLAG
-        if: |
-          !(contains(matrix.os, 'ubuntu') && contains(matrix.os, 'arm'))
         shell: bash
         run: echo 'PUMA_MAKE_WARNINGS_INTO_ERRORS=true' >> "$GITHUB_ENV"
 
       - name: compile
         run: bundle exec rake compile
-
-      - name: Identify runner image for OpenSSL cache
-        if: &legacy_openssl matrix.os == 'ubuntu-24.04' && matrix.ruby == '3.4'
-        run: echo "OPENSSL_CACHE_IMAGE=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_ENV"
-
-      - name: Cache OpenSSL 1.0.2u
-        if: *legacy_openssl
-        id: openssl
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/legacy-openssl
-          key: openssl-${{ env.OPENSSL_CACHE_IMAGE }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/build-legacy-openssl.sh') }}
-
-      - name: Build OpenSSL 1.0.2u
-        if: steps.openssl.outcome == 'success' && steps.openssl.outputs.cache-hit != 'true'
-        working-directory: ${{ runner.temp }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/build-legacy-openssl.sh"
-
-      - name: Build and load MiniSSL with OpenSSL 1.0.2u
-        if: *legacy_openssl
-        run: .github/scripts/check-legacy-openssl.sh "$RUNNER_TEMP/legacy-openssl"
 
       - name: Use yjit
         if: matrix.yjit == ' yjit'
@@ -226,20 +324,75 @@ jobs:
         timeout-minutes: 10
         run: test/runner --verbose
 
-  test_non_mri:
+  test_mri_arch:
     name: >-
       ${{ matrix.os }} ${{ matrix.ruby }}
-    env:
-      CI: true
-      PUMA_TEST_DEBUG: true
-      TESTOPTS: -v
-      PUMA_NO_RUBOCOP: true
+    env: *test_env
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     needs: changes
     if: |
-      needs.changes.outputs.run_tests == 'true'
+      needs.changes.outputs.run_arch == 'true'
+      && github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title,  '[ci skip]')
+           || contains(github.event.pull_request.title,  '[skip ci]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04-arm, ruby: '3.0' }
+          - { os: ubuntu-26.04-arm, ruby: '4.0' }
+          - { os: macos-15-intel  , ruby: '3.0' }
+          - { os: macos-26-intel  , ruby: '4.0' }
+          - { os: windows-11-arm  , ruby:  3.4  }
+          - { os: windows-11-arm  , ruby: '4.0' }
+
+    steps:
+      - name: repo checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: load ruby
+        uses: ruby/setup-ruby-pkgs@2233d39c1315c667a2970436418b520a6300124e # v1.33.5
+        with:
+          # see https://github.com/ruby/setup-ruby/blob/master/action.yml for info
+          ruby-version: ${{ matrix.ruby }}
+          rubygems: default
+          bundler: default
+          bundler-cache: true
+          cache-version: tests
+        timeout-minutes: 10
+
+      - name: Repo & Commit Info
+        run: ruby .github/scripts/github_actions_info.rb
+
+      - name: set WERRORFLAG
+        if: |
+          !(contains(matrix.os, 'ubuntu') && contains(matrix.os, 'arm'))
+        shell: bash
+        run: echo 'PUMA_MAKE_WARNINGS_INTO_ERRORS=true' >> "$GITHUB_ENV"
+
+      - name: compile
+        run: bundle exec rake compile
+
+      - name: Shorten TCP TIME_WAIT on macOS
+        if: startsWith(matrix.os, 'macos')
+        run: sudo sysctl -w net.inet.tcp.msl=1000
+
+      - name: test
+        timeout-minutes: 10
+        run: test/runner --verbose
+
+  test_jruby:
+    name: >-
+      ${{ matrix.os }} ${{ matrix.ruby }}
+    env: *test_env
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    needs: changes
+    if: |
+      needs.changes.outputs.run_jruby == 'true'
       && github.event.pull_request.draft != true
       && !(   contains(github.event.pull_request.title,  '[ci skip]')
            || contains(github.event.pull_request.title,  '[skip ci]'))
@@ -247,11 +400,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04]
-        ruby: [jruby, jruby-head, truffleruby, truffleruby-head]
-        exclude:
-          - ruby: ${{ github.event_name == 'pull_request' && 'truffleruby-head' || '' }}
+        ruby: [jruby, jruby-head]
 
-    steps:
+    steps: &non_mri_steps
       - name: repo checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -276,11 +427,34 @@ jobs:
         timeout-minutes: 8
         run: test/runner --verbose
 
+  test_truffleruby:
+    name: >-
+      ${{ matrix.os }} ${{ matrix.ruby }}
+    env: *test_env
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    needs: changes
+    if: |
+      needs.changes.outputs.run_mri == 'true'
+      && github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title,  '[ci skip]')
+           || contains(github.event.pull_request.title,  '[skip ci]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04]
+        ruby: [truffleruby, truffleruby-head]
+        exclude:
+          - ruby: ${{ github.event_name == 'pull_request' && 'truffleruby-head' || '' }}
+
+    steps: *non_mri_steps
+
   tests_passed:
     name: Tests passed
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [changes, rubocop, test_mri, test_non_mri]
+    needs: [changes, rubocop, legacy_openssl, test_mri, test_mri_arch, test_jruby, test_truffleruby]
     if: always()
     steps:
       - name: Check test results
@@ -290,8 +464,11 @@ jobs:
           RUN_TESTS: ${{ needs.changes.outputs.run_tests }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
           RUBOCOP_RESULT: ${{ needs.rubocop.result }}
+          LEGACY_OPENSSL_RESULT: ${{ needs.legacy_openssl.result }}
           MRI_RESULT: ${{ needs.test_mri.result }}
-          NON_MRI_RESULT: ${{ needs.test_non_mri.result }}
+          MRI_ARCH_RESULT: ${{ needs.test_mri_arch.result }}
+          JRUBY_RESULT: ${{ needs.test_jruby.result }}
+          TRUFFLERUBY_RESULT: ${{ needs.test_truffleruby.result }}
         run: |
           if [ "$CHANGES_RESULT" != "success" ]; then
             echo "Path filter job did not succeed ($CHANGES_RESULT)."
@@ -303,9 +480,9 @@ jobs:
             exit 1
           fi
 
-          for result in "$RUBOCOP_RESULT" "$MRI_RESULT" "$NON_MRI_RESULT"; do
+          for result in "$RUBOCOP_RESULT" "$LEGACY_OPENSSL_RESULT" "$MRI_RESULT" "$MRI_ARCH_RESULT" "$JRUBY_RESULT" "$TRUFFLERUBY_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "One or more test jobs failed or were cancelled (rubocop=$RUBOCOP_RESULT, test_mri=$MRI_RESULT, test_non_mri=$NON_MRI_RESULT)."
+              echo "One or more test jobs failed or were cancelled (rubocop=$RUBOCOP_RESULT, legacy_openssl=$LEGACY_OPENSSL_RESULT, test_mri=$MRI_RESULT, test_mri_arch=$MRI_ARCH_RESULT, test_jruby=$JRUBY_RESULT, test_truffleruby=$TRUFFLERUBY_RESULT)."
               exit 1
             fi
           done
