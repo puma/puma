@@ -43,7 +43,7 @@ jobs:
     steps:
       - name: skip duplicate runs
         id: skip
-        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5.3.2
+        uses: fkirc/skip-duplicate-actions@68d9818f695f5790eaca026a4c1531c4985ccc4b # v5.3.3
         with:
           paths_ignore: '["**.md"]'
           paths: '["ext/puma_http11/*.rl", "ext/puma_http11/http11_parser.c", "ext/puma_http11/org/jruby/puma/Http11Parser.java", "Rakefile", ".github/workflows/ragel.yml"]'
