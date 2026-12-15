@@ -53,10 +53,10 @@ module LocalCI
 
     def jobs(path = WORKFLOW)
       wf = YAML.safe_load_file(path, aliases: true)
-      %w[test_mri test_non_mri].flat_map do |id|
+      %w[test_mri test_mri_arch test_jruby test_truffleruby].flat_map do |id|
         expand(wf.dig("jobs", id, "strategy", "matrix")).map do |row|
           Job.new(os: row["os"], ruby: row["ruby"].to_s, no_ssl: row["no-ssl"].to_s, rack: row["rack-v"].to_s,
-                  yjit: row["yjit"].to_s, non_mri: id == "test_non_mri")
+                  yjit: row["yjit"].to_s, non_mri: id == "test_jruby" || id == "test_truffleruby")
         end
       end
     end

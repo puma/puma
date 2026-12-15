@@ -1,16 +1,22 @@
 name: memcheck
 
 on:
-  push:
-    branches:
-      - main
-    paths: &memcheck_paths
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
       - 'ext/**'
+      - '!ext/puma_http11/**/*.java'
+      - '!ext/puma_http11/http11_parser.java.rl'
+      - 'test/test_http10.rb'
+      - 'test/test_http11.rb'
+      - 'test/test_minissl.rb'
+      - 'test/test_minissl_socket.rb'
+      - 'test/test_puma_server_ssl.rb'
+      - 'test/test_request_single.rb'
+      - 'test/test_ssl_cert_expiration.rb'
       - 'Gemfile'
       - 'Rakefile'
       - '.github/workflows/memcheck.yml'
-  pull_request:
-    paths: *memcheck_paths
   schedule:
     # Weekly run on Mondays at 06:00 UTC to catch upstream Ruby/OpenSSL changes
     - cron: '0 6 * * 1'
@@ -29,8 +35,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     if: |
-      !(   contains(github.event.pull_request.title, '[ci skip]')
-        || contains(github.event.pull_request.title, '[skip ci]'))
+      github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title, '[ci skip]')
+           || contains(github.event.pull_request.title, '[skip ci]'))
     env:
       CI: true
       PUMA_MEMCHECK: true

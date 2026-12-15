@@ -13,8 +13,17 @@ on:
       - "Gemfile"
       - "Rakefile"
       - "puma.gemspec"
+      - "!ext/puma_http11/**/*.java"
+      - "!ext/puma_http11/http11_parser.java.rl"
+      - "!lib/puma/jruby_restart.rb"
+      - "!test/local-ci"
+      - "!test/local_ci/**"
+      - "!test/rack_proof/run"
+      - "!test/rack_proof/expected_failures.txt"
+      - "!test/tla/**"
       - "!**/*.md"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: *test_paths
   workflow_dispatch:
 
@@ -22,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +39,10 @@ jobs:
     name: freebsd ruby
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    if: |
+      github.event.pull_request.draft != true
+      && !(   contains(github.event.pull_request.title, '[ci skip]')
+           || contains(github.event.pull_request.title, '[skip ci]'))
     steps:
       - name: repo checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

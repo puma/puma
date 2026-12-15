@@ -6,7 +6,7 @@ on:
       - main
     paths: &rack_proof_paths
       - '.github/workflows/rack_proof.yml'
-      - 'bin/**'
+      - 'bin/puma'
       - 'ext/**'
       - 'lib/**'
       - 'test/categories.rb'
@@ -15,6 +15,12 @@ on:
       - 'Gemfile'
       - 'Rakefile'
       - 'puma.gemspec'
+      - '!ext/puma_http11/**/*.java'
+      - '!ext/puma_http11/http11_parser.java.rl'
+      - '!lib/puma/control_cli.rb'
+      - '!lib/puma/jruby_restart.rb'
+      - '!lib/puma/plugin/systemd.rb'
+      - '!lib/puma/sd_notify.rb'
       - '!**/*.md'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
