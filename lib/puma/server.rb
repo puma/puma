@@ -204,8 +204,6 @@ module Puma
     end
 
     if closed_socket_supported?
-      UNPACK_TCP_STATE_FROM_TCP_INFO = "C".freeze
-
       def closed_socket?(socket)
         skt = socket.to_io
         return false unless skt.kind_of?(TCPSocket) && @precheck_closing
@@ -216,7 +214,7 @@ module Puma
           @precheck_closing = false
           false
         else
-          state = tcp_info.unpack(UNPACK_TCP_STATE_FROM_TCP_INFO)[0]
+          state = tcp_info.data.getbyte(0)
           unless state
             @precheck_closing = false
             @log_writer.log "WARNING: Socket#getsockopt(IPPROTO_TCP, TCP_INFO) returned empty data; disabling closed socket precheck"
