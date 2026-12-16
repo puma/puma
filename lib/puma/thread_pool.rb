@@ -85,7 +85,7 @@ module Puma
       @not_empty = ConditionVariable.new
       @not_full = ConditionVariable.new
       @mutex = Mutex.new
-      @todo = Queue.new
+      @todo = []
 
       @backlog_max = 0
       @spawned = 0
