@@ -138,8 +138,8 @@ module Puma
 
       @env[PUMA_SOCKET] = @io
 
-      if @env[HTTPS_KEY] && @io.peercert
-        @env[PUMA_PEERCERT] = @io.peercert
+      if @env[HTTPS_KEY] && (peercert = @io.peercert)
+        @env[PUMA_PEERCERT] = peercert
       end
 
       @env[HIJACK_P] = true

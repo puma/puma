@@ -200,4 +200,36 @@ class TestMiniSSL < PumaTest
       assert_raises(Puma::MiniSSL::SSLError) { engine.read }
     end
   end
+
+  def test_engine_read_16kb_and_extract_64kb_in_single_call
+    skip_if :jruby
+    require "openssl"
+    ctx = Puma::MiniSSL::Context.new
+    ctx.key, ctx.cert = File.expand_path("ssl/puma_keypair.pem", __dir__), File.expand_path("ssl/cert_puma.pem", __dir__)
+    raw_c, raw_s = TCPServer.open("127.0.0.1", 0) { |l| [TCPSocket.new("127.0.0.1", l.addr[1]), l.accept] }
+    engine = Puma::MiniSSL::Engine.server Puma::MiniSSL::SSLContext.new(ctx)
+    server = Puma::MiniSSL::Socket.new raw_s, engine
+    client = OpenSSL::SSL::SSLSocket.new(raw_c, OpenSSL::SSL::SSLContext.new).tap { |c| c.sync_close = true }
+    Timeout.timeout(10) do
+      t = Thread.new { client.connect; client.write "hi" }
+      raw_s.wait_readable(1) until server.read_nonblock(2, exception: false) == "hi"
+      t.join
+      payload = Random.new(1).bytes(16_384)
+      t = Thread.new { client.write payload }
+      engine.inject raw_s.readpartial(32_768) until (got = engine.read)
+      t.join
+      assert_equal payload, got.b
+      assert_nil engine.read
+      4.times { assert_equal 16_384, engine.write(payload) }
+      extracted = engine.extract
+      assert_equal Encoding::BINARY, extracted.encoding
+      assert_operator extracted.bytesize, :>, 65_536
+      assert_nil engine.extract
+      reader = Thread.new { client.read 65_536 }
+      raw_s.write extracted
+      assert_equal payload * 4, reader.value.b
+    end
+  ensure
+    [client, server].each { |io| io&.close rescue nil }
+  end
 end if ::Puma::HAS_SSL

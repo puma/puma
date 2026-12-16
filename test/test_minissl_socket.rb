@@ -230,4 +230,58 @@ class TestMiniSSLSocket < PumaTest
 
     assert_raises(EOFError) { Timeout.timeout(2) { @client.sysread 16 } }
   end
+
+  def test_write_nonblock_backpressure_mutation_and_write_handoff
+    fill = lambda do |chunk|
+      sent, n = +"".b, nil
+      sent << chunk.b.byteslice(0, n) while (n = @server.write_nonblock(chunk, exception: false)).is_a?(Integer)
+      sent
+    end
+    Timeout.timeout(10) do
+      buf = +"A" * 16_384
+      expected = fill.call(buf) + "A" * 16_384
+      buf.replace("B" * 16_384)
+      expected << buf
+      reader = Thread.new { @client.read expected.bytesize }
+      @server.wait_writable(1) while @server.write_nonblock(buf, exception: false) == :wait_writable
+      assert_equal expected, reader.value.b
+
+      [[("z" * 16_384).b.freeze], [("\u20ac" * 6_000).freeze],
+       [("caf\u00e9" * 3_000).freeze, ("caf\u00e9" * 3_000 + "tail").b]].each do |chunk, full|
+        expected = fill.call(chunk) + (full ||= chunk).b
+        reader = Thread.new { @client.read expected.bytesize }
+        assert_equal full.bytesize, @server.write(full)
+        assert_equal expected, reader.value.b
+      end
+    end
+  end
+
+  def test_peercert_before_and_after_handshake
+    2.times { assert_nil @server.peercert }
+    d = "#{EXAMPLES}/client_certs"
+    ctx = Puma::MiniSSL::Context.new
+    if Puma.jruby?
+      ctx.keystore, ctx.truststore = "#{d}/server.p12", "#{d}/ca_store.p12"
+      ctx.keystore_type = ctx.truststore_type = "pkcs12"
+      ctx.keystore_pass = ctx.truststore_pass = "jruby_puma"
+    else
+      ctx.key, ctx.cert, ctx.ca = "#{d}/server.key", "#{d}/server.crt", "#{d}/ca.crt"
+    end
+    ctx.verify_mode = Puma::MiniSSL::VERIFY_PEER
+    ssl_server = Puma::MiniSSL::Server.new(TCPServer.new("127.0.0.1", 0), ctx)
+    raw_c, sock = TCPSocket.new("127.0.0.1", ssl_server.addr[1]), ssl_server.accept
+    assert_nil sock.peercert # during handshake, must not negatively cache
+    c_ctx = OpenSSL::SSL::SSLContext.new.tap { |c| c.verify_mode = OpenSSL::SSL::VERIFY_NONE }
+    c_ctx.cert = OpenSSL::X509::Certificate.new File.read("#{d}/client.crt")
+    c_ctx.key  = OpenSSL::PKey::RSA.new File.read("#{d}/client.key")
+    client = OpenSSL::SSL::SSLSocket.new(raw_c, c_ctx).tap { |c| c.sync_close = true }
+    t = Thread.new { client.connect; client.write "ok" }
+    Timeout.timeout(5) { sock.to_io.wait_readable(1) until sock.read_nonblock(2, exception: false) == "ok" }
+    t.join
+    cert = sock.peercert
+    assert_instance_of OpenSSL::X509::Certificate, cert
+    assert_same cert, sock.peercert
+  ensure
+    [client, sock, ssl_server].each { |io| io&.close rescue nil }
+  end
 end if ::Puma::HAS_SSL
