@@ -3889,4 +3889,66 @@ class TestPumaServer < PumaServerTestBase
 
     assert_match(/\AHTTP\/1\.1 500 Internal Server Error\r\n/, response)
   end
+
+  def test_cached_env_closures_across_keep_alive_requests
+    procs = Hash.new { |h, k| h[k] = [] }
+    server_run(min_threads: 1, max_threads: 1) do |env|
+      %w[rack.hijack puma.mark_as_io_bound puma.connection_closed?].each { |k| procs[k] << env[k] }
+      if env['PATH_INFO'] == '/1'
+        env['puma.mark_as_io_bound'].call
+        [200, {}, ["#{env['puma.connection_closed?'].call}:#{@server.stats[:io_threads]}"]]
+      else
+        io = env['rack.hijack'].call
+        io.syswrite "hijacked:#{env['puma.connection_closed?'].call}"
+        io.close
+        [200, {}, ["not-hijacked"]]
+      end
+    end
+
+    socket = new_socket
+    assert_equal "false:1", socket.send_http_read_body("GET /1 HTTP/1.1\r\nHost: test.com\r\n\r\n")
+    socket << "GET /2 HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_equal "hijacked:false", socket.read_all
+    procs.each_value { |a, b| assert_same a, b }
+  end
+
+  def test_array_body_variants_content_length
+    custom_body = Class.new(Array) do
+      attr_reader :each_called
+      def each(&blk)
+        @each_called = true
+        super(&blk)
+      end
+    end.new(["custom"])
+    body = nil
+    server_run { [200, {}, body] }
+
+    [[["hello"], "hello"], [[nil], ""], [[], ""], [["hel", nil, "lo"], "hello"], [custom_body, "custom"]].each do |b, expected|
+      body = b
+      resp = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+      assert_includes resp.headers, "content-length: #{expected.bytesize}"
+      assert_equal expected, resp.body
+    end
+    assert custom_body.each_called
+  end
+
+  def test_request_body_wait_zero_and_reset_on_keep_alive
+    waits = []
+    server_run do |env|
+      waits << env['puma.request_body_wait']
+      [200, {}, ["ok"]]
+    end
+
+    socket = new_socket
+    socket << "POST /slow HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n"
+    sleep 0.15
+    assert_equal "ok", socket.send_http_read_body("4\r\nello\r\n0\r\n\r\n")
+    assert_equal "ok", socket.send_http_read_body("GET /get HTTP/1.1\r\nHost: test.com\r\n\r\n")
+    assert_equal "ok", socket.send_http_read_body("POST /cl HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\n\r\nhello")
+    assert_equal "ok", socket.send_http_read_body("POST /te HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+
+    assert waits.all?(Float)
+    assert_operator waits[0], :>=, 100.0
+    assert_equal [0.0, 0.0, 0.0], waits[1..]
+  end
 end

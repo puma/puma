@@ -143,7 +143,7 @@ module Puma
       end
 
       @env[HIJACK_P] = true
-      @env[HIJACK] = method(:full_hijack).to_proc
+      @env[HIJACK] = @full_hijack_proc ||= method(:full_hijack).to_proc
 
       input = @body.nil? || @body.equal?(Client::EmptyBody) ? @empty_rack_input : @body
       @env[RACK_INPUT] = input if input

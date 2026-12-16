@@ -35,7 +35,8 @@ module Puma
     CUSTOM_STAT = 'CUSTOM'
 
     NOOP_EARLY_HINTS = ->(_headers){}
-    private_constant :NOOP_EARLY_HINTS
+    NIL_PROCESSOR_MARK_IO_BOUND = -> { nil.mark_as_io_thread! }
+    private_constant :NOOP_EARLY_HINTS, :NIL_PROCESSOR_MARK_IO_BOUND
 
     include Puma::Const
 
@@ -83,8 +84,8 @@ module Puma
         end
       end
 
-      env["puma.mark_as_io_bound"] = -> { processor.mark_as_io_thread! }
-      env["puma.connection_closed?"] = -> { closed_socket?(socket) }
+      env["puma.mark_as_io_bound"] = processor ? processor.mark_as_io_bound_proc : NIL_PROCESSOR_MARK_IO_BOUND
+      env["puma.connection_closed?"] = client.connection_closed_proc(self)
 
       begin
         status, headers, app_body = @thread_pool.with_force_shutdown do
@@ -193,8 +194,16 @@ module Puma
         if !content_length && !resp_info[:transfer_encoding] && status != 204 && status != 304
           if res_body.respond_to?(:to_ary) && (array_body = res_body.to_ary) &&
               array_body.is_a?(Array)
-            body = array_body.compact
-            content_length = body.sum(&:bytesize)
+            if array_body.length == 1 && (first = array_body[0]).is_a?(::String)
+              body = array_body
+              content_length = first.bytesize
+            elsif array_body.empty?
+              body = array_body
+              content_length = 0
+            else
+              body = array_body.compact
+              content_length = body.sum(&:bytesize)
+            end
           elsif res_body.is_a?(File) && res_body.respond_to?(:size)
             body = res_body
             content_length = body.size
@@ -279,9 +288,9 @@ module Puma
         return :async
       end
 
-      remaining, truncated = fast_write_response socket, body, io_buffer, chunked, content_length, resp_info
+      remaining = fast_write_response socket, body, io_buffer, chunked, content_length, resp_info
 
-      if truncated
+      if resp_info[:truncated]
         lowlevel_error(
           StandardError.new("Response body exceeded declared Content-Length (#{content_length} bytes); truncated"),
           env
@@ -350,31 +359,29 @@ module Puma
     # @param content_length [Integer, nil]
     # @raise [ConnectionError]
     #
-    def each_bounded_part(body, content_length)
+    def each_bounded_part(body, content_length, resp_info)
       remaining = content_length
-      truncated = false
       body.each do |part|
         next if part.nil? || part.bytesize.zero?
         if remaining
           if remaining <= 0
-            truncated = true
+            resp_info[:truncated] = true
             break
           end
           if part.bytesize > remaining
             part = part.byteslice(0, remaining)
-            truncated = true
+            resp_info[:truncated] = true
           end
           remaining -= part.bytesize
         end
         yield part
       end
-      [remaining, truncated]
+      remaining
     end
     private :each_bounded_part
 
     def fast_write_response(socket, body, io_buffer, chunked, content_length, resp_info)
       remaining = content_length
-      truncated = false
       if body.is_a?(::File) && content_length && body.respond_to?(:read)
         if content_length <= IO_BODY_MAX
           if (data = body.read(content_length))
@@ -397,7 +404,7 @@ module Puma
         if body_first.is_a?(::String)
           if remaining && body_first.bytesize > remaining
             body_first = body_first.byteslice(0, remaining)
-            truncated = true
+            resp_info[:truncated] = true
           end
           remaining -= body_first.bytesize if remaining
         end
@@ -424,7 +431,7 @@ module Puma
           end
           io_buffer.write CLOSE_CHUNKED
         else
-          remaining, truncated = each_bounded_part(body, content_length) do |part|
+          remaining = each_bounded_part(body, content_length, resp_info) do |part|
             io_buffer.write part
             if io_buffer.length > IO_BUFFER_LEN_MAX
               flush_io_buffer socket, io_buffer, resp_info
@@ -451,14 +458,14 @@ module Puma
           end
         else
           flush_io_buffer socket, io_buffer, resp_info
-          remaining, truncated = each_bounded_part(body, content_length) do |part|
+          remaining = each_bounded_part(body, content_length, resp_info) do |part|
             fast_write_str socket, part
           end
         end
       end
       socket.flush
       uncork_socket socket
-      [remaining, truncated]
+      remaining
     rescue Errno::EAGAIN, Errno::EWOULDBLOCK
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
     rescue  Errno::EPIPE, SystemCallError, IOError

@@ -370,14 +370,13 @@ class TestPersistent < PumaTest
     reported = []
     @server.options[:lowlevel_error_handler] = ->(err, env) { reported << [err, env] }
     @headers["Content-Length"] = "5"
-    @body = ["helloworld"]
-
-    response = send_http_read_all @close_request
-
-    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\nconnection: close\r\ncontent-length: 5\r\n\r\n" \
-      "hello", response
-    assert_equal 1, reported.size
-    assert_match(/exceeded declared Content-Length \(5 bytes\)/, reported[0][0].message)
-    assert_equal "/", reported[0][1]["PATH_INFO"]
+    [["helloworld"], ["hel", "low", "orld"], ["hel", "loworld"].to_enum].each_with_index do |body, i|
+      @body = body
+      response = send_http_read_all @close_request
+      assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\nconnection: close\r\ncontent-length: 5\r\n\r\nhello", response
+      assert_equal i + 1, reported.size
+      assert_match(/exceeded declared Content-Length \(5 bytes\)/, reported[i][0].message)
+      assert_equal "/", reported[i][1]["PATH_INFO"]
+    end
   end
 end
