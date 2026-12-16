@@ -488,6 +488,27 @@ class TestPumaServer < PumaServerTestBase
     tcp_server&.close
   end
 
+  def test_connection_closed_real_socket
+    skip "TCP_INFO not supported" unless Puma::IS_LINUX && Socket.const_defined?(:TCP_INFO) && Socket.const_defined?(:IPPROTO_TCP)
+
+    closed_by_client, results = Queue.new, Queue.new
+    server_run do |env|
+      results << env["puma.connection_closed?"].call
+      closed_by_client.pop
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
+      sleep 0.01 until (closed = env["puma.connection_closed?"].call) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      results << closed
+      [200, {}, ["ok"]]
+    end
+    socket = send_http GET_11
+    refute results.pop
+    socket.close
+    closed_by_client << true
+    assert results.pop
+  ensure
+    closed_by_client&.push true
+  end
+
   def test_very_large_return
     giant = "x" * 2056610
 
@@ -3888,5 +3909,33 @@ class TestPumaServer < PumaServerTestBase
     response = send_http_read_all "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
 
     assert_match(/\AHTTP\/1\.1 500 Internal Server Error\r\n/, response)
+  end
+
+  def test_response_write_boundaries
+    chunked_arr = Class.new(Array) { def to_ary; nil; end }
+    small_file = "a" * 1024
+    large_file = "z" * (Puma::Response::IO_BODY_MAX + 4096)
+    large_single = "x" * Puma::Response::BODY_LEN_MAX
+    big_chunk = "y" * ((Puma::Response::IO_BUFFER_LEN_MAX / 2) + 1024)
+    cases = {
+      "/small_file"   => [[200, {}, tempfile_create("puma_small", small_file)], small_file],
+      "/large_file"   => [[200, {}, tempfile_create("puma_large", large_file)], large_file],
+      "/large_single" => [[200, {}, [large_single]], large_single],
+      "/single_nil"   => [[200, { "content-length" => "0" }, [nil]], ""],
+      "/large_multi"  => [[200, {}, [big_chunk, big_chunk, "tail"]], "#{big_chunk}#{big_chunk}tail"],
+      "/chunked_arr"  => [[200, {}, chunked_arr.new([big_chunk, big_chunk, "tail"])], "#{big_chunk}#{big_chunk}tail"],
+      "/empty_enum"   => [[200, {}, Enumerator.new { |y| y << "" }], "0\r\n\r\n"],
+      "/chunked_enum" => [[200, {}, Enumerator.new { |y| y << "chunk1"; y << "chunk2" }], "chunk1chunk2"],
+      "/sized_enum"   => [[200, { "content-length" => "10" }, Enumerator.new { |y| y << "part1"; y << "part2" }], "part1part2"]
+    }
+    server_run { |env| cases.fetch(env["PATH_INFO"]).first }
+    socket = new_socket
+    cases.each do |path, (_, expected)|
+      socket << "GET #{path} HTTP/1.1\r\nHost: test.com\r\n\r\n"
+      response = socket.read_response
+      assert_equal "HTTP/1.1 200 OK", response.status, path
+      actual = response.headers.include?("transfer-encoding: chunked") && response.body != "0\r\n\r\n" ? response.decode_body : response.body
+      assert expected == actual, "body mismatch for #{path} (expected #{expected.bytesize}B, got #{actual.bytesize}B)"
+    end
   end
 end

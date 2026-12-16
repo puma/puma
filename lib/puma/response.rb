@@ -233,8 +233,6 @@ module Puma
 
       line_ending = LINE_END
 
-      cork_socket socket
-
       http_10_keep_alive = resp_info[:http_10_keep_alive]
       if http_10_keep_alive && !resp_info[:no_body] && !content_length && !response_hijack
         # a body of unknown length can only be delimited by closing the
@@ -255,7 +253,7 @@ module Puma
           io_buffer << LINE_END
           fast_write_str socket, io_buffer.read_and_reset
 
-          uncork_socket socket.flush
+          socket.flush
           return status == 101 ? :close : (keep_alive ? :keep_alive : :close)
         end
       else
@@ -274,7 +272,7 @@ module Puma
       # response_hijack.call
       if response_hijack
         flush_io_buffer socket, io_buffer, resp_info
-        uncork_socket socket.flush
+        socket.flush
         response_hijack.call socket
         return :async
       end
@@ -375,6 +373,7 @@ module Puma
     def fast_write_response(socket, body, io_buffer, chunked, content_length, resp_info)
       remaining = content_length
       truncated = false
+      corked = false
       if body.is_a?(::File) && content_length && body.respond_to?(:read)
         if content_length <= IO_BODY_MAX
           if (data = body.read(content_length))
@@ -383,6 +382,8 @@ module Puma
           end
           flush_io_buffer socket, io_buffer, resp_info
         else
+          cork_socket socket
+          corked = true
           flush_io_buffer socket, io_buffer, resp_info
           while remaining > 0 && (chunk = body.read([remaining, BODY_LEN_MAX].min))
             fast_write_str socket, chunk
@@ -408,6 +409,10 @@ module Puma
           flush_io_buffer socket, io_buffer, resp_info
         else
           # large body, write both header & body to socket
+          if body_first
+            cork_socket socket
+            corked = true
+          end
           flush_io_buffer socket, io_buffer, resp_info
           fast_write_str socket, body_first if body_first
         end
@@ -419,6 +424,8 @@ module Puma
             next if (byte_size = part.bytesize).zero?
             io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
             if io_buffer.length > IO_BUFFER_LEN_MAX
+              cork_socket socket unless corked
+              corked = true
               flush_io_buffer socket, io_buffer, resp_info
             end
           end
@@ -427,6 +434,8 @@ module Puma
           remaining, truncated = each_bounded_part(body, content_length) do |part|
             io_buffer.write part
             if io_buffer.length > IO_BUFFER_LEN_MAX
+              cork_socket socket unless corked
+              corked = true
               flush_io_buffer socket, io_buffer, resp_info
             end
           end
@@ -439,7 +448,11 @@ module Puma
           empty_body = true
           body.each do |part|
             next if part.nil? || (byte_size = part.bytesize).zero?
-            empty_body = false
+            if empty_body
+              empty_body = false
+              cork_socket socket
+              corked = true
+            end
             io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
             flush_io_buffer socket, io_buffer, resp_info
           end
@@ -450,6 +463,8 @@ module Puma
             fast_write_str socket, CLOSE_CHUNKED
           end
         else
+          cork_socket socket
+          corked = true
           flush_io_buffer socket, io_buffer, resp_info
           remaining, truncated = each_bounded_part(body, content_length) do |part|
             fast_write_str socket, part
@@ -457,7 +472,7 @@ module Puma
         end
       end
       socket.flush
-      uncork_socket socket
+      uncork_socket socket if corked
       [remaining, truncated]
     rescue Errno::EAGAIN, Errno::EWOULDBLOCK
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
