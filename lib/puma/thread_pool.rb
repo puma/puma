@@ -219,34 +219,39 @@ module Puma
               trim_thread_if_requested(processor)
             end
 
-            while todo.empty?
-              # Thread trimming could be requested when process is idle, when
-              # max was lowered, or during shutdown, hence we need to trim when
-              # todo is empty.
-              if @trim_requested > 0
-                @trim_requested -= 1
-                if @shutdown || @spawned > @min
+            if todo.empty?
+              while todo.empty?
+                # Thread trimming could be requested when process is idle, when
+                # max was lowered, or during shutdown, hence we need to trim when
+                # todo is empty.
+                if @trim_requested > 0
+                  @trim_requested -= 1
+                  if @shutdown || @spawned > @min
+                    trim_thread(processor)
+                  else
+                    @trim_requested = 0
+                  end
+                elsif !@shutdown && @spawned > @min && over_max_processors?
                   trim_thread(processor)
-                else
-                  @trim_requested = 0
                 end
-              elsif !@shutdown && @spawned > @min && over_max_processors?
-                trim_thread(processor)
+
+                @waiting += 1
+                if @out_of_band_pending && trigger_out_of_band_hook
+                  @out_of_band_pending = false
+                end
+                not_full.signal
+                begin
+                  not_empty.wait mutex
+                ensure
+                  @waiting -= 1
+                end
               end
 
-              @waiting += 1
-              if @out_of_band_pending && trigger_out_of_band_hook
-                @out_of_band_pending = false
-              end
-              not_full.signal
-              begin
-                not_empty.wait mutex
-              ensure
-                @waiting -= 1
-              end
+              work = todo.shift
+            else
+              work = todo.shift
+              not_full.signal if not_full?
             end
-
-            work = todo.shift
           end
 
           begin
