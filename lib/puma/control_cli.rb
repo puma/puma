@@ -194,6 +194,26 @@ module Puma
     end
 
     def send_request
+      if @command != 'status'
+        url = "/#{@command}"
+        headers = +""
+        token = @control_auth_token&.to_s
+
+        if token && (token.include?("\r") || token.include?("\n"))
+          raise 'Invalid control auth token: must not contain CR or LF'
+        end
+
+        if @control_token_header
+          if token && !token.empty? && token != 'none'
+            headers << "Authorization: Bearer #{token}\r\n" # rubocop:disable Puma/LowercaseResponseHeaders
+          end
+        elsif token
+          url = "#{url}?token=#{token}"
+        end
+
+        request = "GET #{url} HTTP/1.0\r\n#{headers}\r\n"
+      end
+
       uri = URI.parse @control_url
 
       host = uri.host
@@ -228,21 +248,7 @@ module Puma
       if @command == 'status'
         message 'Puma is started'
       else
-        url = "/#{@command}"
-        headers = +""
-
-        if @control_token_header
-          if @control_auth_token && !@control_auth_token.empty? && @control_auth_token != 'none'
-            if @control_auth_token.include?("\r") || @control_auth_token.include?("\n")
-              raise 'Invalid control auth token: must not contain CR or LF'
-            end
-            headers << "Authorization: Bearer #{@control_auth_token}\r\n" # rubocop:disable Puma/LowercaseResponseHeaders
-          end
-        elsif @control_auth_token
-          url = "#{url}?token=#{@control_auth_token}"
-        end
-
-        server.syswrite "GET #{url} HTTP/1.0\r\n#{headers}\r\n"
+        server.syswrite request
 
         unless data = server.read
           raise 'Server closed connection before responding'

@@ -621,13 +621,52 @@ class TestPumaControlCli < PumaTest
     server = TCPServer.new('127.0.0.1', 0)
     url = "tcp://127.0.0.1:#{server.addr[1]}"
 
-    ["bad\r\ntoken", "bad\ntoken", "bad\rtoken"].each do |token|
-      out = StringIO.new
-      cli = Puma::ControlCLI.new(["--control-url", url, "--control-token", token, "--control-token-header", "stats"], out, out)
-      err = assert_raises(RuntimeError) { cli.send_request }
-      assert_includes err.message, "Invalid control auth token"
+    bad_tokens = ["bad\r\ntoken", "bad\ntoken", "bad\rtoken"]
+    ["--control-token-header", "--no-control-token-header"].each do |flag|
+      bad_tokens.each do |token|
+        out = StringIO.new
+        cli = Puma::ControlCLI.new(["--control-url", url, "--control-token", token, flag, "stats"], out, out)
+        err = assert_raises(RuntimeError) { cli.send_request }
+        assert_includes err.message, "Invalid control auth token"
+        refute server.wait_readable(0.01), "should not connect before validating token"
+      end
     end
   ensure
+    server&.close
+  end
+
+  def test_control_token_header_numeric_token_from_state_file
+    require 'puma/state_file'
+
+    server = TCPServer.new('127.0.0.1', 0)
+    received = nil
+    thread = Thread.new do
+      socket = server.accept
+      received = +""
+      while (line = socket.gets)
+        received << line
+        break if line == "\r\n"
+      end
+      socket.write "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{}"
+      socket.close
+    end
+
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, "puma.state")
+      sf = Puma::StateFile.new
+      sf.control_url = "tcp://127.0.0.1:#{server.addr[1]}"
+      sf.control_auth_token = "12345"
+      sf.save(state_path)
+
+      out = StringIO.new
+      cli = Puma::ControlCLI.new(["-S", state_path, "--control-token-header", "stats"], out, out)
+      cli.prepare_configuration
+      cli.send_request
+      assert_kind_of Thread, thread.join(5)
+      assert_includes received, "Authorization: Bearer 12345\r\n"
+    end
+  ensure
+    thread&.kill&.join
     server&.close
   end
 

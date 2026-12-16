@@ -113,10 +113,13 @@ module Puma
         auth = env['HTTP_AUTHORIZATION']
         return nil unless auth.is_a?(String)
 
-        match = /\ABearer(?:\s+(.*))?\z/i.match(auth)
-        return nil unless match
+        if (match = /\ABearer[ \t]+([^\r\n]*)\z/i.match(auth))
+          return match[1]
+        end
 
-        match[1] || ''
+        return '' if auth.match?(/(?:\A|,\s*)Bearer(?:\s|\z)/i)
+
+        nil
       end
 
       def token_matches?(env, expected, bearer)
@@ -131,13 +134,13 @@ module Puma
 
       if defined?(OpenSSL) && OpenSSL.respond_to?(:fixed_length_secure_compare)
         def secure_compare(a, b)
-          return false unless a.bytesize == b.bytesize
+          return false unless a.is_a?(String) && b.is_a?(String) && a.bytesize == b.bytesize
 
           OpenSSL.fixed_length_secure_compare(a, b)
         end
       else
         def secure_compare(a, b)
-          return false unless a.bytesize == b.bytesize
+          return false unless a.is_a?(String) && b.is_a?(String) && a.bytesize == b.bytesize
 
           res = 0
           a.bytes.zip(b.bytes) { |x, y| res |= x ^ y }

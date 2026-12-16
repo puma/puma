@@ -270,7 +270,17 @@ class TestAppStatus < PumaTest
     assert_equal 403, lint('/stats?token=readonly', 'HTTP_AUTHORIZATION' => 'Bearer wrong').first
     assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Bearer ').first
     assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Bearer').first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Basic Zm9v, Bearer wrong').first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => "Bearer wrong\nfoo").first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => "Bearer\nadmin").first
     assert_equal 403, lint('/stop?token=admin', 'HTTP_AUTHORIZATION' => 'Bearer readonly').first
     assert_equal :running, @server.status
+  end
+
+  def test_non_string_tokens_fail_closed
+    @app = Puma::App::Status.new(@server, token: 12345, data_token: :other)
+
+    assert_equal 403, lint('/stats', 'HTTP_AUTHORIZATION' => 'Bearer 12345').first
+    assert_equal 403, lint('/stats?token=12345').first
   end
 end
