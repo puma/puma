@@ -66,7 +66,7 @@ WaitForWork(t, iov, trv, wv) ==
   /\ SignalNotFull
   /\ UNCHANGED <<todo, spawned, max, probe, probePos>>
 
-TakeWork(t, iov, trv, wv) ==
+TakeWork(t, iov, trv, wv, waited) ==
   /\ pc' = [pc EXCEPT ![t] = "app"]
   /\ todo' = todo - 1
   /\ io' = iov
@@ -76,9 +76,12 @@ TakeWork(t, iov, trv, wv) ==
        THEN /\ probePos' = probePos - 1
             /\ probe' = IF probePos = 1 THEN "started" ELSE "queued"
        ELSE UNCHANGED <<probe, probePos>>
-  /\ UNCHANGED <<spawned, max, acceptLoop>>
+  /\ IF ~waited /\ (spawned - wv + (todo - 1)) < max + (IF IOCount(iov) < MaxIOThreads THEN IOCount(iov) ELSE MaxIOThreads)
+       THEN SignalNotFull
+       ELSE UNCHANGED acceptLoop
+  /\ UNCHANGED <<spawned, max>>
 
-WorkLoop(t, iov, trv, wv) ==
+WorkLoop(t, iov, trv, wv, waited) ==
   IF todo = 0
     THEN IF trv > 0
            THEN IF spawned > MinThreads
@@ -87,20 +90,20 @@ WorkLoop(t, iov, trv, wv) ==
            ELSE IF spawned > MinThreads /\ OverMaxProcessors(iov)
                   THEN TrimThread(t, iov, trv, wv)
                   ELSE WaitForWork(t, iov, trv, wv)
-    ELSE TakeWork(t, iov, trv, wv)
+    ELSE TakeWork(t, iov, trv, wv, waited)
 
 TrimThreadIfRequested(t, iov) ==
   IF spawned <= MinThreads \/ spawned <= 1
-    THEN WorkLoop(t, iov, trimRequested, waiting)
+    THEN WorkLoop(t, iov, trimRequested, waiting, FALSE)
     ELSE IF trimRequested > 0
       THEN TrimThread(t, iov, trimRequested - 1, waiting)
       ELSE IF OverMaxProcessors(iov)
         THEN TrimThread(t, iov, trimRequested, waiting)
-        ELSE WorkLoop(t, iov, trimRequested, waiting)
+        ELSE WorkLoop(t, iov, trimRequested, waiting, FALSE)
 
 ThreadStarts(t) ==
   /\ pc[t] = "start"
-  /\ WorkLoop(t, io, trimRequested, waiting)
+  /\ WorkLoop(t, io, trimRequested, waiting, FALSE)
 
 ThreadLoopTop(t) ==
   /\ pc[t] = "top"
@@ -112,7 +115,7 @@ ThreadLoopTop(t) ==
 
 ThreadWakes(t) ==
   /\ pc[t] = "woken"
-  /\ WorkLoop(t, io, trimRequested, waiting - 1)
+  /\ WorkLoop(t, io, trimRequested, waiting - 1, TRUE)
 
 RequestFinishes(t) ==
   /\ pc[t] = "app"

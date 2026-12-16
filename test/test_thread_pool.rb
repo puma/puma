@@ -893,4 +893,22 @@ class TestThreadPool < PumaTest
     release.close
     pool.shutdown(1)
   end
+
+  def test_wait_until_not_full_wakes_when_spawned_thread_takes_work
+    release = Queue.new
+    pool = new_pool(0, 2) { release.pop }
+
+    gate = Thread.new do
+      pool.with_mutex do
+        pool << :first
+        pool.wait_until_not_full
+      end
+    end
+
+    assert gate.join(1), "wait_until_not_full should wake once the spawned thread takes work from @todo"
+  ensure
+    gate&.kill
+    release.close
+    pool.shutdown(1)
+  end
 end
