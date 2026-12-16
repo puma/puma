@@ -31,9 +31,9 @@ class TestAppStatus < PumaTest
     @app = Puma::App::Status.new(@server)
   end
 
-  def lint(uri)
+  def lint(uri, opts = {})
     app = Rack::Lint.new @app
-    mock_env = Rack::MockRequest.env_for uri
+    mock_env = Rack::MockRequest.env_for(uri, opts)
     app.call mock_env
   end
 
@@ -226,5 +226,61 @@ class TestAppStatus < PumaTest
     status, _, _ = lint('/stop?token=admin')
     assert_equal 404, status
     assert_equal :running, @server.status
+  end
+
+  def test_bearer_header_auth_token
+    @app = Puma::App::Status.new(@server, token: "abcdef")
+
+    assert_equal 200, lint('/stats', 'HTTP_AUTHORIZATION' => 'Bearer abcdef').first
+    assert_equal 200, lint('/stats', 'HTTP_AUTHORIZATION' => 'bearer abcdef').first
+    assert_equal 200, lint('/stats', 'HTTP_AUTHORIZATION' => 'BEARER abcdef').first
+    assert_equal 403, lint('/stats', 'HTTP_AUTHORIZATION' => 'Bearer wrong').first
+    assert_equal 403, lint('/stats', 'HTTP_AUTHORIZATION' => 'Bearer ').first
+    assert_equal 403, lint('/stats', 'HTTP_AUTHORIZATION' => 'Bearer').first
+
+    status, _, _ = lint('/stop', 'HTTP_AUTHORIZATION' => 'Bearer abcdef')
+    assert_equal 200, status
+    assert_equal :stop, @server.status
+  end
+
+  def test_bearer_header_data_token
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: "readonly")
+
+    assert_equal 200, lint('/stats', 'HTTP_AUTHORIZATION' => 'Bearer readonly').first
+    assert_equal 200, lint('/gc-stats', 'HTTP_AUTHORIZATION' => 'bearer readonly').first
+    assert_equal 403, lint('/stop', 'HTTP_AUTHORIZATION' => 'Bearer readonly').first
+    assert_equal :running, @server.status
+    assert_equal 200, lint('/stop', 'HTTP_AUTHORIZATION' => 'Bearer admin').first
+    assert_equal :stop, @server.status
+  end
+
+  def test_non_bearer_authorization_ignored
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: "readonly")
+
+    assert_equal 200, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Basic dXNlcjpwYXNz').first
+    assert_equal 200, lint('/stats?token=readonly', 'HTTP_AUTHORIZATION' => 'Basic dXNlcjpwYXNz').first
+    assert_equal 200, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'BearerToken wrong').first
+    assert_equal 403, lint('/stats', 'HTTP_AUTHORIZATION' => 'Basic dXNlcjpwYXNz').first
+  end
+
+  def test_bearer_header_authoritative_over_query_token
+    @app = Puma::App::Status.new(@server, token: "admin", data_token: "readonly")
+
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Bearer wrong').first
+    assert_equal 403, lint('/stats?token=readonly', 'HTTP_AUTHORIZATION' => 'Bearer wrong').first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Bearer ').first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Bearer').first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => 'Basic Zm9v, Bearer wrong').first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => "Bearer wrong\nfoo").first
+    assert_equal 403, lint('/stats?token=admin', 'HTTP_AUTHORIZATION' => "Bearer\nadmin").first
+    assert_equal 403, lint('/stop?token=admin', 'HTTP_AUTHORIZATION' => 'Bearer readonly').first
+    assert_equal :running, @server.status
+  end
+
+  def test_non_string_tokens_fail_closed
+    @app = Puma::App::Status.new(@server, token: 12345, data_token: :other)
+
+    assert_equal 403, lint('/stats', 'HTTP_AUTHORIZATION' => 'Bearer 12345').first
+    assert_equal 403, lint('/stats?token=12345').first
   end
 end
