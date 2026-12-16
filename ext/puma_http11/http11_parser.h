@@ -43,6 +43,7 @@ typedef struct puma_parser {
   element_cb server_protocol;
   element_cb header_done;
 
+  unsigned char has_underscore;
   char buf[BUFFER_LEN];
   
 } puma_parser;

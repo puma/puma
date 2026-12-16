@@ -400,4 +400,149 @@ class Http11ParserTest < TestIntegration
     assert_equal original, source.bytes
     assert_equal original, copy.bytes
   end
+
+  def test_has_underscore
+    skip_if :jruby
+
+    parser = Puma::HttpParser.new
+    refute_predicate parser, :has_underscore?
+
+    req = {}
+    parser.execute(
+      req,
+      "GET / HTTP/1.1\r\nHost: example.com\r\nSec-Fetch-Site: same-origin\r\nX-Custom-Header: 1\r\n\r\n",
+      0
+    )
+    assert_predicate parser, :finished?
+    refute_predicate parser, :has_underscore?
+
+    %w[
+      X_Custom
+      Content_Length
+      Content_Type
+      Transfer_Encoding
+      Sec_Fetch_Site
+      X_Forwarded_Proto
+    ].each do |header|
+      parser.reset
+      refute_predicate parser, :has_underscore?
+
+      req = {}
+      parser.execute(
+        req,
+        "GET / HTTP/1.1\r\n#{header}: 1\r\nHost: example.com\r\n\r\n",
+        0
+      )
+      assert_predicate parser, :finished?
+      assert_predicate parser, :has_underscore?, "expected has_underscore? for #{header}"
+      assert_equal "1", req["HTTP_#{header.upcase.tr('_', ',')}"]
+    end
+
+    # Incremental execute across chunks preserves has_underscore?
+    parser.reset
+    req = {}
+    part1 = "GET / HTTP/1.1\r\nX_Split: 1\r\n"
+    nread = parser.execute(req, part1, 0)
+    refute_predicate parser, :finished?
+    assert_predicate parser, :has_underscore?
+
+    full = "#{part1}Host: example.com\r\n\r\n"
+    parser.execute(req, full, nread)
+    assert_predicate parser, :finished?
+    assert_predicate parser, :has_underscore?
+
+    # Reset clears has_underscore? for subsequent clean requests
+    parser.reset
+    refute_predicate parser, :has_underscore?
+    req = {}
+    parser.execute(req, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n", 0)
+    assert_predicate parser, :finished?
+    refute_predicate parser, :has_underscore?
+  end
+
+  COMMON_HEADERS = %w[
+    ACCEPT ACCEPT_CHARSET ACCEPT_ENCODING ACCEPT_LANGUAGE ALLOW AUTHORIZATION
+    CACHE_CONTROL CONNECTION CONTENT_ENCODING CONTENT_LENGTH CONTENT_TYPE COOKIE
+    DATE DNT EXPECT FROM HOST IF_MATCH IF_MODIFIED_SINCE IF_NONE_MATCH IF_RANGE
+    IF_UNMODIFIED_SINCE KEEP_ALIVE MAX_FORWARDS ORIGIN PRAGMA PRIORITY
+    PROXY_AUTHORIZATION RANGE REFERER SEC_CH_UA SEC_CH_UA_MOBILE SEC_CH_UA_PLATFORM
+    SEC_FETCH_DEST SEC_FETCH_MODE SEC_FETCH_SITE SEC_FETCH_USER TE TRAILER
+    TRANSFER_ENCODING UPGRADE UPGRADE_INSECURE_REQUESTS USER_AGENT VIA WARNING
+    X_FORWARDED_FOR X_FORWARDED_HOST X_FORWARDED_PORT X_FORWARDED_PROTO X_REAL_IP
+    X_REQUEST_ID X_REQUESTED_WITH
+  ].freeze
+  RAW_COMMON_HEADERS = %w[CONTENT_LENGTH CONTENT_TYPE].freeze
+
+  def test_common_and_modern_headers_normalized_and_joined
+    parser = Puma::HttpParser.new
+
+    COMMON_HEADERS.each do |canonical|
+      expected_key = RAW_COMMON_HEADERS.include?(canonical) ? canonical : "HTTP_#{canonical}"
+      wire_base = canonical.tr('_', '-')
+      variants = [wire_base.downcase, wire_base.upcase, wire_base.split('-').map(&:capitalize).join('-')]
+
+      variants.each do |wire|
+        parser.reset
+        req = {}
+        value = canonical == "HOST" ? "example.com" : "val-1"
+        parser.execute(req, "GET / HTTP/1.1\r\n#{wire}: #{value}\r\n\r\n", 0)
+        assert_predicate parser, :finished?
+        assert_equal value, req[expected_key], "failed for #{wire}"
+      end
+
+      next if canonical == "HOST"
+
+      parser.reset
+      req = {}
+      parser.execute(req, "GET / HTTP/1.1\r\n#{wire_base}: first\r\n#{wire_base.downcase}: second\r\n\r\n", 0)
+      expected_val = canonical == "COOKIE" ? "first; second" : "first, second"
+      assert_equal expected_val, req[expected_key], "duplicate join failed for #{wire_base}"
+    end
+
+    # Same-length non-common headers should not collide with common headers
+    non_common = %w[
+      Ab Abc Abcd Abcde Abcdef Abcdefg
+      If-Other Sec-Other X-Other-12 X-Custom-Id
+      Sec-Fetch-Fake X-Forwarded-Fake X-Forwarded-Other
+      Sec-Ch-Ua-Fake-Pad Upgrade-Insecure-Something
+    ]
+    non_common.each do |wire|
+      parser.reset
+      req = {}
+      parser.execute(req, "GET / HTTP/1.1\r\n#{wire}: ok\r\n\r\n", 0)
+      assert_equal "ok", req["HTTP_#{wire.upcase.tr('-', '_')}"]
+    end
+  end
+
+  def test_parser_body_empty_and_non_empty
+    parser = Puma::HttpParser.new
+    assert_nil parser.body
+
+    req = {}
+    parser.execute(req, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n", 0)
+    assert_predicate parser, :finished?
+    body1 = parser.body
+    assert_equal "", body1
+    assert_equal Encoding::ASCII_8BIT, body1.encoding
+
+    parser.reset
+    assert_nil parser.body unless Puma::IS_JRUBY
+
+    req = {}
+    parser.execute(req, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n", 0)
+    body2 = parser.body
+    assert_equal "", body2
+    unless Puma::IS_JRUBY
+      assert_predicate body1, :frozen?
+      assert_same body1, body2
+    end
+
+    parser.reset
+    req = {}
+    parser.execute(req, "POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 5\r\n\r\nhello", 0)
+    assert_predicate parser, :finished?
+    assert_equal "hello", parser.body
+    assert_equal Encoding::ASCII_8BIT, parser.body.encoding
+    refute_predicate parser.body, :frozen?
+  end
 end

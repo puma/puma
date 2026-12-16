@@ -14,8 +14,6 @@
 #include <sys/prctl.h>
 #endif
 
-#define ARRAY_SIZE(x) (sizeof(x)/sizeof(x[0]))
-
 static VALUE eHttpParserError;
 
 #define HTTP_PREFIX "HTTP_"
@@ -28,6 +26,7 @@ static VALUE global_server_protocol;
 static VALUE global_request_path;
 static VALUE global_http_host;
 static VALUE global_http_cookie;
+static VALUE global_empty_body;
 
 /** Defines common length and error messages for input length validation. */
 #define QUOTE(s) #s
@@ -68,7 +67,6 @@ struct common_field {
   const size_t len;
   const char *name;
   int raw;
-  VALUE value;
 };
 
 /*
@@ -76,69 +74,97 @@ struct common_field {
  * This allows us to avoid repeatedly creating identical string
  * objects to be used with rb_hash_aset().
  */
-static struct common_field common_http_fields[] = {
-# define f(N) { (sizeof(N) - 1), N, 0, Qnil }
-# define fr(N) { (sizeof(N) - 1), N, 1, Qnil }
-  f("ACCEPT"),
-  f("ACCEPT_CHARSET"),
-  f("ACCEPT_ENCODING"),
-  f("ACCEPT_LANGUAGE"),
-  f("ALLOW"),
-  f("AUTHORIZATION"),
-  f("CACHE_CONTROL"),
-  f("CONNECTION"),
-  f("CONTENT_ENCODING"),
-  fr("CONTENT_LENGTH"),
-  fr("CONTENT_TYPE"),
-  f("COOKIE"),
-  f("DATE"),
-  f("EXPECT"),
-  f("FROM"),
-  f("HOST"),
-  f("IF_MATCH"),
-  f("IF_MODIFIED_SINCE"),
-  f("IF_NONE_MATCH"),
-  f("IF_RANGE"),
-  f("IF_UNMODIFIED_SINCE"),
-  f("KEEP_ALIVE"), /* Firefox sends this */
-  f("MAX_FORWARDS"),
-  f("PRAGMA"),
-  f("PROXY_AUTHORIZATION"),
-  f("RANGE"),
-  f("REFERER"),
-  f("TE"),
-  f("TRAILER"),
-  f("TRANSFER_ENCODING"),
-  f("UPGRADE"),
-  f("USER_AGENT"),
-  f("VIA"),
-  f("X_FORWARDED_FOR"), /* common for proxies */
-  f("X_REAL_IP"), /* common for proxies */
-  f("WARNING")
-# undef f
+#define COMMON_HTTP_FIELDS(f, fr) \
+  f(ACCEPT) \
+  f(ACCEPT_CHARSET) \
+  f(ACCEPT_ENCODING) \
+  f(ACCEPT_LANGUAGE) \
+  f(ALLOW) \
+  f(AUTHORIZATION) \
+  f(CACHE_CONTROL) \
+  f(CONNECTION) \
+  f(CONTENT_ENCODING) \
+  fr(CONTENT_LENGTH) \
+  fr(CONTENT_TYPE) \
+  f(COOKIE) \
+  f(DATE) \
+  f(DNT) \
+  f(EXPECT) \
+  f(FROM) \
+  f(HOST) \
+  f(IF_MATCH) \
+  f(IF_MODIFIED_SINCE) \
+  f(IF_NONE_MATCH) \
+  f(IF_RANGE) \
+  f(IF_UNMODIFIED_SINCE) \
+  f(KEEP_ALIVE) \
+  f(MAX_FORWARDS) \
+  f(ORIGIN) \
+  f(PRAGMA) \
+  f(PRIORITY) \
+  f(PROXY_AUTHORIZATION) \
+  f(RANGE) \
+  f(REFERER) \
+  f(SEC_CH_UA) \
+  f(SEC_CH_UA_MOBILE) \
+  f(SEC_CH_UA_PLATFORM) \
+  f(SEC_FETCH_DEST) \
+  f(SEC_FETCH_MODE) \
+  f(SEC_FETCH_SITE) \
+  f(SEC_FETCH_USER) \
+  f(TE) \
+  f(TRAILER) \
+  f(TRANSFER_ENCODING) \
+  f(UPGRADE) \
+  f(UPGRADE_INSECURE_REQUESTS) \
+  f(USER_AGENT) \
+  f(VIA) \
+  f(WARNING) \
+  f(X_FORWARDED_FOR) \
+  f(X_FORWARDED_HOST) \
+  f(X_FORWARDED_PORT) \
+  f(X_FORWARDED_PROTO) \
+  f(X_REAL_IP) \
+  f(X_REQUEST_ID) \
+  f(X_REQUESTED_WITH)
+
+enum common_field_id {
+#define CF_ENUM(N) CF_##N,
+  COMMON_HTTP_FIELDS(CF_ENUM, CF_ENUM)
+#undef CF_ENUM
+  CF_COUNT
 };
+
+static const struct common_field common_http_fields[CF_COUNT] = {
+#define CF_F(N)  { (sizeof(#N) - 1), #N, 0 },
+#define CF_FR(N) { (sizeof(#N) - 1), #N, 1 },
+  COMMON_HTTP_FIELDS(CF_F, CF_FR)
+#undef CF_F
+#undef CF_FR
+};
+
+static VALUE common_field_values[CF_COUNT];
 
 static void init_common_fields(void)
 {
   unsigned i;
-  struct common_field *cf = common_http_fields;
+  const struct common_field *cf = common_http_fields;
   char tmp[256]; /* MAX_FIELD_NAME_LENGTH */
   memcpy(tmp, HTTP_PREFIX, HTTP_PREFIX_LEN);
 
-  for(i = 0; i < ARRAY_SIZE(common_http_fields); cf++, i++) {
-    rb_global_variable(&cf->value);
-    if(cf->raw) {
-      cf->value = rb_enc_interned_str(cf->name, cf->len, rb_utf8_encoding());
+  for (i = 0; i < CF_COUNT; cf++, i++) {
+    common_field_values[i] = Qnil;
+    rb_global_variable(&common_field_values[i]);
+    if (cf->raw) {
+      common_field_values[i] = rb_enc_interned_str(cf->name, cf->len, rb_utf8_encoding());
     } else {
       memcpy(tmp + HTTP_PREFIX_LEN, cf->name, cf->len + 1);
-      cf->value = rb_enc_interned_str(tmp, HTTP_PREFIX_LEN + cf->len, rb_utf8_encoding());
-      if (cf->len == 4 && !memcmp(cf->name, "HOST", 4)) {
-        global_http_host = cf->value;
-      } else if (cf->len == 6 && !memcmp(cf->name, "COOKIE", 6)) {
-        global_http_cookie = cf->value;
-      }
+      common_field_values[i] = rb_enc_interned_str(tmp, HTTP_PREFIX_LEN + cf->len, rb_utf8_encoding());
     }
   }
+
+  global_http_host = common_field_values[CF_HOST];
+  global_http_cookie = common_field_values[CF_COOKIE];
 }
 
 static char snake_upcase_table[256];
@@ -335,13 +361,148 @@ static inline int field_name_eql(const char *expected, const char *raw, size_t l
 
 static VALUE find_common_field_value(const char *field, size_t flen)
 {
-  unsigned i;
-  struct common_field *cf = common_http_fields;
-  for(i = 0; i < ARRAY_SIZE(common_http_fields); i++, cf++) {
-    if (cf->len == flen && field_name_eql(cf->name, field, flen))
-      return cf->value;
+#define UP(i) snake_upcase_table[(unsigned char)field[(i)]]
+#define MATCH(id) \
+  (field_name_eql(common_http_fields[CF_##id].name, field, common_http_fields[CF_##id].len) \
+    ? common_field_values[CF_##id] : Qnil)
+
+  switch (flen) {
+    case 2:
+      return MATCH(TE);
+    case 3:
+      switch (UP(0)) {
+        case 'D': return MATCH(DNT);
+        case 'V': return MATCH(VIA);
+        default:  return Qnil;
+      }
+    case 4:
+      switch (UP(0)) {
+        case 'D': return MATCH(DATE);
+        case 'F': return MATCH(FROM);
+        case 'H': return MATCH(HOST);
+        default:  return Qnil;
+      }
+    case 5:
+      switch (UP(0)) {
+        case 'A': return MATCH(ALLOW);
+        case 'R': return MATCH(RANGE);
+        default:  return Qnil;
+      }
+    case 6:
+      switch (UP(0)) {
+        case 'A': return MATCH(ACCEPT);
+        case 'C': return MATCH(COOKIE);
+        case 'E': return MATCH(EXPECT);
+        case 'O': return MATCH(ORIGIN);
+        case 'P': return MATCH(PRAGMA);
+        default:  return Qnil;
+      }
+    case 7:
+      switch (UP(0)) {
+        case 'R': return MATCH(REFERER);
+        case 'T': return MATCH(TRAILER);
+        case 'U': return MATCH(UPGRADE);
+        case 'W': return MATCH(WARNING);
+        default:  return Qnil;
+      }
+    case 8:
+      switch (UP(0)) {
+        case 'I':
+          switch (UP(3)) {
+            case 'M': return MATCH(IF_MATCH);
+            case 'R': return MATCH(IF_RANGE);
+            default:  return Qnil;
+          }
+        case 'P': return MATCH(PRIORITY);
+        default:  return Qnil;
+      }
+    case 9:
+      switch (UP(0)) {
+        case 'S': return MATCH(SEC_CH_UA);
+        case 'X': return MATCH(X_REAL_IP);
+        default:  return Qnil;
+      }
+    case 10:
+      switch (UP(0)) {
+        case 'C': return MATCH(CONNECTION);
+        case 'K': return MATCH(KEEP_ALIVE);
+        case 'U': return MATCH(USER_AGENT);
+        default:  return Qnil;
+      }
+    case 12:
+      switch (UP(0)) {
+        case 'C': return MATCH(CONTENT_TYPE);
+        case 'M': return MATCH(MAX_FORWARDS);
+        case 'X': return MATCH(X_REQUEST_ID);
+        default:  return Qnil;
+      }
+    case 13:
+      switch (UP(0)) {
+        case 'A': return MATCH(AUTHORIZATION);
+        case 'C': return MATCH(CACHE_CONTROL);
+        case 'I': return MATCH(IF_NONE_MATCH);
+        default:  return Qnil;
+      }
+    case 14:
+      switch (UP(0)) {
+        case 'A': return MATCH(ACCEPT_CHARSET);
+        case 'C': return MATCH(CONTENT_LENGTH);
+        case 'S':
+          switch (UP(10)) {
+            case 'D': return MATCH(SEC_FETCH_DEST);
+            case 'M': return MATCH(SEC_FETCH_MODE);
+            case 'S': return MATCH(SEC_FETCH_SITE);
+            case 'U': return MATCH(SEC_FETCH_USER);
+            default:  return Qnil;
+          }
+        default:  return Qnil;
+      }
+    case 15:
+      switch (UP(0)) {
+        case 'A':
+          switch (UP(7)) {
+            case 'E': return MATCH(ACCEPT_ENCODING);
+            case 'L': return MATCH(ACCEPT_LANGUAGE);
+            default:  return Qnil;
+          }
+        case 'X': return MATCH(X_FORWARDED_FOR);
+        default:  return Qnil;
+      }
+    case 16:
+      switch (UP(0)) {
+        case 'C': return MATCH(CONTENT_ENCODING);
+        case 'S': return MATCH(SEC_CH_UA_MOBILE);
+        case 'X':
+          switch (UP(12)) {
+            case 'H': return MATCH(X_FORWARDED_HOST);
+            case 'P': return MATCH(X_FORWARDED_PORT);
+            case 'W': return MATCH(X_REQUESTED_WITH);
+            default:  return Qnil;
+          }
+        default:  return Qnil;
+      }
+    case 17:
+      switch (UP(0)) {
+        case 'I': return MATCH(IF_MODIFIED_SINCE);
+        case 'T': return MATCH(TRANSFER_ENCODING);
+        case 'X': return MATCH(X_FORWARDED_PROTO);
+        default:  return Qnil;
+      }
+    case 18:
+      return MATCH(SEC_CH_UA_PLATFORM);
+    case 19:
+      switch (UP(0)) {
+        case 'I': return MATCH(IF_UNMODIFIED_SINCE);
+        case 'P': return MATCH(PROXY_AUTHORIZATION);
+        default:  return Qnil;
+      }
+    case 25:
+      return MATCH(UPGRADE_INSECURE_REQUESTS);
+    default:
+      return Qnil;
   }
-  return Qnil;
+#undef UP
+#undef MATCH
 }
 
 static int is_ows(const char c) {
@@ -368,11 +529,17 @@ static void http_field(puma_parser* hp, const char *field, size_t flen,
     size_t i;
     size_t new_size = HTTP_PREFIX_LEN + flen;
     char *name = hp->buf + HTTP_PREFIX_LEN;
+    int has_underscore = 0;
     assert(new_size < BUFFER_LEN);
 
     memcpy(hp->buf, HTTP_PREFIX, HTTP_PREFIX_LEN);
     for (i = 0; i < flen; i++) {
-      name[i] = snake_upcase_table[(unsigned char)field[i]];
+      char c = snake_upcase_table[(unsigned char)field[i]];
+      name[i] = c;
+      if (c == ',') has_underscore = 1;
+    }
+    if (has_underscore) {
+      hp->has_underscore = 1;
     }
 
     f = rb_enc_interned_str(hp->buf, new_size, rb_utf8_encoding());
@@ -455,7 +622,7 @@ static void server_protocol(puma_parser* hp, const char *at, size_t length)
 
 static void header_done(puma_parser* hp, const char *at, size_t length)
 {
-  hp->body = rb_str_new(at, length);
+  hp->body = length == 0 ? global_empty_body : rb_str_new(at, length);
 }
 
 
@@ -499,6 +666,7 @@ static VALUE HttpParser_alloc(VALUE klass)
   hp->request = Qnil;
 
   puma_parser_init(hp);
+  hp->has_underscore = 0;
 
   return TypedData_Wrap_Struct(klass, &HttpParser_data_type, hp);
 }
@@ -523,6 +691,7 @@ static VALUE HttpParser_init(VALUE self)
 {
   puma_parser *http = HttpParser_unwrap(self);
   puma_parser_init(http);
+  http->has_underscore = 0;
 
   return self;
 }
@@ -539,6 +708,7 @@ static VALUE HttpParser_reset(VALUE self)
 {
   puma_parser *http = HttpParser_unwrap(self);
   puma_parser_init(http);
+  http->has_underscore = 0;
 
   return Qnil;
 }
@@ -650,6 +820,19 @@ static VALUE HttpParser_nread(VALUE self)
 
 /**
  * call-seq:
+ *    parser.has_underscore? -> true/false
+ *
+ * Tells you whether any parsed header name contained an underscore.
+ */
+static VALUE HttpParser_has_underscore(VALUE self)
+{
+  puma_parser *http = HttpParser_unwrap(self);
+
+  return http->has_underscore ? Qtrue : Qfalse;
+}
+
+/**
+ * call-seq:
  *    parser.body -> nil or String
  *
  * If the request included a body, returns it.
@@ -697,6 +880,10 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   DEF_GLOBAL(&global_server_protocol, "SERVER_PROTOCOL");
   DEF_GLOBAL(&global_request_path, "REQUEST_PATH");
 
+  global_empty_body = Qnil;
+  rb_global_variable(&global_empty_body);
+  global_empty_body = rb_enc_interned_str("", 0, rb_ascii8bit_encoding());
+
   rb_global_variable(&eHttpParserError);
   eHttpParserError = rb_define_class_under(mPuma, "HttpParserError", rb_eStandardError);
 
@@ -710,6 +897,7 @@ RUBY_FUNC_EXPORTED void Init_puma_http11(void)
   rb_define_method(cHttpParser, "error?", HttpParser_has_error, 0);
   rb_define_method(cHttpParser, "finished?", HttpParser_is_finished, 0);
   rb_define_method(cHttpParser, "nread", HttpParser_nread, 0);
+  rb_define_method(cHttpParser, "has_underscore?", HttpParser_has_underscore, 0);
   rb_define_method(cHttpParser, "body", HttpParser_body, 0);
   init_snake_upcase_table();
   init_common_fields();

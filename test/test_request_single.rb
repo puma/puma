@@ -21,7 +21,7 @@ class TestRequestBase < PumaTest
 
   USE_IO_PIPE = Puma::IS_OSX && !Puma::IS_MRI
 
-  def create_client(request, peer_addr: PEER_ADDR, &blk)
+  def create_client(request, peer_addr: PEER_ADDR, http_parser: nil, &blk)
     env = {}
     if Puma::IS_WINDOWS
       @rd, @wr = Socket.pair Socket::AF_INET, Socket::SOCK_STREAM, 0
@@ -33,7 +33,7 @@ class TestRequestBase < PumaTest
 
     @rd.define_singleton_method :peeraddr, peer_addr
 
-    @client = Puma::Client.new @rd, env
+    @client = Puma::Client.new @rd, env, http_parser: http_parser
     @client.supported_http_methods = HTTP_METHODS
     @parser = @client.instance_variable_get :@parser
 
@@ -438,6 +438,96 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal "2.2.2.2, 1.1.1.1", @client.env['HTTP_X_FORWARDED_FOR']
     assert_equal ["X_FORWARDED-FOR"], @client.env[PUMA_UNDERSCORE_HEADERS]
     assert_equal "Hello", @client.body.string
+  end
+
+  class LegacyHttpParser
+    def initialize
+      @parser = Puma::HttpParser.new
+    end
+
+    def execute(env, data, start)
+      @parser.execute(env, data, start)
+    end
+
+    def finished?
+      @parser.finished?
+    end
+
+    def reset
+      @parser.reset
+    end
+
+    def body
+      @parser.body
+    end
+  end
+
+  def test_underscore_custom_parser_without_has_underscore
+    request = "GET / HTTP/1.1\r\nHost: test.com\r\n" \
+      "x_forwarded_for: 1.1.1.1\r\n\r\n"
+
+    create_client(request, http_parser: LegacyHttpParser)
+
+    refute_respond_to @parser, :has_underscore?
+    assert_equal "1.1.1.1", @client.env['HTTP_X_FORWARDED_FOR']
+    assert_equal ["X_FORWARDED_FOR"], @client.env[PUMA_UNDERSCORE_HEADERS]
+    assert_equal [], @client.env[RACK_AFTER_REPLY]
+    assert_equal [], @client.env[RACK_RESPONSE_FINISHED]
+  end
+
+  def test_underscore_custom_parser_without_has_underscore_disallowed
+    request = "GET / HTTP/1.1\r\nHost: test.com\r\n" \
+      "x_forwarded_for: 1.1.1.1\r\n\r\n"
+
+    create_client(request, http_parser: LegacyHttpParser) { |c| c.allow_underscore_headers = false }
+
+    refute_operator @client.env, :key?, 'HTTP_X_FORWARDED_FOR'
+    assert_equal ["X_FORWARDED_FOR"], @client.env[PUMA_UNDERSCORE_HEADERS]
+  end
+
+  def test_no_underscore_still_sets_rack_callbacks
+    create_client "GET / HTTP/1.1\r\nHost: test.com\r\nSec-Fetch-Site: same-origin\r\n\r\n"
+
+    refute_operator @client.env, :key?, PUMA_UNDERSCORE_HEADERS
+    assert_equal "same-origin", @client.env['HTTP_SEC_FETCH_SITE']
+    assert_equal [], @client.env[RACK_AFTER_REPLY]
+    assert_equal [], @client.env[RACK_RESPONSE_FINISHED]
+  end
+
+  def test_split_body_after_empty_parser_body
+    @rd, @wr = Puma::IS_WINDOWS ? Socket.pair(Socket::AF_INET, Socket::SOCK_STREAM, 0) : (USE_IO_PIPE ? IO.pipe : UNIXSocket.pair)
+    @rd.define_singleton_method :peeraddr, PEER_ADDR
+    @client = Puma::Client.new @rd, {}
+    @client.supported_http_methods = HTTP_METHODS
+
+    @wr.syswrite "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\n\r\n"
+    @rd.wait_readable(1)
+    refute @client.try_to_finish
+    assert @client.in_data_phase
+
+    @wr.syswrite "hello"
+    @wr.close
+    @rd.wait_readable(1)
+    assert @client.try_to_finish
+    assert_equal "hello", @client.body.read
+  end
+
+  def test_split_chunked_body_after_empty_parser_body
+    @rd, @wr = Puma::IS_WINDOWS ? Socket.pair(Socket::AF_INET, Socket::SOCK_STREAM, 0) : (USE_IO_PIPE ? IO.pipe : UNIXSocket.pair)
+    @rd.define_singleton_method :peeraddr, PEER_ADDR
+    @client = Puma::Client.new @rd, {}
+    @client.supported_http_methods = HTTP_METHODS
+
+    @wr.syswrite "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n"
+    @rd.wait_readable(1)
+    refute @client.try_to_finish
+    assert @client.in_data_phase
+
+    @wr.syswrite "5\r\nhello\r\n0\r\n\r\n"
+    @wr.close
+    @rd.wait_readable(1)
+    assert @client.try_to_finish
+    assert_equal "hello", @client.body.read
   end
 
   def test_default_port

@@ -165,35 +165,37 @@ module Puma
     # @version 5.0.3
     #
     def req_env_post_parse
-      to_delete = nil
-      to_add = nil
-      underscore_headers = nil
+      unless @parser.respond_to?(:has_underscore?) && !@parser.has_underscore?
+        to_delete = nil
+        to_add = nil
+        underscore_headers = nil
 
-      @env.each do |k,v|
-        next unless k.start_with?("HTTP_") && k.include?(",")
+        @env.each do |k,v|
+          next unless k.start_with?("HTTP_") && k.include?(",")
 
-        (underscore_headers ||= []) << k.delete_prefix("HTTP_").tr("_,", "-_")
-        next if @allow_underscore_headers && UNMASKABLE_HEADERS.key?(k)
+          (underscore_headers ||= []) << k.delete_prefix("HTTP_").tr("_,", "-_")
+          next if @allow_underscore_headers && UNMASKABLE_HEADERS.key?(k)
 
-        (to_delete ||= []) << k
-        next unless @allow_underscore_headers
+          (to_delete ||= []) << k
+          next unless @allow_underscore_headers
 
-        new_k = k.tr(",", "_")
-        next if @env.key?(new_k)
-        # Rack SPEC forbids HTTP_CONTENT_TYPE and HTTP_CONTENT_LENGTH in env.
-        next if new_k == "HTTP_CONTENT_TYPE" || new_k == "HTTP_CONTENT_LENGTH"
+          new_k = k.tr(",", "_")
+          next if @env.key?(new_k)
+          # Rack SPEC forbids HTTP_CONTENT_TYPE and HTTP_CONTENT_LENGTH in env.
+          next if new_k == "HTTP_CONTENT_TYPE" || new_k == "HTTP_CONTENT_LENGTH"
 
-        (to_add ||= {})[new_k] = v
-      end
+          (to_add ||= {})[new_k] = v
+        end
 
-      @env[PUMA_UNDERSCORE_HEADERS] = underscore_headers if underscore_headers
+        @env[PUMA_UNDERSCORE_HEADERS] = underscore_headers if underscore_headers
 
-      if to_delete # rubocop:disable Style/SafeNavigation
-        to_delete.each { |k| env.delete(k) }
-      end
+        if to_delete # rubocop:disable Style/SafeNavigation
+          to_delete.each { |k| env.delete(k) }
+        end
 
-      if to_add
-        @env.merge! to_add
+        if to_add
+          @env.merge! to_add
+        end
       end
 
       # A rack extension. If the app writes #call'ables to this
