@@ -44,6 +44,7 @@ module Puma
       @pid = nil
       @control_url = nil
       @control_auth_token = nil
+      @control_token_header = false
       @control_ca_file = nil
       @config_file = nil
       @config = nil
@@ -79,6 +80,10 @@ module Puma
 
         o.on "-T", "--control-token TOKEN", "The token to use as authentication for the control server" do |arg|
           @control_auth_token = arg
+        end
+
+        o.on "--[no-]control-token-header", "Send the control token via Authorization header instead of query parameter" do |arg|
+          @control_token_header = arg
         end
 
         o.on "--control-ca-file PATH", "CA certificate bundle for the TLS control server" do |arg|
@@ -224,12 +229,20 @@ module Puma
         message 'Puma is started'
       else
         url = "/#{@command}"
+        headers = +""
 
-        if @control_auth_token
-          url = url + "?token=#{@control_auth_token}"
+        if @control_token_header
+          if @control_auth_token && !@control_auth_token.empty? && @control_auth_token != 'none'
+            if @control_auth_token.include?("\r") || @control_auth_token.include?("\n")
+              raise 'Invalid control auth token: must not contain CR or LF'
+            end
+            headers << "Authorization: Bearer #{@control_auth_token}\r\n" # rubocop:disable Puma/LowercaseResponseHeaders
+          end
+        elsif @control_auth_token
+          url = "#{url}?token=#{@control_auth_token}"
         end
 
-        server.syswrite "GET #{url} HTTP/1.0\r\n\r\n"
+        server.syswrite "GET #{url} HTTP/1.0\r\n#{headers}\r\n"
 
         unless data = server.read
           raise 'Server closed connection before responding'

@@ -549,6 +549,97 @@ class TestPumaControlCli < PumaTest
     end
   end
 
+  def test_control_token_header_flag
+    cli = Puma::ControlCLI.new(["halt"])
+    assert_equal false, cli.instance_variable_get(:@control_token_header)
+
+    cli = Puma::ControlCLI.new(["--control-token-header", "halt"])
+    assert_equal true, cli.instance_variable_get(:@control_token_header)
+
+    cli = Puma::ControlCLI.new(["--control-token-header", "--no-control-token-header", "halt"])
+    assert_equal false, cli.instance_variable_get(:@control_token_header)
+  end
+
+  def capture_control_request(opts)
+    server = TCPServer.new('127.0.0.1', 0)
+    received = nil
+    thread = Thread.new do
+      socket = server.accept
+      received = +""
+      while (line = socket.gets)
+        received << line
+        break if line == "\r\n"
+      end
+      socket.write "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{}"
+      socket.close
+    end
+
+    url = "tcp://127.0.0.1:#{server.addr[1]}"
+    out = StringIO.new
+    Puma::ControlCLI.new(["--control-url", url, *opts, "stats"], out, out).send_request
+    assert_kind_of Thread, thread.join(5)
+    received
+  ensure
+    thread&.kill&.join
+    server&.close
+  end
+
+  def test_control_token_header_request_format
+    req = capture_control_request(["--control-token", "secret", "--control-token-header"])
+    assert_includes req, "GET /stats HTTP/1.0\r\n"
+    assert_includes req, "Authorization: Bearer secret\r\n"
+    refute_includes req, "token="
+
+    req = capture_control_request(["--control-token", "secret", "--no-control-token-header"])
+    assert_includes req, "GET /stats?token=secret HTTP/1.0\r\n"
+    refute_includes req, "Authorization:"
+
+    ["", "none"].each do |token|
+      req = capture_control_request(["--control-token", token, "--control-token-header"])
+      assert_includes req, "GET /stats HTTP/1.0\r\n"
+      refute_includes req, "Authorization:"
+      refute_includes req, "token="
+    end
+
+    req = capture_control_request(["--control-token-header"])
+    assert_includes req, "GET /stats HTTP/1.0\r\n"
+    refute_includes req, "Authorization:"
+    refute_includes req, "token="
+  end
+
+  def test_control_token_header_rejects_crlf
+    server = TCPServer.new('127.0.0.1', 0)
+    url = "tcp://127.0.0.1:#{server.addr[1]}"
+
+    ["bad\r\ntoken", "bad\ntoken", "bad\rtoken"].each do |token|
+      out = StringIO.new
+      cli = Puma::ControlCLI.new(["--control-url", url, "--control-token", token, "--control-token-header", "stats"], out, out)
+      err = assert_raises(RuntimeError) { cli.send_request }
+      assert_includes err.message, "Invalid control auth token"
+    end
+  ensure
+    server&.close
+  end
+
+  def test_control_token_header_end_to_end
+    url = "tcp://127.0.0.1:0"
+    opts = [
+      "--control-url", url,
+      "--control-token", "ctrl",
+      "--config-file", "test/config/app.rb"
+    ]
+
+    t = start_control_server opts
+    wait_booted
+    bound_url = control_url_with_bound_port url
+
+    client_opts = ["--control-url", bound_url, "--control-token", "ctrl", "--control-token-header"]
+    assert_command_cli_output client_opts + ["stats"], "Command stats sent success"
+    assert_command_cli_output client_opts + ["stop"], "Command stop sent success"
+
+    assert_kind_of Thread, t.join, "server didn't stop"
+  end
+
   private
 
   def assert_command_cli_output(options, expected_out)

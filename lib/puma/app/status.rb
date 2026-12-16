@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 require_relative '../json_serialization'
 
+begin
+  require 'openssl'
+rescue LoadError
+end
+
 module Puma
   module App
     # Check out {#call}'s source code to see what actions this web application
@@ -96,14 +101,46 @@ module Puma
 
       def authenticate(env, command)
         return true unless @auth_token
-        return true if token_matches?(env, @auth_token)
+
+        bearer = bearer_token(env)
+        return true if token_matches?(env, @auth_token, bearer)
         return false unless @data_token && READ_ONLY_COMMANDS.include?(command)
 
-        @data_token == :none || token_matches?(env, @data_token)
+        @data_token == :none || token_matches?(env, @data_token, bearer)
       end
 
-      def token_matches?(env, token)
-        env['QUERY_STRING'].to_s.split(/[&;]/).include?("token=#{token}")
+      def bearer_token(env)
+        auth = env['HTTP_AUTHORIZATION']
+        return nil unless auth.is_a?(String)
+        return nil unless auth =~ /\ABearer(?:\s+(.*))?\z/i
+
+        $1 || ''
+      end
+
+      def token_matches?(env, expected, bearer)
+        if bearer
+          secure_compare(bearer, expected)
+        else
+          env['QUERY_STRING'].to_s.split(/[&;]/).any? do |param|
+            param.start_with?('token=') && secure_compare(param.delete_prefix('token='), expected)
+          end
+        end
+      end
+
+      if defined?(OpenSSL) && OpenSSL.respond_to?(:fixed_length_secure_compare)
+        def secure_compare(a, b)
+          return false unless a.bytesize == b.bytesize
+
+          OpenSSL.fixed_length_secure_compare(a, b)
+        end
+      else
+        def secure_compare(a, b)
+          return false unless a.bytesize == b.bytesize
+
+          res = 0
+          a.bytes.zip(b.bytes) { |x, y| res |= x ^ y }
+          res == 0
+        end
       end
 
       def rack_response(status, body, content_type='application/json')

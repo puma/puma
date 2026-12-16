@@ -6,12 +6,18 @@ Puma has a built-in control server that can be used to query and control Puma.
 $ puma --control-url tcp://127.0.0.1:9293 --control-token foo
 ```
 
-Puma will start the control server on localhost port 9293. All requests to the control server will need to include a control token (in this case, `token=foo`) as a query parameter. This allows for simple authentication. Check out `Puma::App::Status` or [status.rb](https://github.com/puma/puma/blob/main/lib/puma/app/status.rb) to see what the control server has available.
+Puma will start the control server on localhost port 9293. All requests to the control server will need to include the control token (in this case, `foo`), either in an `Authorization: Bearer foo` header or as a `token=foo` query parameter. If a `Bearer` `Authorization` header is present, it is authoritative and Puma will not fall back to the query parameter. Check out `Puma::App::Status` or [status.rb](https://github.com/puma/puma/blob/main/lib/puma/app/status.rb) to see what the control server has available.
 
 You can also interact with the control server via `pumactl`. This command will restart Puma:
 
 ```
 $ pumactl --control-url 'tcp://127.0.0.1:9293' --control-token foo restart
+```
+
+Pass `--control-token-header` to send the token in the `Authorization: Bearer` header instead of the query string (this defaults to `false` in Puma 8.3 for compatibility with older servers, and is planned to become the default in Puma 9.0):
+
+```
+$ pumactl --control-url 'tcp://127.0.0.1:9293' --control-token foo --control-token-header restart
 ```
 
 To see a list of `pumactl` options, use `pumactl --help`.
