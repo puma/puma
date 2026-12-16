@@ -893,4 +893,33 @@ class TestThreadPool < PumaTest
     release.close
     pool.shutdown(1)
   end
+
+  def test_processor_thread_mark_as_io_bound_proc_cached
+    spawn_calls = 0
+    fake_pool = Object.new
+    fake_pool.define_singleton_method(:spawn_thread_if_needed) { spawn_calls += 1 }
+
+    processor = Puma::ThreadPool::ProcessorThread.new(fake_pool)
+    proc1 = processor.mark_as_io_bound_proc
+    proc2 = processor.mark_as_io_bound_proc
+
+    assert_same proc1, proc2
+    assert_predicate proc1, :lambda?
+    assert_equal 0, proc1.arity
+
+    refute_predicate processor, :marked_as_io_thread?
+    proc1.call
+    assert_predicate processor, :marked_as_io_thread?
+    assert_equal 1, spawn_calls
+
+    # Calling again while already marked is a no-op
+    proc2.call
+    assert_equal 1, spawn_calls
+
+    # Works again after the thread rejoins the pool
+    processor.marked_as_io_thread = false
+    proc2.call
+    assert_predicate processor, :marked_as_io_thread?
+    assert_equal 2, spawn_calls
+  end
 end

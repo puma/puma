@@ -310,6 +310,7 @@ class TestRequestHeadersValid < TestRequestBase
     create_client "GET / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 11\r\n\r\nHello World"
 
     assert_instance_of Float, @client.env['puma.request_body_wait']
+    assert_equal 0.0, @client.env['puma.request_body_wait']
     assert_equal '11', @client.env[CONTENT_LENGTH]
     refute_operator @client.env, :key?, PUMA_UNDERSCORE_HEADERS
     assert_equal 'Hello World', @client.env['rack.input'].read
@@ -334,9 +335,27 @@ class TestRequestHeadersValid < TestRequestBase
     create_client request
 
     assert_instance_of Float, @client.env['puma.request_body_wait']
+    assert_equal 0.0, @client.env['puma.request_body_wait']
     refute_operator @client.env, :key?, TRANSFER_ENCODING2
     assert_equal '43', @client.env[CONTENT_LENGTH]
     assert_equal 'Transfer-EncodingPuma TestTransfer-Encoding', @client.env['rack.input'].read
+  end
+
+  def test_get_body_wait_zero_without_clock_gettime
+    test_thread = Thread.current
+    clock_calls = 0
+    orig_clock = Process.method(:clock_gettime)
+
+    Process.stub(:clock_gettime, lambda { |*args|
+      clock_calls += 1 if Thread.current == test_thread
+      orig_clock.call(*args)
+    }) do
+      create_client "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    end
+
+    assert_instance_of Float, @client.env['puma.request_body_wait']
+    assert_equal 0.0, @client.env['puma.request_body_wait']
+    assert_equal 0, clock_calls
   end
 
   # if a header with an underscore exists, and is a singular key,  accept it

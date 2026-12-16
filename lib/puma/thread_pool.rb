@@ -29,6 +29,11 @@ module Puma
         @pool = pool
         @thread = nil
         @marked_as_io_thread = false
+        @mark_as_io_bound_proc = nil
+      end
+
+      def mark_as_io_bound_proc
+        @mark_as_io_bound_proc ||= -> { mark_as_io_thread! }
       end
 
       def mark_as_io_thread!

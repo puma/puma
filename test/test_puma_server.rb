@@ -3889,4 +3889,180 @@ class TestPumaServer < PumaServerTestBase
 
     assert_match(/\AHTTP\/1\.1 500 Internal Server Error\r\n/, response)
   end
+
+  def test_cached_env_closures_across_keep_alive_requests
+    hijack_procs = []
+    io_bound_procs = []
+    conn_closed_procs = []
+    closed_results = []
+    hijack_envs = []
+    request_num = 0
+    checking_closed = false
+    simulate_closed = false
+
+    server_run(min_threads: 1, max_threads: 1, max_io_threads: 1) do |env|
+      request_num += 1
+      hijack_procs << env['rack.hijack']
+      io_bound_procs << env['puma.mark_as_io_bound']
+      conn_closed_procs << env['puma.connection_closed?']
+      checking_closed = true
+      closed_results << env['puma.connection_closed?'].call
+      checking_closed = false
+
+      if request_num == 1
+        env['puma.mark_as_io_bound'].call
+        [200, {}, ["first"]]
+      else
+        io = env['rack.hijack'].call
+        hijack_envs << env['rack.hijack_io']
+        io.syswrite "hijacked-second"
+        io.close
+        [-1, {}, []]
+      end
+    end
+
+    @server.define_singleton_method(:closed_socket?) do |_server_socket|
+      checking_closed && simulate_closed
+    end
+
+    socket = send_http "GET /1 HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_equal "first", socket.read_response.body
+
+    simulate_closed = true
+    socket << "GET /2 HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    socket.wait_readable 2
+    assert_equal "hijacked-second", socket.sysread(256)
+
+    assert_equal 2, hijack_procs.size
+    assert_same hijack_procs[0], hijack_procs[1]
+    assert_same io_bound_procs[0], io_bound_procs[1]
+    assert_same conn_closed_procs[0], conn_closed_procs[1]
+    assert_equal [false, true], closed_results
+    assert_equal 1, hijack_envs.size
+    refute_nil hijack_envs[0]
+  end
+
+  def test_connection_closed_proc_rebinds_for_different_server
+    rd, wr = IO.pipe
+    client = Puma::Client.new(rd, {})
+
+    server1 = Object.new
+    server1.define_singleton_method(:closed_socket?) { |_io| :server1 }
+    server2 = Object.new
+    server2.define_singleton_method(:closed_socket?) { |_io| :server2 }
+
+    proc1a = client.connection_closed_proc(server1)
+    proc1b = client.connection_closed_proc(server1)
+    assert_same proc1a, proc1b
+    assert_equal :server1, proc1a.call
+
+    proc2 = client.connection_closed_proc(server2)
+    refute_same proc1a, proc2
+    assert_equal :server2, proc2.call
+  ensure
+    rd&.close
+    wr&.close
+  end
+
+  def test_handle_request_with_nil_processor
+    rd, wr = Puma::IS_WINDOWS ? Socket.pair(Socket::AF_INET, Socket::SOCK_STREAM, 0) : UNIXSocket.pair
+    mark_proc = nil
+
+    server_run do |env|
+      mark_proc = env['puma.mark_as_io_bound']
+      [200, {}, ["ok"]]
+    end
+
+    wr.syswrite "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    client = @server.new_client(rd, nil)
+    @server.process_client(nil, client)
+
+    response = wr.read
+    assert_includes response, "HTTP/1.1 200 OK"
+    assert_includes response, "\r\n\r\nok"
+    assert_instance_of Proc, mark_proc
+    assert_raises(NoMethodError) { mark_proc.call }
+  ensure
+    rd&.close unless rd&.closed?
+    wr&.close unless wr&.closed?
+  end
+
+  def test_array_body_variants_content_length
+    custom_array_class = Class.new(Array) do
+      attr_reader :each_called
+      def each(&blk)
+        @each_called = true
+        super(&blk)
+      end
+    end
+    custom_body = custom_array_class.new(["custom"])
+
+    cases = {
+      "/single" => ["hello"],
+      "/single_nil" => [nil],
+      "/empty" => [],
+      "/multi_nil" => ["hel", nil, "lo"],
+      "/subclass" => custom_body
+    }
+
+    server_run do |env|
+      [200, {}, cases[env['PATH_INFO']]]
+    end
+
+    resp = send_http_read_response "GET /single HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_includes resp.headers, "content-length: 5"
+    assert_equal "hello", resp.body
+
+    resp = send_http_read_response "GET /single_nil HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_includes resp.headers, "content-length: 0"
+    assert_equal "", resp.body
+
+    resp = send_http_read_response "GET /empty HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_includes resp.headers, "content-length: 0"
+    assert_equal "", resp.body
+
+    resp = send_http_read_response "GET /multi_nil HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_includes resp.headers, "content-length: 5"
+    assert_equal "hello", resp.body
+
+    resp = send_http_read_response "GET /subclass HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    assert_includes resp.headers, "content-length: 6"
+    assert_equal "custom", resp.body
+    assert custom_body.each_called, "Array subclass #each must be invoked"
+  end
+
+  def test_request_body_wait_zero_and_reset_on_keep_alive
+    waits = []
+    server_run do |env|
+      waits << [env['PATH_INFO'], env['puma.request_body_wait']]
+      [200, {}, ["ok"]]
+    end
+
+    socket = new_socket
+
+    # 1. Slow multi-part POST measures actual wait
+    socket << "POST /slow HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\n\r\nh"
+    sleep 0.15
+    socket << "ello"
+    assert_equal "ok", socket.read_response.body
+
+    # 2. Bodyless GET on same keep-alive connection resets @body_read_start and reports 0.0
+    socket << "GET /get HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_equal "ok", socket.read_response.body
+
+    # 3. Buffered POST sent in one write reports 0.0
+    socket << "POST /buffered HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\n\r\nhello"
+    assert_equal "ok", socket.read_response.body
+
+    # 4. Buffered chunked POST sent in one write reports 0.0
+    socket << "POST /chunked HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+    assert_equal "ok", socket.read_response.body
+
+    assert_equal %w[/slow /get /buffered /chunked], waits.map(&:first)
+    waits.each { |_path, wait| assert_instance_of Float, wait }
+    assert_operator waits[0][1], :>=, 100.0
+    assert_equal 0.0, waits[1][1]
+    assert_equal 0.0, waits[2][1]
+    assert_equal 0.0, waits[3][1]
+  end
 end

@@ -125,6 +125,9 @@ module Puma
 
       @requests_served = 0
       @hijacked = false
+      @full_hijack_proc = nil
+      @connection_closed_server = nil
+      @connection_closed_proc = nil
 
       @http_content_length_limit = nil
       @http_content_length_limit_exceeded = nil
@@ -171,6 +174,15 @@ module Puma
       env[HIJACK_IO] ||= @io
     end
 
+    def connection_closed_proc(server)
+      if @connection_closed_proc && @connection_closed_server.equal?(server)
+        @connection_closed_proc
+      else
+        @connection_closed_server = server
+        @connection_closed_proc = -> { server.closed_socket?(@io) }
+      end
+    end
+
     # @!attribute [r] in_data_phase
     def in_data_phase
       !(@read_header || @read_proxy)
@@ -203,6 +215,7 @@ module Puma
       @parsed_bytes = 0
       @ready = false
       @body_remain = 0
+      @body_read_start = nil
       @peerip = nil if @remote_addr_header
       @in_last_chunk = false
       @http_content_length_limit_exceeded = nil
@@ -551,8 +564,6 @@ module Puma
         raise HttpParserError, 'Underscores are not allowed in HTTP framing headers'
       end
 
-      @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-
       te = @env[TRANSFER_ENCODING2]
       cl = @env[CONTENT_LENGTH]
 
@@ -660,6 +671,8 @@ module Puma
         set_ready
         return true
       end
+
+      @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
 
       if remain > MAX_BODY
         @body = Tempfile.create(Const::PUMA_TMP_BASE)
@@ -776,6 +789,9 @@ module Puma
         @env[CONTENT_LENGTH] = @chunked_content_length.to_s
         return true
       end
+
+      @body_read_start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
+      false
     end
 
     # @version 5.0.0
@@ -977,8 +993,12 @@ module Puma
     end
 
     def set_ready
-      if @body_read_start
-        @env['puma.request_body_wait'] = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - @body_read_start
+      if @env
+        @env['puma.request_body_wait'] = if @body_read_start
+          Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - @body_read_start
+        else
+          0.0
+        end
       end
       @requests_served += 1
       @ready = true
