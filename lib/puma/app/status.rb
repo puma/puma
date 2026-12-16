@@ -112,9 +112,11 @@ module Puma
       def bearer_token(env)
         auth = env['HTTP_AUTHORIZATION']
         return nil unless auth.is_a?(String)
-        return nil unless auth =~ /\ABearer(?:\s+(.*))?\z/i
 
-        $1 || ''
+        match = /\ABearer(?:\s+(.*))?\z/i.match(auth)
+        return nil unless match
+
+        match[1] || ''
       end
 
       def token_matches?(env, expected, bearer)
