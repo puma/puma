@@ -560,6 +560,16 @@ class TestPumaControlCli < PumaTest
     assert_equal false, cli.instance_variable_get(:@control_token_header)
   end
 
+  def test_control_token_header_is_default_in_v9
+    default = Puma::ControlCLI.new(["halt"]).instance_variable_get(:@control_token_header)
+    if default
+      assert default
+    else
+      refute_operator Gem::Version.new(Puma::Const::PUMA_VERSION), :>=, Gem::Version.new("9"),
+        "Default --control-token-header to true in Puma::ControlCLI"
+    end
+  end
+
   def capture_control_request(opts)
     server = TCPServer.new('127.0.0.1', 0)
     received = nil
