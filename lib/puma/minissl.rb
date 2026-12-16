@@ -21,7 +21,8 @@ module Puma
         @socket = socket
         @engine = engine
         @peercert = nil
-        @write_buffer = +''
+        # need unfrozen ASCII-8BIT, +'' is UTF-8
+        @write_buffer = String.new # rubocop: disable Performance/UnfreezeString
         @write_owed = 0
         @write_owed_data = nil
       end
@@ -128,11 +129,13 @@ module Puma
         data_size = data.bytesize
 
         flush_write_buffer
-        if @write_owed_data && data.byteslice(0, @write_owed_data.bytesize).b == @write_owed_data
-          data = data.byteslice(@write_owed..-1)
+        if @write_owed_data && matches_write_owed?(data)
+          owed = @write_owed
           @write_owed = 0
           @write_owed_data = nil
-          return data_size if data.empty?
+          return data_size if owed == data_size
+
+          data = data.byteslice(owed, data_size - owed)
         end
 
         need = data.bytesize
@@ -146,7 +149,7 @@ module Puma
 
           return data_size if need == 0
 
-          data = data.byteslice(wrote..-1)
+          data = data.byteslice(wrote, need)
         end
       end
 
@@ -157,7 +160,7 @@ module Puma
       def write_nonblock(data, exception: true)
         return 0 if data.empty?
 
-        @write_owed = 0 if @write_owed_data && data.byteslice(0, @write_owed_data.bytesize).b != @write_owed_data
+        @write_owed = 0 if @write_owed_data && !matches_write_owed?(data)
 
         if @write_owed == 0
           @write_owed = @engine.write data
@@ -166,7 +169,7 @@ module Puma
         end
 
         unless flush_write_buffer_nonblock
-          @write_owed_data ||= data.byteslice(0, @write_owed).b
+          @write_owed_data ||= save_write_owed_data(data)
           raise IO::EAGAINWaitWritable if exception
           return :wait_writable
         end
@@ -209,12 +212,49 @@ module Puma
       end
       private :flush_write_buffer
 
+      def save_write_owed_data(data)
+        return data if data.frozen? && @write_owed == data.bytesize
+
+        slice = data.byteslice(0, @write_owed)
+        if @write_owed < data.bytesize && slice.encoding != Encoding::BINARY
+          slice.force_encoding(Encoding::BINARY)
+        end
+        slice
+      end
+      private :save_write_owed_data
+
+      def matches_write_owed?(data)
+        return true if data.equal?(@write_owed_data) && data.frozen?
+
+        owed_size = @write_owed_data.bytesize
+        data_size = data.bytesize
+        return false if data_size < owed_size
+
+        data_enc = data.encoding
+        owed_enc = @write_owed_data.encoding
+        if data_size == owed_size && data_enc == owed_enc
+          data == @write_owed_data
+        elsif data_enc == Encoding::BINARY && owed_enc == Encoding::BINARY
+          data.start_with?(@write_owed_data)
+        elsif @write_owed_data.ascii_only? && data_enc.ascii_compatible?
+          data.start_with?(@write_owed_data)
+        else
+          owed = owed_enc == Encoding::BINARY ? @write_owed_data : @write_owed_data.b
+          data.b.start_with?(owed)
+        end
+      end
+      private :matches_write_owed?
+
       def flush_write_buffer_nonblock
         until @write_buffer.empty?
           n = @socket.write_nonblock @write_buffer, exception: false
           return false if n == :wait_writable
 
-          @write_buffer = @write_buffer.byteslice(n..-1)
+          if n == @write_buffer.bytesize
+            @write_buffer.clear
+          else
+            @write_buffer = @write_buffer.byteslice(n, @write_buffer.bytesize - n)
+          end
         end
         true
       end
@@ -233,9 +273,13 @@ module Puma
       # @!attribute [r] peercert
       def peercert
         return @peercert if @peercert
+        return nil unless @peercert.nil?
 
         raw = @engine.peercert
-        return nil unless raw
+        unless raw
+          @peercert = false unless @engine.init?
+          return nil
+        end
 
         require 'openssl' unless defined?(OpenSSL::X509::Certificate)
         @peercert = OpenSSL::X509::Certificate.new raw

@@ -1,6 +1,11 @@
 require_relative "helper"
 
-require "puma/minissl" if ::Puma::HAS_SSL
+if ::Puma::HAS_SSL
+  require "puma/minissl"
+  require "openssl"
+  require "socket"
+  require "timeout"
+end
 
 class TestMiniSSL < PumaTest
 
@@ -198,6 +203,92 @@ class TestMiniSSL < PumaTest
       engine.inject("A" * 100 + "B" * 16_610)
 
       assert_raises(Puma::MiniSSL::SSLError) { engine.read }
+    end
+
+    def test_engine_read_returns_16kb_record_in_single_call
+      with_connected_engine do |client, raw_server, engine|
+        payload = Random.new(123).bytes(16_384)
+        writer = Thread.new { client.write(payload) }
+
+        ciphertext = +""
+        Timeout.timeout(5) do
+          while ciphertext.bytesize < payload.bytesize + 22
+            raw_server.wait_readable(1)
+            ciphertext << raw_server.read_nonblock(32_768)
+          end
+        end
+        writer.join
+
+        engine.inject(ciphertext)
+        first = engine.read
+        assert_equal payload.bytesize, first.bytesize
+        assert_equal payload, first.b
+        assert_nil engine.read
+      end
+    end
+
+    def test_engine_extract_drains_64kb_pending_in_single_call
+      with_connected_engine do |client, raw_server, engine|
+        chunk = Random.new(456).bytes(16_384)
+        expected = chunk * 4
+
+        4.times do
+          assert_equal chunk.bytesize, engine.write(chunk)
+        end
+
+        extracted = engine.extract
+        refute_nil extracted
+        assert_equal Encoding::BINARY, extracted.encoding
+        assert_operator extracted.bytesize, :>, expected.bytesize
+        assert_nil engine.extract
+
+        reader = Thread.new do
+          received = +""
+          received << client.readpartial(65_536) while received.bytesize < expected.bytesize
+          received
+        end
+
+        Timeout.timeout(5) { raw_server.write(extracted) }
+        assert_equal expected, reader.value.b
+      end
+    end
+
+    private
+
+    def with_connected_engine
+      ctx = Puma::MiniSSL::Context.new
+      ctx.key  = File.expand_path "ssl/puma_keypair.pem", __dir__
+      ctx.cert = File.expand_path "ssl/cert_puma.pem", __dir__
+      ctx.verify_mode = Puma::MiniSSL::VERIFY_NONE
+
+      listener = TCPServer.new "127.0.0.1", 0
+      raw_client = TCPSocket.new "127.0.0.1", listener.addr[1]
+      raw_server = listener.accept
+      listener.close
+
+      engine = Puma::MiniSSL::Engine.server Puma::MiniSSL::SSLContext.new(ctx)
+      server = Puma::MiniSSL::Socket.new raw_server, engine
+
+      client_ctx = OpenSSL::SSL::SSLContext.new
+      client_ctx.verify_mode = OpenSSL::SSL::VERIFY_NONE
+      client = OpenSSL::SSL::SSLSocket.new raw_client, client_ctx
+      client.sync_close = true
+
+      handshake = Thread.new { client.connect; client.write "hi" }
+      Timeout.timeout(5) do
+        loop do
+          data = server.read_nonblock(16, exception: false)
+          break if data == "hi"
+
+          raw_server.wait_readable(1) if data == :wait_readable
+        end
+      end
+      handshake.join
+
+      yield client, raw_server, engine
+    ensure
+      client&.close rescue nil
+      server&.close rescue nil
     end
   end
 end if ::Puma::HAS_SSL

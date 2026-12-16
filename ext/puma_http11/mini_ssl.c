@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <ruby.h>
 #include <ruby/io.h>
 
@@ -611,7 +612,7 @@ void raise_error(SSL* ssl, int result) {
 
 VALUE engine_read(VALUE self) {
   ms_conn* conn;
-  char buf[512];
+  char buf[16384];
   int bytes, error;
 
   TypedData_Get_Struct(self, ms_conn, &engine_data_type, conn);
@@ -663,17 +664,17 @@ VALUE engine_extract(VALUE self) {
   ms_conn* conn;
   int bytes;
   size_t pending;
-  // https://www.openssl.org/docs/manmaster/man3/BIO_f_buffer.html
-  // crypto/bio/bf_buff.c DEFAULT_BUFFER_SIZE
-  char buf[4096];
 
   TypedData_Get_Struct(self, ms_conn, &engine_data_type, conn);
 
-  pending = BIO_pending(conn->write);
+  pending = BIO_ctrl_pending(conn->write);
   if(pending > 0) {
-    bytes = BIO_read(conn->write, buf, sizeof(buf));
+    int len = pending > (size_t)INT_MAX ? INT_MAX : (int)pending;
+    VALUE str = rb_str_new(NULL, len);
+    bytes = BIO_read(conn->write, RSTRING_PTR(str), len);
     if(bytes > 0) {
-      return rb_str_new(buf, bytes);
+      rb_str_set_len(str, bytes);
+      return str;
     } else if(!BIO_should_retry(conn->write)) {
       raise_error(conn->ssl, bytes);
     }
