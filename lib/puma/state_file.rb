@@ -28,7 +28,7 @@ module Puma
           contents << "#{k}: #{v}\n"
         when String
           next if v.strip.empty?
-          contents << (k == 'running_from' || v.to_s.include?(' ') ?
+          contents << (k == 'running_from' || v.include?(' ') || v.match?(/\A\d+(?:\.\d+)?\z/) ?
             "#{k}: \"#{v}\"\n" : "#{k}: #{v}\n")
         end
       end
