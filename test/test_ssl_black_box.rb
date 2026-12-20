@@ -381,7 +381,7 @@ class TestSSLProtocolAndBodies < PumaTest
     assert_equal "HTTP/1.1 100 Continue", skt.read_response(timeout: 5).status
 
     skt << "helloGET /second HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
-    raw = skt.read_all(timeout: 5)
+    raw = Timeout.timeout(5) { skt.read }
     assert_includes raw, "\r\n\r\nhelloHTTP/1.1 200 OK"
     assert raw.end_with?("\r\n\r\n/second")
   end
