@@ -115,9 +115,19 @@ module Puma
         @log_writer.unknown_error error, client, "Rack app"
         @log_writer.log "Detected force shutdown of a thread"
 
+        if client.hijacked
+          lowlevel_error(error, env, 503)
+          return :async
+        end
+
         status, headers, res_body = lowlevel_error(error, env, 503)
       rescue Exception => error
         @log_writer.unknown_error error, client, "Rack app"
+
+        if client.hijacked
+          lowlevel_error(error, env, 500)
+          return :async
+        end
 
         status, headers, res_body = lowlevel_error(error, env, 500)
       end

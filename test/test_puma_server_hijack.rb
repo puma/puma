@@ -81,6 +81,48 @@ class TestPumaServerHijack < PumaTest
     assert closed.pop, "Response body must be closed"
   end
 
+  def test_full_hijack_exception_does_not_write_500
+    log_writer = Puma::LogWriter.strings
+    lowlevel_errors = Queue.new
+    finished = Queue.new
+    hijacked_io = nil
+    app_response = "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nFROM-APP\n"
+
+    server_run(
+      log_writer: log_writer,
+      lowlevel_error_handler: ->(err, _env) { lowlevel_errors << err; [500, {}, ["LOWLEVEL"]] }
+    ) do |env|
+      if env['PATH_INFO'] == '/hijack'
+        env['rack.response_finished'] << ->(_e, status, headers, err) { finished << [status, headers, err] }
+        hijacked_io = env['rack.hijack'].call
+        hijacked_io.write app_response
+        raise "error after hijack"
+      else
+        [200, {}, ["ok"]]
+      end
+    end
+
+    sock = send_http "GET /hijack HTTP/1.1\r\nHost: localhost\r\n\r\n"
+
+    status, headers, err = finished.pop
+    assert_nil status
+    assert_nil headers
+    assert_equal "error after hijack", err.message
+
+    sock.wait_readable 2
+    data = sock.read_nonblock(65_536)
+    assert_equal app_response, data
+    refute sock.wait_readable(0.1), "Puma must not write to a hijacked socket after an exception"
+
+    assert_includes log_writer.stderr.string, "error after hijack"
+    assert_equal "error after hijack", lowlevel_errors.pop.message
+
+    # Server continues to handle subsequent requests normally
+    assert_equal "ok", send_http_read_resp_body("GET /ok HTTP/1.1\r\nHost: localhost\r\n\r\n")
+  ensure
+    hijacked_io&.close unless hijacked_io&.closed?
+  end
+
   def test_101_body
     headers = {
       'Upgrade' => 'websocket',
