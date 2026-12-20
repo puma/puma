@@ -119,7 +119,7 @@ module Puma
         @log_writer.log "Detected force shutdown of a thread"
 
         if client.hijacked
-          lowlevel_error(error, env, 503)
+          report_lowlevel_error(error, env, 503)
           return :async
         end
 
@@ -128,7 +128,7 @@ module Puma
         @log_writer.unknown_error error, client, "Rack app"
 
         if client.hijacked
-          lowlevel_error(error, env, 500)
+          report_lowlevel_error(error, env, 500)
           return :async
         end
 
@@ -141,6 +141,8 @@ module Puma
         :close
       rescue Exception => error
         raise
+      ensure
+        res_body.close if !res_body.equal?(app_body) && res_body.respond_to?(:close)
       end
     ensure
       io_buffer.reset
@@ -293,7 +295,7 @@ module Puma
       remaining, truncated = fast_write_response socket, body, io_buffer, chunked, content_length, resp_info
 
       if truncated
-        lowlevel_error(
+        report_lowlevel_error(
           StandardError.new("Response body exceeded declared Content-Length (#{content_length} bytes); truncated"),
           env
         )
@@ -307,7 +309,7 @@ module Puma
       raise unless resp_info[:head_sent]
 
       @log_writer.unknown_error e, client, "Rack app"
-      lowlevel_error(e, env)
+      report_lowlevel_error(e, env)
       raise ResponseAfterHeadError
     ensure
       body.close if close_body

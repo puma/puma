@@ -837,12 +837,15 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_prints_custom_error
-    re = lambda { |err| [302, {'Content-Type' => 'text', 'Location' => 'foo.html'}, ['302 found']] }
+    error_body = ArrayClose.new(['302 found'])
+    re = lambda { |err| [302, {'Content-Type' => 'text', 'Location' => 'foo.html'}, error_body] }
     server_run(lowlevel_error_handler: re) { raise "don't leak me bro" }
 
     response = send_http_read_response GET_10
 
+    @server.stop(true)
     assert_equal 'HTTP/1.0 302 Found', response.status
+    assert error_body.closed?
   end
 
   def test_leh_gets_env_as_well
@@ -3438,9 +3441,10 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_lowlevel_error_handler_response
+    error_body = ArrayClose.new(["something wrong happened"])
     options = {
       lowlevel_error_handler: ->(_error) do
-        [500, {}, ["something wrong happened"]]
+        [500, {}, error_body]
       end
     }
     broken_app = ->(_env) { [200, nil, []] }
@@ -3449,7 +3453,9 @@ class TestPumaServer < PumaServerTestBase
 
     body = send_http_read_resp_body "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
 
+    @server.stop(true)
     assert_equal "something wrong happened", body
+    assert error_body.closed?
   end
 
   def test_cl_empty_string
@@ -3863,7 +3869,8 @@ class TestPumaServer < PumaServerTestBase
     end
     body.define_singleton_method(:close) { closed = true }
 
-    server_run(lowlevel_error_handler: ->(e, _env) { lowlevel_errors << e }) do |env|
+    error_body = ArrayClose.new(["error"])
+    server_run(lowlevel_error_handler: ->(e, _env) { lowlevel_errors << e; [500, {}, error_body] }) do |env|
       env["rack.response_finished"] << ->(_e, _s, _h, err) { finished_error = err }
       [200, { "content-type" => "text/plain" }, body]
     end
@@ -3874,6 +3881,7 @@ class TestPumaServer < PumaServerTestBase
     assert closed, "body.close must be called"
     assert_equal "body boom", finished_error&.message
     assert_equal ["body boom"], lowlevel_errors.map(&:message)
+    assert error_body.closed?
   end
 
   def test_body_call_raises_after_head_closes_without_500
