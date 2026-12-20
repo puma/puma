@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "duel_helper"
+require "fileutils"
+require "tmpdir"
 
 # Whole requests through Puma::Server#process_client, as a pool thread
 # runs it for each connection: reading and parsing the request, calling
@@ -79,4 +81,29 @@ duel "server: a GET over a loopback TCP connection", judge: :counted,
   @server.process_client(nil, @server.new_client(@listener.accept, nil))
   socket.read
   socket.close
+end
+
+if Puma::HAS_UNIX_SOCKET
+  # Over a real UNIX domain socket registered through Puma::Binder,
+  # accepted and served from the benchmark's own thread. System calls
+  # time too unsteadily, so this is judged on its counts alone.
+  duel "server: a GET over a UNIX socket", judge: :counted,
+       setup: -> { start_server(HELLO_APP) },
+       teardown: lambda {
+         @listener.close unless @listener.closed?
+         stop_server
+         FileUtils.remove_entry(@socket_dir) if @socket_dir
+       } do
+    once do
+      @socket_dir = Dir.mktmpdir("puma-duel-")
+      @socket_path = File.join(@socket_dir, "puma.sock")
+      @listener = @server.add_unix_listener(@socket_path)
+      @request = http_request("GET", "/", headers: curl_headers.merge("Connection" => "close"))
+    end
+    socket = UNIXSocket.new(@socket_path)
+    socket.write(@request)
+    @server.process_client(nil, @server.new_client(@listener.accept, @listener))
+    socket.read
+    socket.close
+  end
 end
