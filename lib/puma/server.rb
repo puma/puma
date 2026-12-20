@@ -675,7 +675,7 @@ module Puma
 
       case e
       when MiniSSL::SSLError
-        lowlevel_error(e, client.env)
+        report_lowlevel_error(e, client.env)
         @log_writer.ssl_error e, client.io
       when HttpParserError
         response_to_error(client, requests, e, client.error_status_code || 400)
@@ -717,6 +717,12 @@ module Puma
       end
     end
 
+    def report_lowlevel_error(error, env, status = 500)
+      _, _, body = lowlevel_error(error, env, status)
+      body.close if body.respond_to? :close
+    end
+    private :report_lowlevel_error
+
     def response_to_error(client, requests, err, status_code)
       # @todo remove sometime later
       if status_code == 413
@@ -728,6 +734,8 @@ module Puma
         status, headers, res_body = lowlevel_error(err, client.env, status_code)
       end
       prepare_response(status, headers, res_body, requests, client)
+    ensure
+      res_body.close if res_body.respond_to? :close
     end
     private :response_to_error
 
