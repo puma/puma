@@ -286,7 +286,7 @@
         "shutdown_return",
         "force_shutdown_io"
       ],
-      "sha256": "cfe7e4e9466ef7b4"
+      "sha256": "3a82597c0823b2bd"
     },
     {
       "file": "lib/puma/thread_pool.rb",

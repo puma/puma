@@ -288,7 +288,7 @@ MarkAsIOThread(t) ==
 SpawnThreadIfNeeded(t) ==
   /\ ~oob.running
   /\ pc[t] = "marking"
-  /\ IF waiting < todo /\ CanSpawnProcessor
+  /\ IF Running /\ waiting < todo /\ CanSpawnProcessor
        THEN LET n == NewId
             IN /\ pc' = [pc EXCEPT ![t] = "app", ![n] = "start"]
                /\ registered' = registered \cup {n}
@@ -296,7 +296,7 @@ SpawnThreadIfNeeded(t) ==
                /\ spawned' = spawned + 1
        ELSE /\ pc' = [pc EXCEPT ![t] = "app"]
             /\ UNCHANGED <<registered, io, spawned>>
-  /\ SignalNotFull
+  /\ IF Running THEN SignalNotFull ELSE UNCHANGED <<acceptLoop, phase, initState>>
   /\ UNCHANGED <<todo, waiting, trimRequested, min, max, probe, probePos,
                  joining, forceState, oob, jobs>>
 

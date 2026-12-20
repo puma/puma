@@ -449,6 +449,8 @@ module Puma
 
     def spawn_thread_if_needed # :nodoc:
       with_mutex do
+        return if @shutdown
+
         if @waiting < @todo.size and can_spawn_processor?
           spawn_thread
         end

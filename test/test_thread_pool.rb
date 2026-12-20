@@ -911,4 +911,60 @@ class TestThreadPool < PumaTest
     release.close
     pool.shutdown(1)
   end
+
+  def test_spawn_thread_if_needed_ignored_during_shutdown
+    w1_started = Queue.new
+    allow_w1_mark_io = Queue.new
+    w1_marked = Queue.new
+    allow_w1_finish = Queue.new
+    w2_started = Queue.new
+    allow_w2_finish = Queue.new
+    w3_thread = nil
+
+    pool = new_pool(1, 2, max_io_threads: 1) do |processor, work|
+      case work
+      when :w1
+        w1_started << true
+        allow_w1_mark_io.pop
+        processor.mark_as_io_thread!
+        w1_marked << true
+        allow_w1_finish.pop
+      when :w2
+        w2_started << true
+        allow_w2_finish.pop
+      when :w3
+        w3_thread = Thread.current
+      end
+    end
+
+    pool << :w1
+    w1_started.pop
+    pool << :w2
+    w2_started.pop
+    pool << :w3
+
+    shutdown_thread = Thread.new { pool.shutdown(-1) }
+    Timeout.timeout(1) do
+      sleep 0.005 until pool.with_mutex { pool.instance_variable_get(:@shutdown) } && shutdown_thread.status == "sleep"
+    end
+
+    allow_w1_mark_io << true
+    w1_marked.pop
+    spawned_after_mark = pool.spawned
+
+    allow_w2_finish << true
+    allow_w1_finish << true
+
+    assert shutdown_thread.join(2), "graceful shutdown should complete"
+    assert_equal 2, spawned_after_mark, "spawn_thread_if_needed must not spawn a new thread during shutdown"
+    assert_equal 0, pool.backlog
+    assert_equal 0, pool.spawned
+    refute_predicate w3_thread, :alive? if w3_thread
+  ensure
+    allow_w1_mark_io.close
+    allow_w1_finish.close
+    allow_w2_finish.close
+    shutdown_thread&.join(1)
+    w3_thread&.kill
+  end
 end

@@ -7,20 +7,8 @@
     "property": "AcceptLoopWakesWithRoom",
     "note": "reap frees capacity without signaling @not_full to wake wait_until_not_full"
   },
-  "force_shutdown_io": {
-    "property": "ForcedReturnNoLiveWorkers",
-    "issue": 4451
-  },
   "resize_resume": {
     "property": "BacklogHasWorker",
     "note": "update_min_max raising max from 0 with queued work does not spawn a worker"
-  },
-  "shutdown_io": {
-    "property": "ShutdownCoversWorkers",
-    "issue": 4451
-  },
-  "shutdown_return": {
-    "property": "GracefulReturnDrained",
-    "issue": 4451
   }
 }
