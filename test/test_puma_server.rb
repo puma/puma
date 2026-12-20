@@ -2390,6 +2390,42 @@ class TestPumaServer < PumaServerTestBase
     assert_equal 'fd00::1', remote_addr
   end
 
+  def test_proxy_protocol_unknown
+    server_run(remote_address: :proxy_protocol, remote_address_proxy_protocol: :v1) do |env|
+      [200, {}, [env["REMOTE_ADDR"]]]
+    end
+
+    # Bare PROXY UNKNOWN\r\n
+    response = send_http_read_response "PROXY UNKNOWN\r\nGET / HTTP/1.0\r\n\r\n"
+    assert_equal "HTTP/1.0 200 OK", response.status
+    assert_equal @host, response.body
+
+    # Bare PROXY UNKNOWN\r\n sent separately from the HTTP request
+    socket = new_socket
+    socket << "PROXY UNKNOWN\r\n"
+    sleep 0.15
+    socket << "GET / HTTP/1.0\r\n\r\n"
+    response = socket.read_response
+    assert_equal "HTTP/1.0 200 OK", response.status
+    assert_equal @host, response.body
+
+    # PROXY UNKNOWN with trailing tokens ignores them and uses the socket peer
+    response = send_http_read_response "PROXY UNKNOWN 1.2.3.4 5.6.7.8 10000 80\r\nGET / HTTP/1.0\r\n\r\n"
+    assert_equal "HTTP/1.0 200 OK", response.status
+    assert_equal @host, response.body
+
+    # PROXY UNKNOWN up to the 107-byte v1 max length is accepted
+    prefix = "PROXY UNKNOWN "
+    padding = "x" * (Puma::Const::PROXY_PROTOCOL_V1_MAX_LENGTH - prefix.bytesize - 2)
+    response = send_http_read_response "#{prefix}#{padding}\r\nGET / HTTP/1.0\r\n\r\n"
+    assert_equal "HTTP/1.0 200 OK", response.status
+    assert_equal @host, response.body
+
+    # Malformed UNKNOWN token is rejected
+    response = send_http_read_response "PROXY UNKNOWNfoo\r\nGET / HTTP/1.0\r\n\r\n"
+    assert_match %r{\AHTTP/1\.[01] 400 Bad Request\z}, response.status
+  end
+
   def test_proxy_protocol_rejects_line_without_crlf_at_max_length
     server_run(remote_address: :proxy_protocol, remote_address_proxy_protocol: :v1) do
       [200, {}, ["Hello"]]
