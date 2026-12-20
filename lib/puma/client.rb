@@ -703,12 +703,16 @@ module Puma
         end
 
         @bytes_read += chunk.bytesize
+        if chunk.bytesize > remain
+          pipelined = chunk.byteslice(remain..-1)
+          chunk = chunk.byteslice(0, remain)
+        end
         remain -= @body.write(chunk)
       end
 
       if remain <= 0
         @body.rewind
-        @buffer = nil
+        @buffer = pipelined
         set_ready
         true
       else
