@@ -37,6 +37,9 @@ module Puma
     NOOP_EARLY_HINTS = ->(_headers){}
     private_constant :NOOP_EARLY_HINTS
 
+    VALID_CONTENT_LENGTH_REGEX = /\A[0-9]+\z/
+    private_constant :VALID_CONTENT_LENGTH_REGEX
+
     include Puma::Const
 
     # Takes the request contained in +client+, invokes the Rack application to construct
@@ -617,21 +620,21 @@ module Puma
         key = k.downcase
         case key
         when CONTENT_LENGTH2
-          next if resp_info[:transfer_encoding]
           if vs.is_a?(::Array)
             next if vs.empty? || vs.uniq.size != 1
             vs = vs.first
           end
-          next if illegal_header_value?(vs)
-          # nil.to_i is 0, nil&.to_i is nil
-          resp_info[:content_length] = vs&.to_i
+          if vs.is_a?(::Integer)
+            resp_info[:content_length] = vs if vs >= 0
+          elsif vs.is_a?(::String) && VALID_CONTENT_LENGTH_REGEX.match?(vs)
+            resp_info[:content_length] = vs.to_i
+          end
           next
         when TRANSFER_ENCODING
           next unless http_11 && !resp_info[:transfer_encoding] && vs.is_a?(::String) && vs.downcase == CHUNKED
           next if status == 204 || status == 205 || status == 304 || status < 200
-          resp_info[:allow_chunked] = false
-          resp_info[:content_length] = nil
           resp_info[:transfer_encoding] = vs
+          next
         when HIJACK
           resp_info[:response_hijack] = vs
           next
@@ -662,6 +665,15 @@ module Puma
           end
         else
           io_buffer.append key, colon, line_ending
+        end
+      end
+
+      if resp_info[:transfer_encoding]
+        if resp_info[:content_length]
+          resp_info[:transfer_encoding] = nil
+        else
+          resp_info[:allow_chunked] = false
+          io_buffer << TRANSFER_ENCODING_CHUNKED
         end
       end
 
