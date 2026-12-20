@@ -7,6 +7,8 @@ require "prism"
 class TLADrift
   ROOT = File.expand_path("../..", __dir__)
   MANIFEST = File.join(__dir__, "modeled_code.json")
+  SPEC = File.join(__dir__, "ThreadPool.tla")
+  MODELS_DIR = File.join(__dir__, "models")
 
   def initialize(manifest = MANIFEST)
     @manifest_path = manifest
@@ -31,12 +33,76 @@ class TLADrift
     end - listed
   end
 
+  def manifest_errors
+    operators = spec_operators
+    configs = model_configs
+    errors = []
+
+    @manifest.fetch("modeled").each do |entry|
+      label = "#{entry['file']} #{entry['method']}"
+      tla = Array(entry["tla"])
+      props = Array(entry["properties"])
+      cfgs = Array(entry["configs"])
+
+      errors << "#{label}: missing tla operators" if tla.empty?
+      (tla - operators).each { |op| errors << "#{label}: unknown TLA+ operator #{op}" }
+
+      errors << "#{label}: missing properties" if props.empty?
+      (props - operators).each { |prop| errors << "#{label}: unknown TLA+ property #{prop}" }
+
+      errors << "#{label}: missing configs" if cfgs.empty?
+      cfgs.each do |cfg|
+        unless configs.key?(cfg)
+          errors << "#{label}: unknown config #{cfg}"
+          next
+        end
+        if (props & configs[cfg]).empty?
+          errors << "#{label}: config #{cfg} checks none of #{props.join(', ')}"
+        end
+      end
+    end
+
+    @manifest.fetch("unmodeled").each do |entry|
+      reason = entry["reason"]
+      if !reason.is_a?(String) || reason.strip.empty?
+        errors << "#{entry['file']} #{entry['method']}: unmodeled entry missing reason"
+      end
+    end
+
+    errors
+  end
+
   def update!
     @manifest["modeled"] = modeled.map { |e| e.merge("sha256" => e.delete("digest")) }
     File.write(@manifest_path, "#{JSON.pretty_generate(@manifest)}\n")
   end
 
   private
+
+  def spec_operators
+    File.read(SPEC).scan(/^([A-Z]\w*)(?:\([^)]*\))?\s*==/).flatten.uniq
+  end
+
+  def model_configs
+    Dir[File.join(MODELS_DIR, "*.cfg")].each_with_object({}) do |path, hash|
+      name = File.basename(path, ".cfg")
+      text = File.read(path).gsub(/\\\*[^\n]*/, "")
+      checks = []
+      mode = nil
+      text.each_line do |line|
+        case line
+        when /^\s*(?:INVARIANT|INVARIANTS|PROPERTY|PROPERTIES)\b(.*)$/
+          mode = :check
+          checks.concat($1.scan(/\w+/))
+        when /^\s*(?:SPECIFICATION|CONSTANTS?|INIT|NEXT|ACTION_CONSTRAINT|CONSTRAINT|SYMMETRY|VIEW)\b/
+          mode = nil
+        else
+          checks.concat(line.scan(/\w+/)) if mode == :check
+        end
+      end
+      hash[name] = checks.uniq
+    end
+  end
 
   def parse(file)
     Prism.parse_file(File.join(ROOT, file)).value
@@ -91,8 +157,9 @@ if $PROGRAM_NAME == __FILE__
 
   drifted = drift.drifted
   unlisted = drift.unlisted
-  if drifted.empty? && unlisted.empty?
-    puts "Modeled code matches test/tla/ThreadPool.tla (#{drift.modeled.size} fingerprints)."
+  errors = drift.manifest_errors
+  if drifted.empty? && unlisted.empty? && errors.empty?
+    puts "Modeled code matches test/tla/ThreadPool.tla (#{drift.modeled.size} fingerprints, coverage manifest valid)."
     exit
   end
 
@@ -110,6 +177,11 @@ if $PROGRAM_NAME == __FILE__
     puts
     puts "Add each one to \"modeled\" with the TLA+ operators that model it,"
     puts "or to \"unmodeled\" with the reason the model can ignore it."
+  end
+
+  if errors.any?
+    puts "Coverage manifest errors in test/tla/modeled_code.json:"
+    errors.each { |err| puts "  #{err}" }
   end
   exit 1
 end
