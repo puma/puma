@@ -156,6 +156,16 @@ public class Http11 extends RubyObject {
                (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '~' || c == '-';
     }
 
+    private static boolean isSubDelim(int c) {
+        switch (c) {
+            case '!': case '$': case '&': case '\'': case '(': case ')':
+            case '*': case '+': case ',': case ';': case '=':
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private static boolean isHexDigit(int c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
@@ -255,8 +265,8 @@ public class Http11 extends RubyObject {
         while (i < length && isHexDigit(buffer[start + i])) i++;
         if (i == 1 || i >= length || buffer[start + i++] != '.' || i == length) return false;
         for (; i < length; i++) {
-            int c = buffer[start + i];
-            if (!isHostChar(c) && "!$&'()*+,;=:".indexOf(c) < 0) return false;
+            int c = buffer[start + i] & 0xFF;
+            if (!isHostChar(c) && !isSubDelim(c) && c != ':') return false;
         }
         return true;
     }
@@ -276,7 +286,7 @@ public class Http11 extends RubyObject {
         } else {
             while (i < length && buffer[start + i] != ':') {
                 int c = buffer[start + i] & 0xFF;
-                if (isHostChar(c)) {
+                if (isHostChar(c) || isSubDelim(c)) {
                     i++;
                 } else if (c == '%' && i + 2 < length &&
                            isHexDigit(buffer[start + i + 1] & 0xFF) &&
@@ -285,9 +295,6 @@ public class Http11 extends RubyObject {
                 } else {
                     throw newHTTPParserError(runtime, "Invalid Host header");
                 }
-            }
-            if (i == 0) {
-                throw newHTTPParserError(runtime, "Invalid Host header");
             }
         }
         if (i < length) {

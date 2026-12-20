@@ -1068,6 +1068,41 @@ class TestRequestCompliance < TestRequestBase
     end
   end
 
+  def test_host_reg_name_sub_delims_allowed
+    %w[
+      example.com;80
+      example.com;80:8080
+      a!$&'()*+,;=b
+      a%20b
+    ].each do |host|
+      create_client "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n"
+      assert_equal host, @client.env['HTTP_HOST']
+    end
+
+    create_client "GET / HTTP/1.1\r\nHost: example.com;80\r\n\r\n"
+    @client.normalize_env
+    assert_equal 'example.com;80', @client.env['SERVER_NAME']
+    assert_equal '80', @client.env['SERVER_PORT']
+  end
+
+  def test_host_empty_reg_name_with_port
+    create_client "GET / HTTP/1.1\r\nHost: :\r\n\r\n"
+    @client.normalize_env
+    assert_equal ':', @client.env['HTTP_HOST']
+    assert_equal '', @client.env['SERVER_NAME']
+    refute @client.env.key?('SERVER_PORT')
+
+    create_client "GET / HTTP/1.1\r\nHost: :80\r\n\r\n"
+    @client.normalize_env
+    assert_equal ':80', @client.env['HTTP_HOST']
+    assert_equal '', @client.env['SERVER_NAME']
+    assert_equal '80', @client.env['SERVER_PORT']
+
+    %w[:abc :: :80:90].each do |host|
+      assert_invalid "GET / HTTP/1.1\r\nHost: #{host}\r\n\r\n", "Invalid Host header"
+    end
+  end
+
   def test_chunked_invalid_trailer_rejected
     req = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nnot a field\r\n\r\n"
     assert_invalid req, "Invalid chunk trailer"
