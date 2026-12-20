@@ -250,28 +250,25 @@ module Puma
       else
         server.syswrite request
 
-        unless data = server.read
+        unless response_headers = server.gets("\r\n\r\n")
           raise 'Server closed connection before responding'
         end
 
-        response = data.split("\r\n")
-
-        if response.empty?
-          raise "Server sent empty response"
-        end
-
-        _, code, = response.first.split(' ', 3)
+        _, code, = response_headers.split(' ', 3)
+        length = response_headers[/^content-length:[ \t]*(\d+)[ \t]*\r$/i, 1]&.to_i
+        body = server.read(length)
+        raise 'Server sent incomplete response' if length && body&.bytesize != length
 
         if code == '403'
           raise 'Unauthorized access to server (wrong auth token)'
         elsif code == '404'
-          raise "Command error: #{response.last}"
+          raise "Command error: #{body}"
         elsif code != '200'
           raise "Bad response from server: #{code}"
         end
 
         message "Command #{@command} sent success"
-        message response.last if PRINTABLE_COMMANDS.include?(@command)
+        message body if PRINTABLE_COMMANDS.include?(@command)
       end
     ensure
       server ||= ssl
