@@ -481,10 +481,8 @@ module Puma
     def peerip
       return @peerip if @peerip
 
-      if @remote_addr_header
-        hdr = (@env[@remote_addr_header] || socket_peerip).split(/[\s,]/).first
-        @peerip = hdr
-        return hdr
+      if @remote_addr_header && (hdr = @env[@remote_addr_header]) && (addr = hdr[/[^\s,]+/])
+        return @peerip = addr
       end
 
       @peerip ||= socket_peerip
