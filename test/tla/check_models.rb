@@ -19,49 +19,67 @@ def command(cfg)
   end
 end
 
-# TLC does not name a violated liveness property. Attribute it only when the
-# config ends with a single PROPERTY/PROPERTIES declaration naming one check.
-def sole_property(cfg)
-  sections = File.read(cfg).gsub(/\\\*[^\n]*/, "").split(/^\s*PROPERT(?:Y|IES)\b/, -1)
-  sections.last[/\A\s*(\w+)\s*\z/, 1] if sections.size == 2
+# Extract the sole INVARIANT/PROPERTY check from a config when it declares
+# exactly one check across INVARIANTS and PROPERTIES.
+def sole_check(cfg)
+  text = File.read(cfg).gsub(/\\\*[^\n]*/, "")
+  checks = []
+  mode = nil
+  text.each_line do |line|
+    case line
+    when /^\s*(?:INVARIANT|INVARIANTS)\b(.*)$/
+      mode = :check
+      checks.concat($1.scan(/\w+/))
+    when /^\s*(?:PROPERTY|PROPERTIES)\b(.*)$/
+      mode = :check
+      checks.concat($1.scan(/\w+/))
+    when /^\s*(?:SPECIFICATION|CONSTANTS?|INIT|NEXT|ACTION_CONSTRAINT|CONSTRAINT|SYMMETRY|VIEW)\b/
+      mode = nil
+    else
+      checks.concat(line.scan(/\w+/)) if mode == :check
+    end
+  end
+  checks.first if checks.size == 1
 end
 
 unknown = KNOWN.keys - MODELS.map { |cfg| File.basename(cfg, ".cfg") }
 abort "Unknown models in known_violations.json: #{unknown.join(', ')}" unless unknown.empty?
 KNOWN.each do |name, entry|
-  property = sole_property(File.join(__dir__, "models", "#{name}.cfg"))
-  next if property && entry.is_a?(Hash) && entry["property"] == property &&
-    entry["issue"].is_a?(Integer) && entry["issue"].positive?
+  check = sole_check(File.join(__dir__, "models", "#{name}.cfg"))
+  has_ref = (entry["issue"].is_a?(Integer) && entry["issue"].positive?) ||
+    (entry["note"].is_a?(String) && !entry["note"].strip.empty?)
+  next if check && entry.is_a?(Hash) && entry["property"] == check && has_ref
 
-  abort "#{name}: known_violations.json requires the config's sole property and a positive issue number"
+  abort "#{name}: known_violations.json requires the config's sole check and a positive issue number or note"
 end
 
-def verdict(output, status, property)
+def verdict(output, status, sole)
   return [:pass, nil] if status == 0 && output.include?("Model checking completed. No error has been found.")
   return [:error, nil] unless [12, 13].include?(status) # TLC invariant / property violation
 
   violated = output[/(?:Invariant|Temporal property|Action property) (\w+) (?:is|was) violated/, 1]
-  violated ||= property if output.include?("Temporal properties were violated")
+  violated ||= sole if output.include?("Temporal properties were violated")
   violated ? [:violated, violated] : [:error, nil]
 end
 
 failures = MODELS.filter_map do |cfg|
   name = File.basename(cfg, ".cfg")
   output, process = Open3.capture2e(*command(cfg))
-  result, property = verdict(output, process.exitstatus, sole_property(cfg))
+  sole = sole_check(cfg)
+  result, property = verdict(output, process.exitstatus, sole)
   expected = KNOWN.dig(name, "property")
-  issue = KNOWN.dig(name, "issue")
+  ref = KNOWN.dig(name, "issue") ? "##{KNOWN.dig(name, 'issue')}" : KNOWN.dig(name, "note")
 
   message =
     case [result, expected]
     in [:pass, nil] then nil
     in [:violated, String] if property == expected then nil
-    in [:pass, String] then "#{expected} now holds. Verify ##{issue} and remove #{name} from known_violations.json"
+    in [:pass, String] then "#{expected} now holds. Verify #{ref} and remove #{name} from known_violations.json"
     in [:violated, _] then "#{property} violated"
     else "checker did not finish:\n#{output.lines.last(20).join}"
     end
 
-  status = message ? "FAIL" : (expected ? "XFAIL #{expected} (##{issue})" : "PASS")
+  status = message ? "FAIL" : (expected ? "XFAIL #{expected} (#{ref})" : "PASS")
   puts "#{name}: #{status}"
   "#{name}: #{message}\n#{output if result == :violated}" if message
 end

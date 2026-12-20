@@ -6,6 +6,18 @@
       "tla": [
         "MarkAsIOThread"
       ],
+      "properties": [
+        "AcceptLoopAdmitsIOThreads",
+        "ShutdownCoversWorkers",
+        "GracefulReturnDrained",
+        "ForcedReturnNoLiveWorkers"
+      ],
+      "configs": [
+        "accept_loop_admits_io_threads",
+        "shutdown_io",
+        "shutdown_return",
+        "force_shutdown_io"
+      ],
       "sha256": "3ceced252ffea168"
     },
     {
@@ -13,8 +25,18 @@
       "method": "ThreadPool#initialize",
       "contains": "@mutex.synchronize do",
       "tla": [
-        "Init"
+        "Init",
+        "InitSpawn"
       ],
+      "properties": [
+        "Accounting",
+        "InitCompletes"
+      ],
+      "configs": [
+        "init_startup",
+        "combined_safety"
+      ],
+      "abstractions": "Spawns MinThreads sequentially under InitStartup; other configs start post-init for state-space economy.",
       "sha256": "8cfd21fed4bbd93e"
     },
     {
@@ -29,6 +51,21 @@
         "WaitForWork",
         "RequestFinishes"
       ],
+      "properties": [
+        "Accounting",
+        "SpawnedCountsLiveThreads",
+        "WorkConserved",
+        "DispatchOnceInOrder",
+        "AllWorkStarts",
+        "QueuedRequestStarts"
+      ],
+      "configs": [
+        "safety",
+        "queue_requests",
+        "queued_request_starts",
+        "combined_safety"
+      ],
+      "abstractions": "Excludes thread naming, server TLS, and arbitrary application code; represents work completion, IO marking, and unexpected death abstractly.",
       "sha256": "4e6ea590eee4f929"
     },
     {
@@ -36,6 +73,18 @@
       "method": "ThreadPool#trim_thread_if_requested",
       "tla": [
         "TrimThreadIfRequested"
+      ],
+      "properties": [
+        "Accounting",
+        "QueuedRequestStarts",
+        "ResizeConverges",
+        "RetirementPreservesBacklog"
+      ],
+      "configs": [
+        "trim_keeps_queue_moving",
+        "force_trim",
+        "resize_limits",
+        "resize_zero_drain"
       ],
       "sha256": "b0aa2e6eab24ca3d"
     },
@@ -45,13 +94,68 @@
       "tla": [
         "TrimThread"
       ],
+      "properties": [
+        "Accounting",
+        "GracefulReturnDrained",
+        "ShutdownCompletes"
+      ],
+      "configs": [
+        "shutdown_drain",
+        "force_trim",
+        "combined_safety"
+      ],
+      "abstractions": "before_thread_exit hooks are excluded.",
       "sha256": "b119e86489214b47"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#trigger_out_of_band_hook",
+      "tla": [
+        "WaitForWork",
+        "FinishOOBHook"
+      ],
+      "properties": [
+        "OOBExclusive",
+        "OOBCompletes",
+        "OOBWaiterWakes"
+      ],
+      "configs": [
+        "oob_hooks",
+        "combined_safety"
+      ],
+      "abstractions": "Models idle detection (@spawned == @waiting), mutex exclusivity during hook execution, and condvar broadcast on completion.",
+      "sha256": "108cebfddb6c5f2d"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#wait_while_out_of_band_running",
+      "tla": [
+        "WaitWhileOOB"
+      ],
+      "properties": [
+        "OOBExclusive",
+        "OOBWaiterWakes"
+      ],
+      "configs": [
+        "oob_hooks"
+      ],
+      "sha256": "5f4c843beb23861e"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#wait_until_not_full",
       "tla": [
         "WaitUntilNotFull"
+      ],
+      "properties": [
+        "AcceptLoopWakesWithRoom",
+        "AcceptLoopAdmitsIOThreads",
+        "ResizeSignalsNewRoom"
+      ],
+      "configs": [
+        "accept_loop_wakes",
+        "accept_loop_admits_io_threads",
+        "resize_io_wakeup"
       ],
       "sha256": "ffdf45afbb3ececd"
     },
@@ -61,6 +165,14 @@
       "tla": [
         "NotFull"
       ],
+      "properties": [
+        "AcceptLoopWakesWithRoom",
+        "AcceptLoopAdmitsIOThreads"
+      ],
+      "configs": [
+        "accept_loop_wakes",
+        "accept_loop_admits_io_threads"
+      ],
       "sha256": "827eeacb1e6f0707"
     },
     {
@@ -68,6 +180,16 @@
       "method": "ThreadPool#can_spawn_processor?",
       "tla": [
         "CanSpawnProcessor"
+      ],
+      "properties": [
+        "Accounting",
+        "BacklogHasWorker",
+        "ThreadsWithinLimit"
+      ],
+      "configs": [
+        "safety",
+        "queue_requests",
+        "resize_limits"
       ],
       "sha256": "ea8df0b3df07c1fd"
     },
@@ -77,6 +199,14 @@
       "tla": [
         "OverMaxProcessors"
       ],
+      "properties": [
+        "ResizeConverges",
+        "RetirementPreservesBacklog"
+      ],
+      "configs": [
+        "resize_limits",
+        "resize_zero_drain"
+      ],
       "sha256": "d68070b971d1dc16"
     },
     {
@@ -84,6 +214,15 @@
       "method": "ThreadPool#normal_processors_delta",
       "tla": [
         "NormalProcessorsDelta"
+      ],
+      "properties": [
+        "Accounting",
+        "ThreadsWithinLimit",
+        "ResizeConverges"
+      ],
+      "configs": [
+        "resize_limits",
+        "safety_min_threads"
       ],
       "sha256": "fad847e8dcc83ef0"
     },
@@ -93,13 +232,39 @@
       "tla": [
         "UpdateMinMax"
       ],
-      "sha256": "adc3adfcf46869df"
+      "properties": [
+        "ResizeConverges",
+        "ResizeSignalsNewRoom",
+        "BacklogHasWorker",
+        "RetirementPreservesBacklog"
+      ],
+      "configs": [
+        "resize_limits",
+        "resize_io_wakeup",
+        "resize_resume",
+        "resize_zero_drain"
+      ],
+      "sha256": "9cbe1c9c1b435a61"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#<<",
       "tla": [
-        "AcceptAndPush"
+        "AcceptAndPush",
+        "ReactorPush",
+        "KeepAliveRequeue"
+      ],
+      "properties": [
+        "WorkConserved",
+        "DispatchOnceInOrder",
+        "AllWorkStarts",
+        "ShutdownNoNewWork"
+      ],
+      "configs": [
+        "queue_requests",
+        "multi_producer",
+        "shutdown_drain",
+        "combined_safety"
       ],
       "sha256": "31d51221b46fab5f"
     },
@@ -109,25 +274,163 @@
       "tla": [
         "SpawnThreadIfNeeded"
       ],
-      "sha256": "cfe7e4e9466ef7b4"
+      "properties": [
+        "AcceptLoopAdmitsIOThreads",
+        "ShutdownCoversWorkers",
+        "GracefulReturnDrained",
+        "ForcedReturnNoLiveWorkers"
+      ],
+      "configs": [
+        "accept_loop_admits_io_threads",
+        "shutdown_io",
+        "shutdown_return",
+        "force_shutdown_io"
+      ],
+      "sha256": "3a82597c0823b2bd"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#trim",
       "tla": [
-        "Trim"
+        "Trim",
+        "ForceTrim"
+      ],
+      "properties": [
+        "Accounting",
+        "QueuedRequestStarts",
+        "AllWorkStarts"
+      ],
+      "configs": [
+        "trim_keeps_queue_moving",
+        "force_trim",
+        "combined_safety"
       ],
       "sha256": "4e7bcbfc0f45958e"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#reap",
+      "tla": [
+        "Reap"
+      ],
+      "properties": [
+        "Accounting",
+        "DeadThreadsReaped",
+        "RecoveryRestoresProgress",
+        "AcceptLoopWakesWithRoom"
+      ],
+      "configs": [
+        "death_reap_safety",
+        "death_reap_recovery",
+        "death_reap_wakeup",
+        "combined_safety"
+      ],
+      "sha256": "7d35d96421547a49"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#with_force_shutdown",
+      "tla": [
+        "EnterForceShutdown",
+        "ExitForceShutdown",
+        "ForceShutdownRaised"
+      ],
+      "properties": [
+        "Accounting",
+        "WorkConserved",
+        "ForcedReturnNoLiveWorkers",
+        "ShutdownCompletes"
+      ],
+      "configs": [
+        "force_shutdown",
+        "combined_safety"
+      ],
+      "sha256": "64fa058b0a80babc"
+    },
+    {
+      "file": "lib/puma/thread_pool.rb",
+      "method": "ThreadPool#shutdown",
+      "tla": [
+        "BeginShutdown",
+        "ShutdownTimeout",
+        "ShutdownGraceTimeout",
+        "ReturnFromShutdown"
+      ],
+      "properties": [
+        "ShutdownCoversWorkers",
+        "GracefulReturnDrained",
+        "ForcedReturnNoLiveWorkers",
+        "ShutdownCompletes",
+        "ShutdownNoNewWork",
+        "ShutdownNoNewWorkers"
+      ],
+      "configs": [
+        "shutdown_drain",
+        "shutdown_io",
+        "shutdown_return",
+        "force_shutdown",
+        "force_shutdown_io"
+      ],
+      "abstractions": "Actual timer durations and shutdown_debug backtrace dumps are abstracted as nondeterministic timeout transitions.",
+      "sha256": "bc30b76d64c97812"
     },
     {
       "file": "lib/puma/server.rb",
       "method": "Server#handle_servers",
       "contains": "unless shutting_down?",
       "tla": [
+        "WaitWhileOOB",
         "WaitUntilNotFull",
         "AcceptAndPush"
       ],
+      "properties": [
+        "AcceptLoopWakesWithRoom",
+        "AcceptLoopAdmitsIOThreads",
+        "OOBWaiterWakes"
+      ],
+      "configs": [
+        "accept_loop_wakes",
+        "accept_loop_admits_io_threads",
+        "oob_hooks"
+      ],
+      "abstractions": "HTTP parsing, socket accept, and idle timeout are excluded.",
       "sha256": "2e020aeb683b01e3"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#hand_to_thread_pool",
+      "tla": [
+        "ReactorPush"
+      ],
+      "properties": [
+        "WorkConserved",
+        "DispatchOnceInOrder",
+        "AllWorkStarts"
+      ],
+      "configs": [
+        "multi_producer",
+        "combined_safety"
+      ],
+      "sha256": "835201c6c7d3b0b4"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#process_client",
+      "contains": "if @thread_pool.waiting > 0",
+      "tla": [
+        "KeepAliveRequeue"
+      ],
+      "properties": [
+        "WorkConserved",
+        "DispatchOnceInOrder",
+        "AllWorkStarts"
+      ],
+      "configs": [
+        "multi_producer",
+        "combined_safety"
+      ],
+      "abstractions": "Models the keep-alive requeue branch when waiting == 0; HTTP parsing and socket I/O are excluded.",
+      "sha256": "5749738ac4943d5f"
     }
   ],
   "complete_files": [
@@ -137,7 +440,7 @@
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ProcessorThread#initialize",
-      "reason": "sets the IO flag to false, as Init does"
+      "reason": "sets the IO flag to false, as Init and spawn transitions do"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -147,32 +450,32 @@
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ProcessorThread#alive?",
-      "reason": "thread delegation"
+      "reason": "thread delegation; modeled as pc[t] /= 'dead'"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ProcessorThread#join",
-      "reason": "thread delegation"
+      "reason": "thread delegation; modeled by joining set in shutdown"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ProcessorThread#kill",
-      "reason": "thread delegation"
+      "reason": "thread delegation; modeled by ShutdownGraceTimeout and Reap"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ProcessorThread#[]",
-      "reason": "thread delegation"
+      "reason": "thread delegation; modeled by forceState.interruptible[t]"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ProcessorThread#raise",
-      "reason": "thread delegation"
+      "reason": "thread delegation; modeled by ShutdownTimeout setting forceState.raised[t]"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#stats",
-      "reason": "read-only"
+      "reason": "read-only statistics"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -202,37 +505,22 @@
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#trigger_before_thread_start_hooks",
-      "reason": "user hooks"
+      "reason": "user hooks excluded from concurrency model"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#trigger_before_thread_exit_hooks",
-      "reason": "user hooks"
-    },
-    {
-      "file": "lib/puma/thread_pool.rb",
-      "method": "ThreadPool#trigger_out_of_band_hook",
-      "reason": "out-of-band hooks are not modeled"
-    },
-    {
-      "file": "lib/puma/thread_pool.rb",
-      "method": "ThreadPool#wait_while_out_of_band_running",
-      "reason": "out-of-band hooks are not modeled"
+      "reason": "user hooks excluded from concurrency model"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#with_mutex",
-      "reason": "every action is atomic under the mutex"
-    },
-    {
-      "file": "lib/puma/thread_pool.rb",
-      "method": "ThreadPool#reap",
-      "reason": "dead threads are not modeled"
+      "reason": "every pool action is atomic under the mutex"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "Automaton#initialize",
-      "reason": "timer for trim and reap; Trim can happen at any time"
+      "reason": "timer for trim and reap; Trim and Reap can happen at any time"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -242,7 +530,7 @@
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "Automaton#stop",
-      "reason": "timer for trim and reap"
+      "reason": "timer stop modeled by Running guard on Trim and Reap"
     },
     {
       "file": "lib/puma/thread_pool.rb",
@@ -252,22 +540,12 @@
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#auto_reap!",
-      "reason": "dead threads are not modeled"
-    },
-    {
-      "file": "lib/puma/thread_pool.rb",
-      "method": "ThreadPool#with_force_shutdown",
-      "reason": "shutdown is not modeled"
-    },
-    {
-      "file": "lib/puma/thread_pool.rb",
-      "method": "ThreadPool#shutdown",
-      "reason": "shutdown is not modeled"
+      "reason": "starts the Reap timer"
     },
     {
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#shutdown_debug",
-      "reason": "shutdown is not modeled"
+      "reason": "diagnostic backtrace output only"
     }
   ]
 }

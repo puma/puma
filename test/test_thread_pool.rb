@@ -911,4 +911,137 @@ class TestThreadPool < PumaTest
     release.close
     pool.shutdown(1)
   end
+
+  def test_spawn_thread_if_needed_ignored_during_shutdown
+    w1_started = Queue.new
+    allow_w1_mark_io = Queue.new
+    w1_marked = Queue.new
+    allow_w1_finish = Queue.new
+    w2_started = Queue.new
+    allow_w2_finish = Queue.new
+    w3_thread = nil
+
+    pool = new_pool(1, 2, max_io_threads: 1) do |processor, work|
+      case work
+      when :w1
+        w1_started << true
+        allow_w1_mark_io.pop
+        processor.mark_as_io_thread!
+        w1_marked << true
+        allow_w1_finish.pop
+      when :w2
+        w2_started << true
+        allow_w2_finish.pop
+      when :w3
+        w3_thread = Thread.current
+      end
+    end
+
+    pool << :w1
+    w1_started.pop
+    pool << :w2
+    w2_started.pop
+    pool << :w3
+
+    shutdown_thread = Thread.new { pool.shutdown(-1) }
+    Timeout.timeout(1) do
+      sleep 0.005 until pool.with_mutex { pool.instance_variable_get(:@shutdown) } && shutdown_thread.status == "sleep"
+    end
+
+    allow_w1_mark_io << true
+    w1_marked.pop
+    spawned_after_mark = pool.spawned
+
+    allow_w2_finish << true
+    allow_w1_finish << true
+
+    assert shutdown_thread.join(2), "graceful shutdown should complete"
+    assert_equal 2, spawned_after_mark, "spawn_thread_if_needed must not spawn a new thread during shutdown"
+    assert_equal 0, pool.backlog
+    assert_equal 0, pool.spawned
+    refute_predicate w3_thread, :alive? if w3_thread
+  ensure
+    allow_w1_mark_io.close
+    allow_w1_finish.close
+    allow_w2_finish.close
+    shutdown_thread&.join(1)
+    w3_thread&.kill
+  end
+
+  def test_update_min_max_spawns_for_queued_work_after_resize_from_zero
+    done = Queue.new
+    pool = new_pool(0, 1) { |_, work| done << work }
+
+    pool.update_min_max(0, 0)
+    pool << :queued_while_zero
+    assert_equal 0, pool.spawned
+    assert_equal 1, pool.backlog
+
+    pool.update_min_max(0, 1)
+
+    result = Timeout.timeout(1) { done.pop }
+    assert_equal :queued_while_zero, result
+    pool.shutdown(-1)
+    assert_equal 0, pool.backlog
+  ensure
+    pool&.shutdown(1)
+  end
+
+  def test_reap_spawns_worker_for_queued_work
+    started = Queue.new
+    allow_die = Queue.new
+    done = Queue.new
+
+    pool = new_pool(1, 1) do |_, work|
+      if work == :die
+        started << Thread.current
+        allow_die.pop
+        Thread.current.kill
+      else
+        done << work
+      end
+    end
+
+    pool << :die
+    dying_thread = started.pop
+    pool << :queued
+    allow_die << true
+    assert dying_thread.join(1)
+
+    pool.reap
+
+    assert_equal :queued, Timeout.timeout(1) { done.pop }
+    assert_equal 0, pool.backlog
+  ensure
+    allow_die.close
+    pool&.shutdown(1)
+  end
+
+  def test_reap_wakes_wait_until_not_full
+    started = Queue.new
+    allow_die = Queue.new
+
+    pool = new_pool(1, 1) do
+      started << Thread.current
+      allow_die.pop
+      Thread.current.kill
+    end
+
+    pool << :die
+    dying_thread = started.pop
+
+    gate = Thread.new { pool.wait_until_not_full }
+    assert_nil gate.join(0.1), "pool should be full while worker is busy"
+
+    allow_die << true
+    assert dying_thread.join(1)
+
+    pool.reap
+
+    assert gate.join(1), "reap should wake wait_until_not_full after freeing capacity"
+  ensure
+    gate&.kill
+    allow_die.close
+    pool&.shutdown(1)
+  end
 end

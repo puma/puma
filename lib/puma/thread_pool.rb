@@ -422,6 +422,8 @@ module Puma
         max_trims = [@spawned - @min, 0].max
         @trim_requested = max_trims if @trim_requested > max_trims
 
+        spawn_thread if @waiting < @todo.size && can_spawn_processor?
+
         @not_empty.broadcast if over_max_processors?
         @not_full.broadcast if not_full?
       end
@@ -449,6 +451,8 @@ module Puma
 
     def spawn_thread_if_needed # :nodoc:
       with_mutex do
+        return if @shutdown
+
         if @waiting < @todo.size and can_spawn_processor?
           spawn_thread
         end
@@ -479,6 +483,11 @@ module Puma
         dead_processors.each do |processor|
           processor.kill
           @spawned -= 1
+        end
+
+        if !@shutdown && dead_processors.any?
+          spawn_thread if @waiting < @todo.size && can_spawn_processor?
+          @not_full.broadcast
         end
       end
     end
