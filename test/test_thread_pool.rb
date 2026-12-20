@@ -986,4 +986,62 @@ class TestThreadPool < PumaTest
   ensure
     pool&.shutdown(1)
   end
+
+  def test_reap_spawns_worker_for_queued_work
+    started = Queue.new
+    allow_die = Queue.new
+    done = Queue.new
+
+    pool = new_pool(1, 1) do |_, work|
+      if work == :die
+        started << Thread.current
+        allow_die.pop
+        Thread.current.kill
+      else
+        done << work
+      end
+    end
+
+    pool << :die
+    dying_thread = started.pop
+    pool << :queued
+    allow_die << true
+    assert dying_thread.join(1)
+
+    pool.reap
+
+    assert_equal :queued, Timeout.timeout(1) { done.pop }
+    assert_equal 0, pool.backlog
+  ensure
+    allow_die.close
+    pool&.shutdown(1)
+  end
+
+  def test_reap_wakes_wait_until_not_full
+    started = Queue.new
+    allow_die = Queue.new
+
+    pool = new_pool(1, 1) do
+      started << Thread.current
+      allow_die.pop
+      Thread.current.kill
+    end
+
+    pool << :die
+    dying_thread = started.pop
+
+    gate = Thread.new { pool.wait_until_not_full }
+    assert_nil gate.join(0.1), "pool should be full while worker is busy"
+
+    allow_die << true
+    assert dying_thread.join(1)
+
+    pool.reap
+
+    assert gate.join(1), "reap should wake wait_until_not_full after freeing capacity"
+  ensure
+    gate&.kill
+    allow_die.close
+    pool&.shutdown(1)
+  end
 end

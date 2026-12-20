@@ -325,7 +325,7 @@
         "death_reap_wakeup",
         "combined_safety"
       ],
-      "sha256": "603c7855891d138c"
+      "sha256": "7d35d96421547a49"
     },
     {
       "file": "lib/puma/thread_pool.rb",

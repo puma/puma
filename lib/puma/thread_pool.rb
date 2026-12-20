@@ -484,6 +484,11 @@ module Puma
           processor.kill
           @spawned -= 1
         end
+
+        if !@shutdown && dead_processors.any?
+          spawn_thread if @waiting < @todo.size && can_spawn_processor?
+          @not_full.broadcast
+        end
       end
     end
 

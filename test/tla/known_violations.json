@@ -1,10 +1,1 @@
-{
-  "death_reap_recovery": {
-    "property": "RecoveryRestoresProgress",
-    "note": "reap removes dead workers without spawning a replacement for queued backlog"
-  },
-  "death_reap_wakeup": {
-    "property": "AcceptLoopWakesWithRoom",
-    "note": "reap frees capacity without signaling @not_full to wake wait_until_not_full"
-  }
-}
+{}

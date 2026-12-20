@@ -444,13 +444,22 @@ Reap ==
   /\ ~oob.running
   /\ (registered \cap Dead) # {}
   /\ LET dead == registered \cap Dead
-     IN /\ registered' = registered \ dead
-        /\ spawned' = spawned - Cardinality(dead)
-        /\ pc' = [t \in Tid |-> IF t \in dead THEN "none" ELSE pc[t]]
-        /\ io' = [t \in Tid |-> IF t \in dead THEN FALSE ELSE io[t]]
-  /\ UNCHANGED <<todo, waiting, trimRequested, min, max, acceptLoop,
-                 probe, probePos, phase, joining, initState, forceState,
-                 oob, jobs>>
+         reg1 == registered \ dead
+         sp1 == spawned - Cardinality(dead)
+         pc1 == [t \in Tid |-> IF t \in dead THEN "none" ELSE pc[t]]
+         io1 == [t \in Tid |-> IF t \in dead THEN FALSE ELSE io[t]]
+         c1 == Cardinality({t \in reg1 : io1[t]})
+         extra1 == IF c1 > MaxIOThreads THEN c1 - MaxIOThreads ELSE 0
+         canSpawn == (sp1 - c1) - (max - extra1) < 0
+         spawn == waiting < todo /\ canSpawn
+         n == CHOOSE t \in {u \in Tid : pc1[u] = "none"} : TRUE
+     IN /\ registered' = IF spawn THEN reg1 \cup {n} ELSE reg1
+        /\ spawned' = IF spawn THEN sp1 + 1 ELSE sp1
+        /\ pc' = IF spawn THEN [pc1 EXCEPT ![n] = "start"] ELSE pc1
+        /\ io' = IF spawn THEN [io1 EXCEPT ![n] = FALSE] ELSE io1
+  /\ SignalNotFull
+  /\ UNCHANGED <<todo, waiting, trimRequested, min, max,
+                 probe, probePos, joining, forceState, oob, jobs>>
 
 \* ThreadPool#with_force_shutdown entry and exit.
 EnterForceShutdown(t) ==
