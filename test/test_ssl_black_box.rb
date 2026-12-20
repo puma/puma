@@ -369,6 +369,23 @@ class TestSSLProtocolAndBodies < PumaTest
     assert_includes raw, "\r\n\r\n/three"
   end
 
+  def test_pipelined_request_after_a_separate_tls_body_read
+    app = lambda do |env|
+      body = env["REQUEST_METHOD"] == "POST" ? env["rack.input"].read : env["PATH_INFO"]
+      [200, { "content-type" => "text/plain" }, [body]]
+    end
+    start_ssl_server(app: app)
+
+    skt = new_socket(host: HOST4, ctx: new_ctx)
+    skt << "POST /first HTTP/1.1\r\nHost: test.com\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n"
+    assert_equal "HTTP/1.1 100 Continue", skt.read_response(timeout: 5).status
+
+    skt << "helloGET /second HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    raw = skt.read_all(timeout: 5)
+    assert_includes raw, "\r\n\r\nhelloHTTP/1.1 200 OK"
+    assert raw.end_with?("\r\n\r\n/second")
+  end
+
   def test_keep_alive_multiple_requests_preserve_https_env_and_peercert
     app = lambda do |env|
       cert = env["puma.peercert"]
