@@ -967,4 +967,23 @@ class TestThreadPool < PumaTest
     shutdown_thread&.join(1)
     w3_thread&.kill
   end
+
+  def test_update_min_max_spawns_for_queued_work_after_resize_from_zero
+    done = Queue.new
+    pool = new_pool(0, 1) { |_, work| done << work }
+
+    pool.update_min_max(0, 0)
+    pool << :queued_while_zero
+    assert_equal 0, pool.spawned
+    assert_equal 1, pool.backlog
+
+    pool.update_min_max(0, 1)
+
+    result = Timeout.timeout(1) { done.pop }
+    assert_equal :queued_while_zero, result
+    pool.shutdown(-1)
+    assert_equal 0, pool.backlog
+  ensure
+    pool&.shutdown(1)
+  end
 end

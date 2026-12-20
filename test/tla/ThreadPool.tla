@@ -396,15 +396,29 @@ UpdateMinMax(lo, m) ==
   /\ min' = lo
   /\ max' = m
   /\ LET maxTrims == IF spawned > lo THEN spawned - lo ELSE 0
-     IN trimRequested' = IF Running /\ trimRequested > maxTrims
-                            THEN maxTrims ELSE trimRequested
-  /\ pc' = IF Running /\ NormalProcessorsDelta(io, spawned, m) > 0
-             THEN [t \in Tid |-> IF pc[t] = "idle" THEN "woken" ELSE pc[t]]
-             ELSE pc
-  /\ acceptLoop' = IF Running /\ NotFull(m) /\ acceptLoop = "sleeping"
-                     THEN "checking" ELSE acceptLoop
-  /\ UNCHANGED <<registered, io, todo, spawned, waiting, probe, probePos,
-                 phase, joining, initState, forceState, oob, jobs>>
+         tr1 == IF Running /\ trimRequested > maxTrims THEN maxTrims ELSE trimRequested
+         spawn == Running /\ waiting < todo /\ NormalProcessorsDelta(io, spawned, m) < 0
+         n == NewId
+         sp1 == IF spawn THEN spawned + 1 ELSE spawned
+         reg1 == IF spawn THEN registered \cup {n} ELSE registered
+         io1 == IF spawn THEN [io EXCEPT ![n] = FALSE] ELSE io
+         pc1 == IF spawn THEN [pc EXCEPT ![n] = "start"] ELSE pc
+         c1 == Cardinality({t \in reg1 : io1[t]})
+         extra1 == IF c1 > MaxIOThreads THEN c1 - MaxIOThreads ELSE 0
+         overMax == (sp1 - c1) - (m - extra1) > 0
+         ioAllow1 == IF c1 < MaxIOThreads THEN c1 ELSE MaxIOThreads
+         notFull1 == (sp1 - waiting + todo) < m + ioAllow1
+     IN /\ trimRequested' = tr1
+        /\ spawned' = sp1
+        /\ registered' = reg1
+        /\ io' = io1
+        /\ pc' = IF Running /\ overMax
+                   THEN [t \in Tid |-> IF pc1[t] = "idle" THEN "woken" ELSE pc1[t]]
+                   ELSE pc1
+        /\ acceptLoop' = IF Running /\ notFull1 /\ acceptLoop = "sleeping"
+                           THEN "checking" ELSE acceptLoop
+  /\ UNCHANGED <<todo, waiting, probe, probePos, phase, joining,
+                 initState, forceState, oob, jobs>>
 
 \* Unexpected worker death (idle, processing, or IO-marked).
 \* Dead thread remains in @processors and @spawned until reap or shutdown.

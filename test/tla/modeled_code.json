@@ -244,7 +244,7 @@
         "resize_resume",
         "resize_zero_drain"
       ],
-      "sha256": "adc3adfcf46869df"
+      "sha256": "9cbe1c9c1b435a61"
     },
     {
       "file": "lib/puma/thread_pool.rb",

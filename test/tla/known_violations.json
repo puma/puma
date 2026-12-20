@@ -6,9 +6,5 @@
   "death_reap_wakeup": {
     "property": "AcceptLoopWakesWithRoom",
     "note": "reap frees capacity without signaling @not_full to wake wait_until_not_full"
-  },
-  "resize_resume": {
-    "property": "BacklogHasWorker",
-    "note": "update_min_max raising max from 0 with queued work does not spawn a worker"
   }
 }

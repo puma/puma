@@ -20,8 +20,8 @@ MUTATIONS = [
     name: "drop_resize_not_full_signal",
     config: "resize_io_wakeup",
     expected: "ResizeSignalsNewRoom",
-    find: "  /\\ acceptLoop' = IF Running /\\ NotFull(m) /\\ acceptLoop = \"sleeping\"\n                     THEN \"checking\" ELSE acceptLoop",
-    replace: "  /\\ UNCHANGED acceptLoop"
+    find: "        /\\ acceptLoop' = IF Running /\\ notFull1 /\\ acceptLoop = \"sleeping\"\n                           THEN \"checking\" ELSE acceptLoop",
+    replace: "        /\\ UNCHANGED acceptLoop"
   },
   {
     name: "drop_last_worker_drain_guard",
