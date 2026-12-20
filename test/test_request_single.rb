@@ -1148,6 +1148,29 @@ class TestRequestPeerip < TestRequestBase
     assert_equal "10.1.2.3", @client.env["REMOTE_ADDR"]
   end
 
+  def test_remote_addr_header_empty_and_separator_only_fall_back_to_socket
+    peer_addr = -> () { ["AF_INET", 80, "10.1.2.3", "10.1.2.3"] }
+
+    ["", ",", " , "].each do |val|
+      create_client("GET / HTTP/1.1\r\nHost: test.com\r\nX-Remote-IP: #{val}\r\n\r\n", peer_addr: peer_addr) { |client|
+        client.remote_addr_header = "HTTP_X_REMOTE_IP"
+      }
+
+      assert_equal "10.1.2.3", @client.peerip, "expected socket peerip for #{val.inspect}"
+      assert_equal "10.1.2.3", @client.env["REMOTE_ADDR"], "expected socket REMOTE_ADDR for #{val.inspect}"
+    end
+  end
+
+  def test_remote_addr_header_leading_comma_skips_empty_fields
+    peer_addr = -> () { ["AF_INET", 80, "10.1.2.3", "10.1.2.3"] }
+    create_client("GET / HTTP/1.1\r\nHost: test.com\r\nX-Remote-IP: , 203.0.113.7\r\n\r\n", peer_addr: peer_addr) { |client|
+      client.remote_addr_header = "HTTP_X_REMOTE_IP"
+    }
+
+    assert_equal "203.0.113.7", @client.peerip
+    assert_equal "203.0.113.7", @client.env["REMOTE_ADDR"]
+  end
+
   def test_peerip_preserves_plain_ipv4
     create_client("GET / HTTP/1.1\r\nHost: test.com\r\n\r\n")
 

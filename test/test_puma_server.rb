@@ -3200,13 +3200,26 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [env['REMOTE_ADDR']]]
     end
 
-    body = send_http_read_resp_body "GET / HTTP/1.1\r\nHost: test.com\r\nX-Remote-IP: 1.2.3.4\r\n\r\n"
-    assert_equal '1.2.3.4', body
+    body = send_http_read_resp_body "GET / HTTP/1.1\r\nHost: test.com\r\nX-Remote-IP: 203.0.113.7\r\n\r\n"
+    assert_equal '203.0.113.7', body
 
-    # TODO: it would be great to test a connection from a non-localhost IP, but we can't really do that. For
-    # now, at least test that it doesn't return garbage.
+    body = send_http_read_resp_body "GET / HTTP/1.1\r\nHost: test.com\r\nX-Remote-IP: 203.0.113.7, 198.51.100.1\r\n\r\n"
+    assert_equal '203.0.113.7', body
+
     body = send_http_read_resp_body "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
     assert_equal @host, body
+
+    # Empty or separator-only header values fall back to the socket address without 500
+    ['', ',', ' , '].each do |val|
+      response = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nX-Remote-IP: #{val}\r\n\r\n"
+      assert_equal 'HTTP/1.1 200 OK', response.status, "expected 200 for #{val.inspect}"
+      assert_equal @host, response.body, "expected socket peerip for #{val.inspect}"
+    end
+
+    # Leading-comma header values skip empty fields and take the first non-empty token
+    response = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nX-Remote-IP: , 203.0.113.7\r\n\r\n"
+    assert_equal 'HTTP/1.1 200 OK', response.status
+    assert_equal '203.0.113.7', response.body
   end
 
   def test_request_line_key_named_headers_do_not_change_request_line_env
