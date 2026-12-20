@@ -5,12 +5,17 @@ gemspec
 gem "rake-compiler"
 
 gem "json", "~> 2.18"
-gem "nio4r", "~> 2.7"
 gem "minitest", ">= 5.26"
 gem "minitest-retry"
 gem "minitest-proveit"
 gem "minitest-stub-const"
 gem "concurrent-ruby", "~> 1.3"
+
+if RUBY_ENGINE == "jruby"
+  gem "nio4r", github: "socketry/nio4r", ref: "1159e068a8ba8e53864cba8d40405257275dd712"
+else
+  gem "nio4r", "~> 2.7"
+end
 
 if ENV['PUMA_CI_RACK']&.strip == 'rack2'
   gem "rack"  , "~> 2.2"

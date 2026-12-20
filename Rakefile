@@ -45,12 +45,19 @@ if !Puma.jruby?
     CLEAN.include "tmp"
   end
 else
+  nio4r = Gem.loaded_specs.fetch("nio4r").full_gem_path
+  Rake::JavaExtensionTask.new("nio4r_ext") do |ext|
+    ext.ext_dir = File.join(nio4r, "ext/nio4r")
+    ext.lib_dir = File.join(nio4r, "lib")
+    ext.release = '8'
+  end
+
   # Java (JRuby)
   # ::Rake::JavaExtensionTask.source_files supplies the list of files to
   # compile.  At present, it only works with a glob prefixed with @ext_dir.
   # override it so we can select the files
-  class ::Rake::JavaExtensionTask
-    def source_files
+  Rake::JavaExtensionTask.new("puma_http11", gemspec) do |ext|
+    def ext.source_files
       if ENV["PUMA_DISABLE_SSL"]
         # uses no_ssl/PumaHttp11Service.java, removes MiniSSL.java
         FileList[
@@ -69,9 +76,7 @@ else
         ]
       end
     end
-  end
 
-  Rake::JavaExtensionTask.new("puma_http11", gemspec) do |ext|
     ext.lib_dir = "lib/puma"
     ext.release = '8'
     ext.java_compiling do |spec|
@@ -84,7 +89,7 @@ require_relative "test/categories"
 
 # tests require extension be compiled, but depend on the platform
 if Puma.jruby?
-  test_prereq = :java
+  test_prereq = [:java, "compile:nio4r_ext"]
 else
   task :compile_for_test do
     original_makeflags = ENV["MAKEFLAGS"]
