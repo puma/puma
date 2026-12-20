@@ -208,14 +208,43 @@ class TestPersistent < PumaTest
     assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello", response
   end
 
-  def test_app_transfer_encoding_chunked_suppresses_content_length
+  def test_app_transfer_encoding_chunked_with_content_length_stripped_te_first
     @headers = { 'Transfer-Encoding' => 'chunked', 'Content-Length' => '5' }
-    @body = ["5\r\nhello\r\n0\r\n\r\n"]
+    @body = ["hello"]
 
-    response = send_http_read_response @valid_request
+    socket = send_http @valid_request
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello", socket.read_response
 
-    assert_equal "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n" \
-      "5\r\nhello\r\n0\r\n\r\n", response
+    @headers = {}
+    @body = ["after"]
+    socket << @valid_request
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nafter", socket.read_response
+  end
+
+  def test_app_transfer_encoding_chunked_with_content_length_stripped_cl_first
+    @headers = { 'Content-Length' => '5', 'Transfer-Encoding' => 'chunked' }
+    @body = ["hello"]
+
+    socket = send_http @valid_request
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello", socket.read_response
+
+    @headers = {}
+    @body = ["after"]
+    socket << @valid_request
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nafter", socket.read_response
+  end
+
+  def test_app_malformed_content_length_ignored_on_keepalive
+    @headers = { 'Content-Length' => '2abc' }
+    @body = ["hello"]
+
+    socket = send_http @valid_request
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello", socket.read_response
+
+    @headers = {}
+    @body = ["after"]
+    socket << @valid_request
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nafter", socket.read_response
   end
 
   def test_two_requests_in_one_chunk

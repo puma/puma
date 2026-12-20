@@ -211,6 +211,24 @@ class TestResponseHeader < PumaTest
     assert data.end_with?("\r\n\r\nhello")
   end
 
+  def test_malformed_content_length_header_ignored
+    ["2abc", "-5", "+5", "", ["2abc"], -1].each do |bad_cl|
+      app = ->(_env) { [200, { 'content-type' => 'text/plain', 'content-length' => bad_cl }, ['hello']] }
+
+      @server.app = app
+      unless @port
+        @port = (@server.add_tcp_listener @host, 0).addr[1]
+        @server.run
+      end
+
+      data = send_http_and_read "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+      assert_includes data, "HTTP/1.1 200 OK\r\n", "failed for #{bad_cl.inspect}"
+      assert_includes data, "content-length: 5\r\n", "failed for #{bad_cl.inspect}"
+      assert data.end_with?("\r\n\r\nhello"), "failed for #{bad_cl.inspect}"
+    end
+  end
+
   def test_205_response_forces_zero_content_length_and_no_body
     app = ->(_env) { [205, { 'content-length' => '5' }, ['hello']] }
 
