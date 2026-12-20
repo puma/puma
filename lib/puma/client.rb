@@ -48,8 +48,7 @@ module Puma
 
     include ClientEnv
 
-    # this tests all values but the last, which must be chunked
-    ALLOWED_TRANSFER_ENCODING = %w[compress deflate gzip].freeze
+    COMPRESSION_TRANSFER_CODINGS = %w[compress deflate gzip].freeze
 
     # chunked body validation (RFC 9112 §7.1, §7.1.1)
     CHUNK_SIZE_VALID = /\A\h{1,15}\z/.freeze
@@ -588,17 +587,14 @@ module Puma
         end
 
         if te_ary.length > 1
-          te_count = te_ary.count CHUNKED
-          te_valid = te_ary[0..-2].all? { |e| ALLOWED_TRANSFER_ENCODING.include? e }
-          if te_count > 1
-            raise HttpParserError   , "#{TE_ERR_MSG}, multiple chunked: '#{te}'"
+          if te_ary.count(CHUNKED) > 1
+            raise HttpParserError, "#{TE_ERR_MSG}, multiple chunked: '#{te}'"
           elsif te_ary.last != CHUNKED
-            raise HttpParserError   , "#{TE_ERR_MSG}, last value must be chunked: '#{te}'"
-          elsif !te_valid
-            raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
+            raise HttpParserError, "#{TE_ERR_MSG}, last value must be chunked: '#{te}'"
           end
+          raise HttpParserError501, "#{TE_ERR_MSG}, unsupported value: '#{te}'"
         elsif te_ary[0] != CHUNKED
-          if ALLOWED_TRANSFER_ENCODING.include? te_ary[0]
+          if COMPRESSION_TRANSFER_CODINGS.include? te_ary[0]
             raise HttpParserError   , "#{TE_ERR_MSG}, single value must be chunked: '#{te}'"
           else
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"

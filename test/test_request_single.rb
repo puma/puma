@@ -887,15 +887,12 @@ class TestRequestTransferEncodingInvalid < TestRequestBase
   end
 
   def test_invalid_multiple
-    te = [
-      'Transfer-Encoding: x_gzip',
-      'Transfer-Encoding: gzip',
-      'Transfer-Encoding: chunked'
-    ].join "\r\n"
-
-    assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{CHUNKED}",
-      "Invalid Transfer-Encoding, unknown value: 'x_gzip, gzip, chunked'",
-      err: Puma::HttpParserError501
+    [%w[x_gzip gzip chunked], %w[gzip chunked], %w[deflate chunked], %w[compress chunked]].each do |codings|
+      te = codings.map { |coding| "Transfer-Encoding: #{coding}" }.join "\r\n"
+      assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{CHUNKED}",
+        "Invalid Transfer-Encoding, unsupported value: '#{codings.join(', ')}'",
+        err: Puma::HttpParserError501
+    end
   end
 
   def test_single_not_chunked

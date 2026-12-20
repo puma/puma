@@ -1610,7 +1610,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    response = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: gzip,chunked\r\n\r\n1\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
+    response = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
 
     assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
     assert_equal "hello", body
@@ -1626,7 +1626,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    response = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: gzip,chunked\r\n\r\n1\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
+    response = send_http_read_response "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
 
     assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
     assert_equal StringIO, body_class
@@ -1674,7 +1674,7 @@ class TestPumaServer < PumaServerTestBase
     request_body = "a" * (Puma::Const::MAX_BODY + 1)
     chunks = request_body.scan(/.{1,#{Puma::Const::MAX_BODY / 2 + 1}}/m)
     encoded = chunks.map { |c| "#{c.bytesize.to_s(16)}\r\n#{c}\r\n" }.join
-    chunked_req = "GET / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: gzip,chunked\r\n\r\n#{encoded}0\r\n\r\n"
+    chunked_req = "GET / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n#{encoded}0\r\n\r\n"
 
     skt = send_http chunked_req
 
