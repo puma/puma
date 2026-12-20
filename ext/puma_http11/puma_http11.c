@@ -168,6 +168,10 @@ static void init_snake_upcase_table(void)
     if (i >= '0' && i <= '9') {
       flags |= 4;
     }
+    if (i == '!' || i == '$' || i == '&' || i == '\'' || i == '(' || i == ')' ||
+        i == '*' || i == '+' || i == ',' || i == ';' || i == '=') {
+      flags |= 8;
+    }
     host_char_table[i] = flags;
   }
 }
@@ -274,8 +278,7 @@ static int validate_ip_literal(const char *s, size_t len)
   while (i < len && (host_char_table[(unsigned char)s[i]] & 2)) i++;
   if (i == 1 || i >= len || s[i++] != '.' || i == len) return 0;
   for (; i < len; i++) {
-    if (!(host_char_table[(unsigned char)s[i]] & 1) &&
-        (!s[i] || !strchr("!$&'()*+,;=:", s[i]))) return 0;
+    if (!(host_char_table[(unsigned char)s[i]] & (1 | 8)) && s[i] != ':') return 0;
   }
   return 1;
 }
@@ -295,7 +298,7 @@ static void validate_host(const char *s, size_t len)
   } else {
     while (i < len && s[i] != ':') {
       unsigned char c = (unsigned char)s[i];
-      if (host_char_table[c] & 1) {
+      if (host_char_table[c] & (1 | 8)) {
         i++;
       } else if (c == '%' && i + 2 < len &&
                  (host_char_table[(unsigned char)s[i + 1]] & 2) &&
@@ -304,9 +307,6 @@ static void validate_host(const char *s, size_t len)
       } else {
         rb_raise(eHttpParserError, "Invalid Host header");
       }
-    }
-    if (i == 0) {
-      rb_raise(eHttpParserError, "Invalid Host header");
     }
   }
   if (i < len) {
