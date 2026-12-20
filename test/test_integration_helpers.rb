@@ -139,7 +139,13 @@ class TestIntegrationHelpers < PumaTest
 
   def test_shutdown_drains_output_and_returns_exit_status
     skip_unless :fork
-    script = "STDOUT.sync = true; Signal.trap('TERM') { STDOUT.write('x' * 262144); exit }; puts 'ready'; sleep 60"
+    script = <<~'RUBY'
+      STDOUT.sync = true
+      at_exit { STDOUT.write('x' * 262144) }
+      Signal.trap('TERM') { exit }
+      puts 'ready'
+      sleep 60
+    RUBY
     child = IO.popen([Gem.ruby, '-e', script], pgroup: true)
     assert child.wait_readable(5), 'child did not start'
     assert_equal "ready\n", child.gets
