@@ -849,6 +849,17 @@ class TestSSLHijack < PumaTest
     assert_includes resp.status, "200"
     assert_equal "streamed-hijack", resp.body
   end
+
+  def test_streaming_body_chained_append_over_ssl
+    app = ->(_env) { [200, { "content-type" => "text/plain" }, ->(io) { io << "hello" << " world"; io.close }] }
+    start_ssl_server(app: app)
+
+    skt = send_http(GET_11, host: HOST4, ctx: new_ctx)
+    raw = Timeout.timeout(5) { skt.read }
+    headers, body = raw.split("\r\n\r\n", 2)
+    assert_includes headers, "200 OK"
+    assert_equal "hello world", body
+  end
 end if ::Puma::HAS_SSL
 
 class TestSSLConfigAndErrors < PumaTest
