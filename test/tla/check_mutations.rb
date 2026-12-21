@@ -3,7 +3,7 @@
 require "open3"
 require "tmpdir"
 
-SPEC = File.join(__dir__, "ThreadPool.tla")
+DEFAULT_SPEC = "ThreadPool.tla"
 MODELS_DIR = File.join(__dir__, "models")
 CHECKER = ENV.fetch("TLA_CHECKER", "tla-rs")
 VIOLATION_STATUSES = [12, 13].freeze
@@ -64,6 +64,22 @@ MUTATIONS = [
     expected: "ShutdownCompletes",
     find: "  /\\ \"ForceShutdown\" \\in Features\n  /\\ phase = \"forcing\"\n  /\\ joining # {}",
     replace: "  /\\ FALSE"
+  },
+  {
+    name: "drop_keepalive_requeue_shutdown_guard",
+    spec: "ClientLifecycle.tla",
+    config: "client_ownership_shutdown",
+    expected: "NoPushAfterPoolShutdown",
+    find: "     IN IF ~ShuttingDown\n          THEN IF poolShutdown",
+    replace: "     IN IF TRUE\n          THEN IF poolShutdown"
+  },
+  {
+    name: "skip_reactor_shutdown_before_pool_shutdown",
+    spec: "ClientLifecycle.tla",
+    config: "client_ownership_shutdown",
+    expected: "NoClientLeakOnShutdown",
+    find: "BeginPoolShutdown ==\n  /\\ acceptPC = \"shutting_down_reactor\"\n  /\\ reactorPC = \"stopped\"",
+    replace: "BeginPoolShutdown ==\n  /\\ acceptPC = \"shutting_down_reactor\""
   }
 ].freeze
 
@@ -77,19 +93,20 @@ def command(cfg, spec_path)
   end
 end
 
-source = File.read(SPEC)
 failures = []
 
 Dir.mktmpdir("tla-mutations") do |dir|
   MUTATIONS.each do |mut|
+    spec_name = mut.fetch(:spec, DEFAULT_SPEC)
+    source = File.read(File.join(__dir__, spec_name))
     unless source.include?(mut[:find])
-      failures << "#{mut[:name]}: target snippet not found in ThreadPool.tla"
+      failures << "#{mut[:name]}: target snippet not found in #{spec_name}"
       puts "#{mut[:name]}: ERROR (snippet not found)"
       next
     end
 
     mutated = source.sub(mut[:find], mut[:replace])
-    spec_path = File.join(dir, "ThreadPool.tla")
+    spec_path = File.join(dir, spec_name)
     File.write(spec_path, mutated)
 
     cfg = File.join(MODELS_DIR, "#{mut[:config]}.cfg")

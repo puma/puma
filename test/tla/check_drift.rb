@@ -7,7 +7,7 @@ require "prism"
 class TLADrift
   ROOT = File.expand_path("../..", __dir__)
   MANIFEST = File.join(__dir__, "modeled_code.json")
-  SPEC = File.join(__dir__, "ThreadPool.tla")
+  DEFAULT_SPEC = "ThreadPool.tla"
   MODELS_DIR = File.join(__dir__, "models")
 
   def initialize(manifest = MANIFEST)
@@ -34,12 +34,14 @@ class TLADrift
   end
 
   def manifest_errors
-    operators = spec_operators
+    operators_by_spec = Hash.new { |h, spec| h[spec] = spec_operators(spec) }
     configs = model_configs
     errors = []
 
     @manifest.fetch("modeled").each do |entry|
-      label = "#{entry['file']} #{entry['method']}"
+      spec = entry.fetch("spec", DEFAULT_SPEC)
+      operators = operators_by_spec[spec]
+      label = "#{entry['file']} #{entry['method']} (#{spec})"
       tla = Array(entry["tla"])
       props = Array(entry["properties"])
       cfgs = Array(entry["configs"])
@@ -56,7 +58,11 @@ class TLADrift
           errors << "#{label}: unknown config #{cfg}"
           next
         end
-        if (props & configs[cfg]).empty?
+        if configs[cfg][:spec] != spec
+          errors << "#{label}: config #{cfg} targets #{configs[cfg][:spec]}, expected #{spec}"
+          next
+        end
+        if (props & configs[cfg][:checks]).empty?
           errors << "#{label}: config #{cfg} checks none of #{props.join(', ')}"
         end
       end
@@ -79,14 +85,16 @@ class TLADrift
 
   private
 
-  def spec_operators
-    File.read(SPEC).scan(/^([A-Z]\w*)(?:\([^)]*\))?\s*==/).flatten.uniq
+  def spec_operators(spec)
+    File.read(File.join(__dir__, spec)).scan(/^([A-Z]\w*)(?:\([^)]*\))?\s*==/).flatten.uniq
   end
 
   def model_configs
     Dir[File.join(MODELS_DIR, "*.cfg")].each_with_object({}) do |path, hash|
       name = File.basename(path, ".cfg")
-      text = File.read(path).gsub(/\\\*[^\n]*/, "")
+      raw = File.read(path)
+      spec = raw[/^\\\*\s*SPEC:\s*(\S+)/, 1] || DEFAULT_SPEC
+      text = raw.gsub(/\\\*[^\n]*/, "")
       checks = []
       mode = nil
       text.each_line do |line|
@@ -100,7 +108,7 @@ class TLADrift
           checks.concat(line.scan(/\w+/)) if mode == :check
         end
       end
-      hash[name] = checks.uniq
+      hash[name] = { spec: spec, checks: checks.uniq }
     end
   end
 
@@ -159,13 +167,13 @@ if $PROGRAM_NAME == __FILE__
   unlisted = drift.unlisted
   errors = drift.manifest_errors
   if drifted.empty? && unlisted.empty? && errors.empty?
-    puts "Modeled code matches test/tla/ThreadPool.tla (#{drift.modeled.size} fingerprints, coverage manifest valid)."
+    puts "Modeled code matches test/tla/*.tla (#{drift.modeled.size} fingerprints, coverage manifest valid)."
     exit
   end
 
   if drifted.any?
-    puts "Code modeled by test/tla/ThreadPool.tla changed:"
-    drifted.each { |e| puts "  #{e['file']} #{e['method']} -> TLA+ #{e['tla'].join(', ')}" }
+    puts "Code modeled by test/tla/*.tla changed:"
+    drifted.each { |e| puts "  #{e['file']} #{e['method']} -> #{e.fetch('spec', TLADrift::DEFAULT_SPEC)} #{e['tla'].join(', ')}" }
     puts
     puts "Update the TLA+ operators listed above to match, run the model checker,"
     puts "then refresh the fingerprints with: ruby test/tla/check_drift.rb --update"

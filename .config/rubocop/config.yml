@@ -2,6 +2,7 @@ require:
   - ../../cops/tests_puma.rb
   - ../../cops/lowercase_response_headers.rb
   - ../../cops/no_rescue_standard_error.rb
+  - ../../cops/no_handoff_inside_ensure.rb
 
 plugins: rubocop-performance
 
@@ -109,3 +110,8 @@ Puma/NoRescueStandardError:
   Exclude:
     - 'test/**/*'
     - 'benchmarks/**/*'
+
+Puma/NoHandoffInsideEnsure:
+  Enabled: true
+  Include:
+    - 'lib/puma/server.rb'

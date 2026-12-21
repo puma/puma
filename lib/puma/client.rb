@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 require_relative 'detect'
-require_relative 'io_buffer'
 require_relative 'client_env'
 require_relative 'http_parser_error'
 require_relative 'null_io'
+require 'stringio'
 require 'tempfile'
 
 module Puma
@@ -90,7 +90,7 @@ module Puma
     DeprecatedEmptyBody = DeprecatedNullIO.new
 
     attr_reader :env, :to_io, :body, :io, :timeout_at, :ready, :hijacked,
-                :tempfile, :io_buffer, :http_content_length_limit_exceeded,
+                :tempfile, :http_content_length_limit_exceeded,
                 :requests_served, :error_status_code, :bytes_read
 
     attr_writer :peerip, :http_content_length_limit, :supported_http_methods,
@@ -102,7 +102,6 @@ module Puma
     def initialize(io, env=nil, http_parser: nil)
       @io = io
       @to_io = io.to_io
-      @io_buffer = IOBuffer.new
       @proto_env = env
       @env = env&.dup
 
@@ -196,7 +195,6 @@ module Puma
 
     def reset
       @parser.reset
-      @io_buffer.reset
       @read_header = true
       @read_proxy = !!@expect_proxy_proto && @requests_served.zero?
       @env = @proto_env.dup
@@ -607,7 +605,7 @@ module Puma
         raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
       end
 
-      if @env[HTTP_EXPECT] == CONTINUE && @env[SERVER_PROTOCOL] != HTTP_10
+      if expect_continue?
         if @continue_callback && (response = @continue_callback.call(@env))
           reject_continue response
         end
@@ -983,6 +981,17 @@ module Puma
       end
       @requests_served += 1
       @ready = true
+    end
+
+    # RFC 9110 §10.1.1: Expect is a comma-separated list of expectations,
+    # 100-continue is matched case-insensitively, empty elements are ignored
+    # (RFC 9110 §5.6.1.2), and HTTP/1.0 requests must ignore it.
+    def expect_continue?
+      expect = @env[HTTP_EXPECT]
+      return false unless expect && @env[SERVER_PROTOCOL] != HTTP_10
+      return true if expect.casecmp?(CONTINUE)
+
+      expect.split(',').any? { |e| e.gsub(STRIP_OWS, '').casecmp?(CONTINUE) }
     end
 
     def reject_continue(response)

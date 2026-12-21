@@ -138,7 +138,7 @@ exec docker run --rm --init \
       rack_proof)
         rm -rf tmp/rack-proof
         git clone --quiet https://github.com/nateberkopec/rack-proof.git tmp/rack-proof
-        git -C tmp/rack-proof checkout --quiet 9e966ee7fa6a5d30cf2f100d662822774a38d928
+        git -C tmp/rack-proof checkout --quiet 75aec780ac424b5dc32aca77da88cc8f4719ff68
         echo "--- :package: Setup Lean 4 via mise"
         export MISE_DATA_DIR="/bk-cache/mise"
         export MISE_CACHE_DIR="/bk-cache/mise-cache"

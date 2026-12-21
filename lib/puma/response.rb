@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 require "time"
+require_relative "io_buffer"
 
 module Puma
+  Thread.attr_accessor(:puma_io_buffer)
+
   #———————————————————————— DO NOT USE — this class is for internal use only ———
 
 
@@ -60,7 +63,6 @@ module Puma
     # @return [:close, :keep_alive, :async]
     def handle_request(processor, client, requests)
       env = client.env
-      io_buffer = client.io_buffer
       socket  = client.io   # io may be a MiniSSL::Socket
       app_body = nil
       error = nil
@@ -87,7 +89,7 @@ module Puma
       end
 
       env["puma.mark_as_io_bound"] = -> { processor.mark_as_io_thread! }
-      env["puma.connection_closed?"] = -> { closed_socket?(socket) }
+      env["puma.connection_closed?"] = -> { closed_socket?(socket, include_half_closed: true) }
 
       begin
         status, headers, app_body = @thread_pool.with_force_shutdown do
@@ -152,7 +154,6 @@ module Puma
         end
       end
     ensure
-      io_buffer.reset
       if app_body.respond_to? :close
         begin
           app_body.close
@@ -201,7 +202,17 @@ module Puma
     def prepare_response(status, headers, res_body, requests, client)
       env = client.env
       socket = client.io
-      io_buffer = client.io_buffer
+      clean = false
+      if @fiber_per_request
+        io_buffer = IOBuffer.new
+      else
+        thread = Thread.current
+        if (io_buffer = thread.puma_io_buffer)
+          thread.puma_io_buffer = nil
+        else
+          io_buffer = IOBuffer.new
+        end
+      end
 
       return :close if closed_socket?(socket)
 
@@ -282,6 +293,7 @@ module Puma
 
           io_buffer << LINE_END
           fast_write_str socket, io_buffer.read_and_reset
+          clean = true
 
           socket.flush
           return status == 101 ? :close : (keep_alive ? :keep_alive : :close)
@@ -302,12 +314,14 @@ module Puma
       # response_hijack.call
       if response_hijack
         flush_io_buffer socket, io_buffer, resp_info
+        clean = true
         socket.flush
         response_hijack.call socket
         return :async
       end
 
       remaining, truncated = fast_write_response socket, body, io_buffer, chunked, content_length, resp_info
+      clean = true
 
       if truncated
         report_lowlevel_error(
@@ -328,6 +342,10 @@ module Puma
       raise ResponseAfterHeadError
     ensure
       body.close if close_body
+      if thread && io_buffer
+        io_buffer.reset unless clean
+        thread.puma_io_buffer ||= io_buffer
+      end
     end
 
     def flush_io_buffer(socket, io_buffer, resp_info)

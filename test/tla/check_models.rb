@@ -4,17 +4,23 @@ require "json"
 require "open3"
 require "tmpdir"
 
-SPEC = File.join(__dir__, "ThreadPool.tla")
+DEFAULT_SPEC = "ThreadPool.tla"
 MODELS = Dir[File.join(__dir__, "models", "*.cfg")].sort
 KNOWN = JSON.parse(File.read(File.join(__dir__, "known_violations.json")))
 CHECKER = ENV.fetch("TLA_CHECKER", "tla-rs")
 
+def spec_for(cfg)
+  spec = File.read(cfg)[/^\\\*\s*SPEC:\s*(\S+)/, 1] || DEFAULT_SPEC
+  File.join(__dir__, spec)
+end
+
 def command(cfg)
+  spec = spec_for(cfg)
   case CHECKER
-  when "tla-rs" then ["tla-rs", "--deadlock", "--workers", "auto", "--config", cfg, SPEC]
+  when "tla-rs" then ["tla-rs", "--deadlock", "--workers", "auto", "--config", cfg, spec]
   when "tlc" then ["java", "-XX:+UseParallelGC", "-cp", ENV.fetch("TLA2TOOLS_JAR"), "tlc2.TLC",
     "-deadlock", "-workers", "auto", "-cleanup", "-metadir", File.join(Dir.tmpdir, "tlc-#{File.basename(cfg)}"),
-    "-config", cfg, SPEC]
+    "-config", cfg, spec]
   else abort "Unknown TLA_CHECKER #{CHECKER.inspect}; use tla-rs or tlc"
   end
 end
