@@ -79,7 +79,8 @@ jobs:
             if sudo apt-get install -y hey 2>/dev/null; then
               true
             else
-              go install github.com/rakyll/hey@latest
+              # Same version as the Ubuntu package
+              go install github.com/rakyll/hey@v0.1.4
               echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
             fi
           fi
