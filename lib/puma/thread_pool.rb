@@ -256,7 +256,7 @@ module Puma
 
           begin
             @out_of_band_pending = true if block.call(processor, work)
-          rescue Exception => e
+          rescue Exception => e # rubocop:disable Lint/RescueException -- Worker thread top-level boundary to prevent silent thread death
             STDERR.puts "Error reached top of thread-pool: #{e.message} (#{e.class})"
           end
         end
@@ -309,7 +309,7 @@ module Puma
       @before_thread_start.each do |b|
         begin
           b[:block].call(ServerPluginControl.new(@server))
-        rescue Exception => e
+        rescue Exception => e # rubocop:disable Lint/RescueException -- User-supplied before_thread_start hook boundary
           STDERR.puts "WARNING before_thread_start hook failed with exception (#{e.class}) #{e.message}"
         end
       end
@@ -324,7 +324,7 @@ module Puma
       @before_thread_exit.each do |b|
         begin
           b[:block].call
-        rescue Exception => e
+        rescue Exception => e # rubocop:disable Lint/RescueException -- User-supplied before_thread_exit hook boundary
           STDERR.puts "WARNING before_thread_exit hook failed with exception (#{e.class}) #{e.message}"
         end
       end
@@ -342,7 +342,7 @@ module Puma
       @out_of_band_running = true
       @out_of_band.each { |b| b[:block].call }
       true
-    rescue Exception => e
+    rescue Exception => e # rubocop:disable Lint/RescueException -- User-supplied out_of_band hook boundary
       STDERR.puts "Exception calling out_of_band_hook: #{e.message} (#{e.class})"
       true
     ensure

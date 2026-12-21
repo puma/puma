@@ -124,7 +124,7 @@ module Puma
         end
 
         status, headers, res_body = lowlevel_error(error, env, 503)
-      rescue Exception => error
+      rescue Exception => error # rubocop:disable Lint/RescueException -- Rack app invocation boundary; convert any app failure into a 500 response
         @log_writer.unknown_error error, client, "Rack app"
 
         if client.hijacked
@@ -139,7 +139,7 @@ module Puma
       rescue ResponseAfterHeadError => e
         error = e.cause
         :close
-      rescue Exception => error
+      rescue Exception => error # rubocop:disable Lint/RescueException -- Capture any exception for rack.response_finished callbacks before re-raising
         raise
       ensure
         res_body.close if !res_body.equal?(app_body) && res_body.respond_to?(:close)
@@ -156,7 +156,7 @@ module Puma
         after_reply.each do |o|
           begin
             o.call
-          rescue StandardError => e
+          rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- User-supplied rack.after_reply callback boundary
             @log_writer.debug_error e
           end
         end
@@ -166,7 +166,7 @@ module Puma
         response_finished.reverse_each do |o|
           begin
             o.call(env, status, headers, error)
-          rescue StandardError => e
+          rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- User-supplied rack.response_finished callback boundary
             @log_writer.debug_error e
           end
         end
@@ -305,7 +305,7 @@ module Puma
       !shutting_down? && keep_alive && (!remaining || remaining <= 0) ? :keep_alive : :close
     rescue ConnectionError, EOFError
       raise
-    rescue StandardError => e
+    rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Rack response body streaming boundary (executes user body#each)
       raise unless resp_info[:head_sent]
 
       @log_writer.unknown_error e, client, "Rack app"

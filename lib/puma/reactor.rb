@@ -130,7 +130,7 @@ module Puma
             sort_early_timeouts! if @needs_early_sort
           end
         end
-      rescue StandardError => e
+      rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Reactor thread top-level safety net to prevent silent thread death
         STDERR.puts "Error in reactor loop escaped: #{e.message} (#{e.class})"
         STDERR.puts e.backtrace
 

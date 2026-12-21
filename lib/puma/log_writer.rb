@@ -128,7 +128,11 @@ module Puma
     # @param error <Puma::MiniSSL::SSLError>
     # @param ssl_socket <Puma::MiniSSL::Socket>
     def ssl_error(error, ssl_socket)
-      peeraddr = ssl_socket.peeraddr.last rescue "<unknown>"
+      peeraddr = begin
+        ssl_socket.peeraddr.last
+      rescue IOError, SystemCallError, SocketError, NoMethodError
+        "<unknown>"
+      end
       peercert = ssl_socket.peercert
       subject = peercert&.subject
       @error_logger.info(error: error, text: "SSL error, peer: #{peeraddr}, peer cert: #{subject}")

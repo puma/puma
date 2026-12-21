@@ -342,7 +342,7 @@ module Puma
     rescue ConnectionError, EOFError
       close_client_safely(client)
       true
-    rescue StandardError => e
+    rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Hand unexpected reactor read errors off to thread pool for client_error handling
       # Writing the error response may block on a client that is not reading,
       # so leave it to a thread pool thread.
       client.reactor_error = e
@@ -354,7 +354,7 @@ module Puma
       true
     rescue ThreadError
       true
-    rescue StandardError
+    rescue RuntimeError, SystemCallError
       close_client_safely client
       true
     end
@@ -400,7 +400,10 @@ module Puma
                 if @clustered
                   unless @idle_timeout_reached
                     @idle_timeout_reached = true
-                    @worker_write << "#{PipeRequest::PIPE_IDLE}#{Process.pid}\n" rescue nil
+                    begin
+                      @worker_write << "#{PipeRequest::PIPE_IDLE}#{Process.pid}\n"
+                    rescue SystemCallError, IOError
+                    end
                   end
                   next
                 else
@@ -459,17 +462,17 @@ module Puma
           rescue IOError, Errno::EBADF
             # In the case that any of the sockets are unexpectedly close.
             raise
-          rescue StandardError => e
+          rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Keep accept loop alive on unexpected listen errors
             begin
               @log_writer.unknown_error e, nil, "Listen loop"
-            rescue StandardError
+            rescue StandardError # rubocop:disable Puma/NoRescueStandardError -- Best-effort log; custom log_writer/formatter must not kill accept loop
             end
           end
         end
 
         begin
           @log_writer.debug { "Drained #{drain} additional connections." } if drain
-        rescue StandardError
+        rescue StandardError # rubocop:disable Puma/NoRescueStandardError -- Best-effort log; custom log_writer/formatter must not abort shutdown
         end
         @events.fire :state, @status
 
@@ -479,10 +482,10 @@ module Puma
         end
 
         graceful_shutdown if @status == :stop || @status == :restart
-      rescue Exception => e
+      rescue Exception => e # rubocop:disable Lint/RescueException -- Server thread top-level boundary; log before ensure cleanup and :done event
         begin
           @log_writer.unknown_error e, nil, "Exception handling servers"
-        rescue StandardError
+        rescue StandardError # rubocop:disable Puma/NoRescueStandardError -- Best-effort log; custom log_writer/formatter must not skip ensure cleanup
         end
       ensure
         # Errno::EBADF is infrequently raised
@@ -503,7 +506,8 @@ module Puma
       return unless @idle_timeout_reached && @clustered
 
       @idle_timeout_reached = false
-      @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n" rescue nil
+      @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n"
+    rescue SystemCallError, IOError
     end
     private :clear_idle_timeout_reached
 
@@ -619,7 +623,7 @@ module Puma
           end
         end
         true
-      rescue StandardError => e
+      rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
         client_error(e, client, requests)
         # The ensure tries to close +client+ down
         requests > 0
@@ -641,7 +645,7 @@ module Puma
         @accept_errors_suppressed = 0
         begin
           @log_writer.unknown_error error, nil, "Listen loop#{suffix}"
-        rescue StandardError
+        rescue StandardError # rubocop:disable Puma/NoRescueStandardError -- Best-effort log; custom log_writer/formatter must not bypass accept backoff
         end
       else
         @accept_errors_suppressed += 1
@@ -656,7 +660,7 @@ module Puma
       # Already closed
     rescue MiniSSL::SSLError => e
       @log_writer.ssl_error e, client.io
-    rescue StandardError => e
+    rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Called from ensure/error paths; must not raise and mask original exception
       @log_writer.unknown_error e, nil, "Client"
     end
 

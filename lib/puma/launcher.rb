@@ -448,7 +448,7 @@ module Puma
           Signal.trap "SIGUSR2" do
             restart
           end
-        rescue StandardError, NotImplementedError
+        rescue ArgumentError, NotImplementedError, SystemCallError
           log "*** SIGUSR2 not implemented, signal based restart unavailable!"
         end
       end
@@ -458,7 +458,7 @@ module Puma
           Signal.trap "SIGUSR1" do
             phased_restart
           end
-        rescue StandardError, NotImplementedError
+        rescue ArgumentError, NotImplementedError, SystemCallError
           log "*** SIGUSR1 not implemented, signal based restart unavailable!"
         end
       end
@@ -484,7 +484,7 @@ module Puma
             exit 143 if Process.pid == 1 && $!.is_a?(SignalException) && $!.signm == "SIGTERM"
           end
         end
-      rescue StandardError, NotImplementedError
+      rescue ArgumentError, NotImplementedError, SystemCallError
         log "*** SIGTERM not implemented, signal based gracefully stopping unavailable!"
       end
 
@@ -492,7 +492,7 @@ module Puma
         Signal.trap "SIGINT" do
           stop
         end
-      rescue StandardError, NotImplementedError
+      rescue ArgumentError, NotImplementedError, SystemCallError
         log "*** SIGINT not implemented, signal based gracefully stopping unavailable!"
       end
 
@@ -504,7 +504,7 @@ module Puma
             stop
           end
         end
-      rescue StandardError, NotImplementedError
+      rescue ArgumentError, NotImplementedError, SystemCallError
         log "*** SIGHUP not implemented, signal based logs reopening unavailable!"
       end
 
@@ -517,7 +517,7 @@ module Puma
             end
           end
         end
-      rescue StandardError, NotImplementedError
+      rescue ArgumentError, NotImplementedError, SystemCallError
         log "*** SIGINFO/SIGPWR not implemented, signal based backtrace unavailable!"
       end
     end

@@ -37,7 +37,7 @@ class TestRackServer < PumaTest
     def call(env)
       begin
         @app.call(env)
-      rescue Exception => e
+      rescue Exception => e # rubocop:disable Lint/RescueException -- Test middleware intentionally captures any exception raised by the app
         @exception = e
         [ 500, {}, ["Error detected"] ]
       end

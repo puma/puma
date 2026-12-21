@@ -126,7 +126,7 @@ module Puma
 
       begin
         wd_usec = Integer(wd_usec)
-      rescue
+      rescue ArgumentError, TypeError
         return false
       end
 
@@ -162,7 +162,7 @@ module Puma
 
       begin
         Addrinfo.unix(sock, :DGRAM).connect { |s| s.write state }
-      rescue StandardError => e
+      rescue SystemCallError, IOError, SocketError, ArgumentError => e
         raise NotifyError, "#{e.class}: #{e.message}", e.backtrace
       end
     end

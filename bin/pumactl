@@ -6,7 +6,7 @@ cli = Puma::ControlCLI.new ARGV.dup
 
 begin
   cli.run
-rescue => e
+rescue => e # rubocop:disable Puma/NoRescueStandardError -- Top-level CLI error boundary
   STDERR.puts e.message
   exit 1
 end
