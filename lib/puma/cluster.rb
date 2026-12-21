@@ -385,9 +385,11 @@ module Puma
           log "Early termination of worker"
           exit! 0
         else
-          @launcher.close_binder_listeners
+          @launcher.binder.close_listeners
 
           stop_workers
+          stop_control
+          @launcher.close_binder_listeners
           stop
           @events.fire_after_stopped!
           raise(SignalException, "SIGTERM") if @options[:raise_exception_on_sigterm]
