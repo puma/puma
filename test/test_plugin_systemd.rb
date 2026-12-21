@@ -292,4 +292,32 @@ class TestPluginSystemdUnit < PumaTest
     assert_equal caller_thread, @log_threads[idx],
       "expected startup timeout log to run on caller thread before spawning background thread"
   end
+
+  def test_background_loops_survive_notify_errors
+    loops = []
+    sleeps = []
+    @plugin.define_singleton_method(:in_background) { |&blk| loops << blk }
+    @plugin.define_singleton_method(:sleep) { |seconds| sleeps << seconds }
+    @plugin.define_singleton_method(:status) { "ok" }
+
+    with_temp_env("WATCHDOG_USEC" => "1000000", "WATCHDOG_PID" => nil) { @plugin.start(@launcher) }
+    assert_equal 2, loops.size
+
+    [[:watchdog, 0.5], [:status, 1.0]].zip(loops) do |(name, interval), blk|
+      @logs.clear
+      sleeps.clear
+      calls = 0
+      notify = ->(*) {
+        calls += 1
+        raise Puma::SdNotify::NotifyError, "Errno::EMFILE: Too many open files" if calls <= 2
+        throw :recovered if calls == 4
+      }
+
+      Puma::SdNotify.stub(name, notify) { catch(:recovered, &blk) }
+
+      # retry sooner after a failure, then return to the normal interval
+      assert_equal [interval, interval / 5, interval / 5, interval], sleeps
+      assert_equal 1, @logs.grep(/failed: Errno::EMFILE/).size, "expected one log line per outage"
+    end
+  end
 end
