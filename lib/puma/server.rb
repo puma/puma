@@ -387,6 +387,8 @@ module Puma
           [nil, nil]
         end
 
+        consecutive_errors = 0
+
         while @status == :run || (drain && shutting_down?)
           begin
             ios = IO.select sockets, nil, nil, (shutting_down? ? 0 : @idle_timeout)
@@ -446,6 +448,11 @@ module Puma
                 rescue IO::WaitReadable
                   next
                 rescue Errno::EMFILE, Errno::ENFILE, Errno::ENOBUFS, Errno::ENOMEM => e
+                  if shutting_down?
+                    log_listen_loop_error e
+                    drain = nil
+                    break
+                  end
                   accept_resource_error e
                   next
                 end
@@ -456,14 +463,18 @@ module Puma
                 pool << client
               end
             end
+
+            consecutive_errors = 0
           rescue IOError, Errno::EBADF
             # In the case that any of the sockets are unexpectedly close.
             raise
           rescue StandardError => e
-            begin
-              @log_writer.unknown_error e, nil, "Listen loop"
-            rescue StandardError
-            end
+            consecutive_errors += 1
+            log_listen_loop_error e
+            break if shutting_down?
+
+            delay = consecutive_errors > 1 ? ACCEPT_ERROR_DELAY : 0
+            break if check.wait_readable(delay) && handle_check
           end
         end
 
@@ -634,10 +645,26 @@ module Puma
     # The connection stays in the backlog, so retrying at once would spin and
     # log at full speed. Wait briefly and log at most once per second.
     def accept_resource_error(error)
+      log_listen_loop_error error
+      if @check
+        @check.wait_readable(ACCEPT_ERROR_DELAY)
+      else
+        sleep ACCEPT_ERROR_DELAY
+      end
+    end
+
+    def log_listen_loop_error(error)
       now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      if @accept_error_logged_at.nil? || now - @accept_error_logged_at >= 1
-        suffix = @accept_errors_suppressed.to_i > 0 ? " (#{@accept_errors_suppressed} more suppressed)" : ""
+      same_error = @accept_error_class == error.class
+      if @accept_error_logged_at.nil? || !same_error || now - @accept_error_logged_at >= 1
+        suppressed = @accept_errors_suppressed.to_i
+        suffix = if suppressed > 0
+          same_error ? " (#{suppressed} more suppressed)" : " (#{suppressed} prior suppressed)"
+        else
+          ""
+        end
         @accept_error_logged_at = now
+        @accept_error_class = error.class
         @accept_errors_suppressed = 0
         begin
           @log_writer.unknown_error error, nil, "Listen loop#{suffix}"
@@ -646,8 +673,8 @@ module Puma
       else
         @accept_errors_suppressed += 1
       end
-      sleep ACCEPT_ERROR_DELAY
     end
+    private :log_listen_loop_error
 
     # :nodoc:
     def close_client_safely(client)

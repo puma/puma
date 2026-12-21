@@ -2963,6 +2963,49 @@ class TestPumaServer < PumaServerTestBase
     assert_operator @log_writer.stderr.string.scan("EMFILE").size, :<=, 2
   end
 
+  def test_accept_standard_error_is_not_retried_in_a_tight_loop
+    @bind_port = (@server.add_tcp_listener HOST, 0).addr[1]
+    io = @server.binder.ios.last
+    attempts = 0
+    io.singleton_class.send(:define_method, :accept_nonblock) { |*| attempts += 1; raise Errno::EINVAL, 'accept(2)' }
+    @server.run
+    new_socket
+    sleep 0.5
+
+    assert_operator attempts, :<=, 10
+    assert_operator @log_writer.stderr.string.scan("EINVAL").size, :<=, 2
+  end
+
+  def test_listen_loop_select_error_is_throttled_and_stops_cleanly
+    attempts = 0
+    broken_listener = Object.new
+    broken_listener.define_singleton_method(:to_io) { attempts += 1; raise Errno::EINVAL, 'broken listener' }
+    broken_listener.define_singleton_method(:close) { nil }
+    @server.binder.ios << broken_listener
+
+    thread = @server.run
+    sleep 0.5
+
+    assert_operator attempts, :<=, 10
+    assert_operator @log_writer.stderr.string.scan("broken listener").size, :<=, 2
+
+    @server.stop
+    assert thread.join(2), "server thread did not stop after persistent IO.select errors"
+  end
+
+  def test_drain_on_shutdown_does_not_hang_on_accept_error
+    @server = Puma::Server.new @app, @events, log_writer: @log_writer, drain_on_shutdown: true
+    @bind_port = (@server.add_tcp_listener HOST, 0).addr[1]
+    io = @server.binder.ios.last
+    io.singleton_class.send(:define_method, :accept_nonblock) { |*| raise Errno::EINVAL, 'accept(2)' }
+    thread = @server.run
+    new_socket
+    sleep 0.1
+
+    @server.stop
+    assert thread.join(2), "server thread hung draining a failing listener"
+  end
+
   def test_accept_loop_survives_a_failing_log_write
     @log_writer.define_singleton_method(:unknown_error) { |*| raise Errno::ENOSPC }
     @log_writer.define_singleton_method(:log) { |*| raise Errno::ENOSPC }
