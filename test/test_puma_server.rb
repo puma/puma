@@ -3324,6 +3324,29 @@ class TestPumaServer < PumaServerTestBase
     assert_equal '|/public', body
   end
 
+  def test_preserves_malformed_percent_encoding_in_query_string
+    server_run { |env| [200, {}, ["#{env['PATH_INFO']}|#{env['QUERY_STRING']}"]] }
+
+    queries = ['q=100%', 'q=%zz', 'q=%41', 'q=?%']
+    ['/a', 'http://test.com/a'].each do |path|
+      queries.each do |query|
+        target = "#{path}?#{query}"
+        response = send_http_read_response "GET #{target} HTTP/1.1\r\nHost: test.com\r\n\r\n"
+        assert_equal 'HTTP/1.1 200 OK', response.status, target
+        assert_equal "/a|#{query}", response.body, target
+      end
+    end
+  end
+
+  def test_rejects_malformed_percent_encoding_in_path
+    server_run { [200, {}, ['ok']] }
+
+    ['/sale/50%off?q=1', 'http://test.com/sale/50%off?q=1'].each do |target|
+      response = send_http_read_response "GET #{target} HTTP/1.1\r\nHost: test.com\r\n\r\n"
+      assert_equal 'HTTP/1.1 400 Bad Request', response.status, target
+    end
+  end
+
   def test_absolute_form_non_http_scheme_is_misdirected
     server_run { |env| [200, {}, [env['PATH_INFO'].to_s]] }
 

@@ -26,7 +26,8 @@ module Puma
       end
 
       target = @env[REQUEST_URI]
-      if target.include?('%') && /%(?![0-9a-fA-F]{2})/n.match?(target)
+      # Rack requires a valid PATH_INFO but passes QUERY_STRING through unchanged.
+      if target.include?('%') && /\A[^?]*%(?![0-9a-fA-F]{2})/n.match?(target)
         @error_status_code = 400
         @env[HTTP_CONNECTION] = CLOSE
         raise HttpParserError, "Invalid percent encoding in request-target"
@@ -61,9 +62,10 @@ module Puma
     #
     def normalize_env
       unless @env[REQUEST_PATH]
-        # it might be a dumbass full host request header
+        # Keep the raw query out of URI::Generic's percent-escape validation.
+        target, query = @env[REQUEST_URI].split('?', 2)
         uri = begin
-          URI::Generic.new(*URI.split(@env[REQUEST_URI]))
+          URI::Generic.new(*URI.split(target))
         rescue URI::InvalidURIError
           raise Puma::HttpParserError
         end
@@ -80,7 +82,7 @@ module Puma
 
         # A nil env value will cause a LintError (and fatal errors elsewhere),
         # so only set the env value if there actually is a value.
-        @env[QUERY_STRING] = uri.query if uri.query
+        @env[QUERY_STRING] = query if query
       end
 
       if host = @env[HTTP_HOST]
