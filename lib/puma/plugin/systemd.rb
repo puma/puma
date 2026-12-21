@@ -69,10 +69,7 @@ Puma::Plugin.create do
 
       in_background do
         launcher.log_writer.log "Pinging systemd watchdog every #{ping_f.round(1)} sec"
-        loop do
-          sleep ping_f
-          Puma::SdNotify.watchdog
-        end
+        notify_every(ping_f, launcher.log_writer, "watchdog") { Puma::SdNotify.watchdog }
       end
     end
 
@@ -81,12 +78,7 @@ Puma::Plugin.create do
     sleep_time = 1.0
     in_background do
       launcher.log_writer.log "Sending status to systemd every #{sleep_time.round(1)} sec"
-
-      loop do
-        sleep sleep_time
-        # TODO: error handling?
-        Puma::SdNotify.status(instance.status)
-      end
+      notify_every(sleep_time, launcher.log_writer, "status") { Puma::SdNotify.status(instance.status) }
     end
   end
 
@@ -106,6 +98,23 @@ Puma::Plugin.create do
 
   def usec_per_sec
     1_000_000.0
+  end
+
+  # Each notification opens a socket, so it can fail temporarily (e.g. EMFILE).
+  # Watchdog pings run at half of systemd's deadline, so retry sooner than the
+  # next interval. Log once per outage.
+  def notify_every(interval, log_writer, name)
+    failing = false
+    loop do
+      sleep(failing ? interval / 5 : interval)
+      begin
+        yield
+        failing = false
+      rescue Puma::SdNotify::NotifyError => e
+        log_writer.log "systemd #{name} notification failed: #{e.message}. Retrying" unless failing
+        failing = true
+      end
+    end
   end
 
   def stop_extending
