@@ -335,7 +335,7 @@ module Puma
     rescue ConnectionError, EOFError
       raise
     rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Rack response body streaming boundary (executes user body#each)
-      raise unless resp_info[:head_sent]
+      raise unless resp_info && resp_info[:head_sent]
 
       @log_writer.unknown_error e, client, "Rack app"
       report_lowlevel_error(e, env)
