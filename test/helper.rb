@@ -133,8 +133,6 @@ module UniquePort
     sock.setsockopt :SOCKET, :REUSEADDR, 0
     sock.bind addr_info
     sock.local_address.ip_port
-  rescue Exception => e
-    raise e
   ensure
     sock&.close unless sock&.closed?
   end

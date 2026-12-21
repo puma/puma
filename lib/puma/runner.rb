@@ -168,7 +168,7 @@ module Puma
 
       begin
         @app = @config.app
-      rescue Exception => e
+      rescue Exception => e # rubocop:disable Lint/RescueException
         log "! Unable to load application: #{e.class}: #{e.message}"
         raise e
       end

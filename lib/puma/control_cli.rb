@@ -163,7 +163,7 @@ module Puma
           @pidfile            ||= @config.options[:pidfile]
         end
       end
-    rescue => e
+    rescue => e # rubocop:disable Puma/NoRescueStandardError
       @stdout.puts e.message
       exit 1
     end
@@ -330,7 +330,7 @@ module Puma
         send_signal
       end
 
-    rescue => e
+    rescue => e # rubocop:disable Puma/NoRescueStandardError
       message e.message
       exit 1
     end

@@ -370,7 +370,7 @@ module Puma
           else
             block.call arg
           end
-        rescue => e
+        rescue => e # rubocop:disable Puma/NoRescueStandardError
           handle_hook_error e, key, log_writer
         end
       end
@@ -393,7 +393,7 @@ module Puma
         addr = ifaddr.addr
         addr&.ipv6? && !addr&.ipv6_loopback?
       end
-    rescue StandardError
+    rescue SystemCallError, SocketError, NotImplementedError, NoMethodError
       false
     end
 

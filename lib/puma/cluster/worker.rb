@@ -60,7 +60,7 @@ module Puma
 
         begin
           @server = start_server
-        rescue Exception => e
+        rescue Exception => e # rubocop:disable Lint/RescueException
           log "! Unable to start worker"
           log e
           log e.backtrace.join("\n    ")
@@ -91,7 +91,7 @@ module Puma
                 restart_server << true << false
               else # fork worker
                 pid = spawn_worker(idx)
-                @worker_write << "#{PIPE_FORK}#{pid}:#{idx}\n" rescue nil
+                write_to_master "#{PIPE_FORK}#{pid}:#{idx}\n"
               end
             end
           end
@@ -111,7 +111,7 @@ module Puma
 
         Signal.trap "SIGTERM" do
           stopping = true
-          @worker_write << "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n" rescue nil
+          write_to_master "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n"
           restart_server.clear
           @server.stop
           restart_server << false
@@ -148,7 +148,7 @@ module Puma
           @config.run_hooks(:before_worker_shutdown, index, @log_writer, @hook_data)
         end
       ensure
-        @worker_write << "#{PIPE_TERM}#{Process.pid}\n" rescue nil
+        write_to_master "#{PIPE_TERM}#{Process.pid}\n"
         @worker_write.close
       end
 
@@ -189,7 +189,7 @@ module Puma
           stop_write.write_nonblock(".", exception: false)
         end
         Signal.trap "SIGTERM" do
-          @worker_write << "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n" rescue nil
+          write_to_master "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n"
           stopping = true
           stop_write.write_nonblock(".", exception: false)
         end
@@ -224,9 +224,19 @@ module Puma
       def trap_sigchld
         Signal.trap "SIGCHLD" do
           wakeup! if @worker_pids.reject! do |p|
-            Process.wait(p, Process::WNOHANG) rescue true
+            begin
+              Process.wait(p, Process::WNOHANG)
+            rescue Errno::ECHILD
+              true
+            end
           end
         end
+      end
+
+      def write_to_master(msg)
+        @worker_write << msg
+      rescue SystemCallError, IOError
+        nil
       end
 
       def spawn_worker(idx)

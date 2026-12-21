@@ -385,7 +385,7 @@ module Puma
         raise HttpParserError501, "#{@env[REQUEST_METHOD]} method is not supported"
       end
       ret
-    rescue => e
+    rescue HttpParserError, HttpParserError501 => e
       @env[HTTP_CONNECTION] = 'close'
       if HttpParserError === e && e.message.start_with?('HTTP element REQUEST_URI', 'HTTP element REQUEST_PATH', 'HTTP element QUERY_STRING')
         @error_status_code = 414
@@ -444,7 +444,7 @@ module Puma
     def write_error(status_code)
       begin
         write_interim ERROR_RESPONSE[status_code]
-      rescue StandardError
+      rescue ConnectionError, MiniSSL::SSLError
       end
     end
 
@@ -493,7 +493,7 @@ module Puma
 
       @peer_family ||= begin
                          @io.local_address.afamily
-                       rescue
+                       rescue IOError, SystemCallError, SocketError, NoMethodError
                          Socket::AF_INET
                        end
     end
