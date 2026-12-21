@@ -515,6 +515,7 @@ module Puma
     def new_client(io, sock)
       client = Client.new(io, @binder.env(sock), http_parser: @http_parser)
       client.listener = sock
+      client.unix_socket = true if @binder.unix_listener?(sock)
       client.env_set_http_version = @env_set_http_version
       client.empty_rack_input = @empty_rack_input
       client.http_content_length_limit = @http_content_length_limit

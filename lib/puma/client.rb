@@ -94,7 +94,7 @@ module Puma
                 :requests_served, :error_status_code, :bytes_read
 
     attr_writer :peerip, :http_content_length_limit, :supported_http_methods,
-                :allow_underscore_headers, :continue_callback
+                :allow_underscore_headers, :continue_callback, :unix_socket
 
     attr_accessor :remote_addr_header, :listener, :env_set_http_version,
                   :reactor_error, :empty_rack_input
@@ -135,6 +135,7 @@ module Puma
       @peerip = nil
       @peer_family = nil
       @listener = nil
+      @unix_socket = false
       @remote_addr_header = nil
       @expect_proxy_proto = false
 
@@ -524,6 +525,8 @@ module Puma
     private_constant :IPV4_MAPPED_IPV6_PREFIX
 
     def socket_peerip
+      return LOCALHOST_IPV4 if @unix_socket
+
       unmap_ipv6(@io.peeraddr.last)
     end
 

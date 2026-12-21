@@ -50,6 +50,7 @@ module Puma
       }
 
       @envs = {}
+      @unix_listeners = {}
       @ios = []
     end
 
@@ -63,6 +64,10 @@ module Puma
 
     def env(sock)
       @envs.fetch(sock, @proto_env)
+    end
+
+    def unix_listener?(sock)
+      @unix_listeners.key?(sock)
     end
 
     def close
@@ -447,10 +452,7 @@ module Puma
         File.chmod mode, path
       end
 
-      env = @proto_env.dup
-      env[REMOTE_ADDR] = "127.0.0.1"
-      @envs[s] = env
-
+      @unix_listeners[s] = true
       s
     end
 
@@ -458,10 +460,7 @@ module Puma
       s = fd.kind_of?(::TCPServer) ? fd : ::UNIXServer.for_fd(fd)
 
       @ios << s
-
-      env = @proto_env.dup
-      env[REMOTE_ADDR] = "127.0.0.1"
-      @envs[s] = env
+      @unix_listeners[s] = true
 
       s
     end
