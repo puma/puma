@@ -3995,4 +3995,84 @@ class TestPumaServer < PumaServerTestBase
       assert expected == actual, "body mismatch for #{path} (expected #{expected.bytesize}B, got #{actual.bytesize}B)"
     end
   end
+
+  def test_pipelined_keepalive_requeue_does_not_reset_io_buffer_after_handoff
+    server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
+
+    socket_server, socket_client = UNIXSocket.pair
+    socket_client.write("GET / HTTP/1.1\r\nHost: test.com\r\n\r\n" * 2)
+
+    client = @server.new_client(socket_server, socket_server)
+    processor = Puma::ThreadPool::ProcessorThread.new(@pool)
+
+    handoff_buffer = nil
+    @pool.stub(:waiting, 0) do
+      @pool.stub(:<<, ->(c) {
+        # Simulate another worker thread immediately picking up +c+ and
+        # buffering response headers before File.open yields the GVL.
+        c.io_buffer << "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
+        handoff_buffer = c.io_buffer
+      }) do
+        @server.process_client(processor, client)
+      end
+    end
+
+    refute_nil handoff_buffer, "expected client to be requeued to thread pool"
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n", handoff_buffer.string
+  ensure
+    socket_client&.close
+    socket_server&.close
+  end
+
+  def test_reactor_handoff_does_not_reset_io_buffer_after_handoff
+    server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
+
+    socket_server, socket_client = UNIXSocket.pair
+    socket_client.write("GET / HTTP/1.1\r\nHost: test.com\r\n\r\n")
+
+    client = @server.new_client(socket_server, socket_server)
+    processor = Puma::ThreadPool::ProcessorThread.new(@pool)
+    reactor = @server.instance_variable_get(:@reactor)
+
+    handoff_buffer = nil
+    reactor.stub(:add, ->(c) {
+      # Simulate reactor immediately waking up and another worker buffering headers.
+      c.io_buffer << "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
+      handoff_buffer = c.io_buffer
+      true
+    }) do
+      @server.process_client(processor, client)
+    end
+
+    refute_nil handoff_buffer, "expected client to be handed to reactor"
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n", handoff_buffer.string
+  ensure
+    socket_client&.close
+    socket_server&.close
+  end
+
+  def test_initial_reactor_handoff_does_not_reset_io_buffer_after_handoff
+    server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
+
+    socket_server, socket_client = UNIXSocket.pair
+    # No request data sent yet, so eagerly_finish returns false and hands to reactor.
+    client = @server.new_client(socket_server, socket_server)
+    processor = Puma::ThreadPool::ProcessorThread.new(@pool)
+    reactor = @server.instance_variable_get(:@reactor)
+
+    handoff_buffer = nil
+    reactor.stub(:add, ->(c) {
+      c.io_buffer << "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
+      handoff_buffer = c.io_buffer
+      true
+    }) do
+      refute @server.process_client(processor, client)
+    end
+
+    refute_nil handoff_buffer, "expected client to be handed to reactor"
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n", handoff_buffer.string
+  ensure
+    socket_client&.close
+    socket_server&.close
+  end
 end

@@ -557,21 +557,43 @@ module Puma
     #
     # Return true if one or more requests were processed.
     def process_client(processor, client)
-      close_socket = true
+      if @queue_requests
+        completed = false
+        initial = begin
+          raise client.reactor_error if client.reactor_error
+
+          res = if client.eagerly_finish { shutdown_body_limit }
+            :ready
+          else
+            client.set_read_timeout(@first_data_timeout)
+            :reactor
+          end
+          completed = true
+          res
+        rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
+          client_error(e, client, 0)
+          completed = true
+          :close
+        ensure
+          client.io_buffer.reset
+          close_client_safely(client) unless completed
+        end
+
+        case initial
+        when :close
+          close_client_safely(client)
+          return false
+        when :reactor
+          return false if @reactor.add(client)
+        end
+      end
 
       requests = 0
+      next_action = :close
+      completed = false
 
-      begin
+      processed = begin
         raise client.reactor_error if client.reactor_error
-
-        if @queue_requests && !client.eagerly_finish { shutdown_body_limit }
-
-          client.set_read_timeout(@first_data_timeout)
-          if @reactor.add client
-            close_socket = false
-            return false
-          end
-        end
 
         with_force_shutdown(client) do
           client.finish(@first_data_timeout) { shutdown_body_limit }
@@ -584,7 +606,7 @@ module Puma
           case handle_request(processor, client, requests + 1)
           when :close
           when :async
-            close_socket = false
+            next_action = :async
           when :keep_alive
             requests += 1
 
@@ -604,12 +626,7 @@ module Puma
               if @thread_pool.waiting > 0
                 can_loop = true
               else
-                @thread_pool.with_mutex do
-                  unless shutting_down?
-                    @thread_pool << client
-                    close_socket = false
-                  end
-                end
+                next_action = :requeue
               end
             elsif @queue_requests
               if client.can_close?
@@ -617,22 +634,42 @@ module Puma
               else
                 client.set_read_timeout @first_data_timeout
               end
-              if @reactor.add client
-                close_socket = false
-              end
+              next_action = :reactor
             end
           end
         end
+        completed = true
         true
       rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
         client_error(e, client, requests)
-        # The ensure tries to close +client+ down
+        next_action = :close
+        completed = true
         requests > 0
       ensure
         client.io_buffer.reset
-
-        close_client_safely(client) if close_socket
+        close_client_safely(client) unless completed
       end
+
+      case next_action
+      when :requeue
+        queued = @thread_pool.with_mutex do
+          if shutting_down?
+            false
+          else
+            @thread_pool << client
+            true
+          end
+        end
+        close_client_safely(client) unless queued
+      when :reactor
+        close_client_safely(client) unless @reactor.add(client)
+      when :close
+        close_client_safely(client)
+      when :async
+        # Connection hijacked; owned by application
+      end
+
+      processed
     end
 
     # Accepting fails while the process is out of file descriptors or memory.
