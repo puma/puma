@@ -468,7 +468,13 @@ sslctx_initialize(VALUE self, VALUE mini_ssl_ctx) {
   // Only override OpenSSL default ciphersuites if config option is supplied.
   if (!NIL_P(ssl_ciphersuites)) {
     StringValue(ssl_ciphersuites);
-    SSL_CTX_set_ciphersuites(ctx, RSTRING_PTR(ssl_ciphersuites));
+    if (RSTRING_LEN(ssl_ciphersuites) == 0) {
+      rb_raise(eError, "SSL_CTX_set_ciphersuites: ssl_ciphersuites cannot be empty");
+    }
+    ERR_clear_error();
+    if (SSL_CTX_set_ciphersuites(ctx, RSTRING_PTR(ssl_ciphersuites)) != 1) {
+      raise_param_error("SSL_CTX_set_ciphersuites", "ssl_ciphersuites");
+    }
   }
 #endif
 

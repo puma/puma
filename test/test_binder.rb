@@ -718,6 +718,28 @@ class TestBinderMRI < TestBinderBase
     assert_equal ssl_ciphersuites, ssl_context_for_binder.ssl_ciphersuites
   end
 
+  def test_binder_raises_on_invalid_ssl_ciphersuites
+    skip_if :jruby
+    skip_unless :ssl
+    skip('Requires TLSv1.3') unless Puma::MiniSSL::HAS_TLS1_3
+
+    err = assert_raises(Puma::MiniSSL::SSLError) do
+      @binder.parse ["ssl://0.0.0.0?#{ssl_query}&ssl_ciphersuites=TLS_BOGUS"], @log_writer
+    end
+    assert_includes err.message, "ssl_ciphersuites"
+  end
+
+  def test_binder_raises_on_empty_ssl_ciphersuites
+    skip_if :jruby
+    skip_unless :ssl
+    skip('Requires TLSv1.3') unless Puma::MiniSSL::HAS_TLS1_3
+
+    err = assert_raises(Puma::MiniSSL::SSLError) do
+      @binder.parse ["ssl://0.0.0.0?#{ssl_query}&ssl_ciphersuites="], @log_writer
+    end
+    assert_includes err.message, "ssl_ciphersuites"
+  end
+
   def test_binder_parses_ssl_groups
     skip_if :jruby
     skip_unless :ssl
