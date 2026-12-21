@@ -211,6 +211,7 @@ module Puma
         begin
           tcp_info = skt.getsockopt(Socket::IPPROTO_TCP, Socket::TCP_INFO)
         rescue IOError, SystemCallError
+          return true if skt.closed?
           @precheck_closing = false
           false
         else
