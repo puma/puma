@@ -88,16 +88,21 @@ if Puma::HAS_UNIX_SOCKET
   # accepted and served from the benchmark's own thread. System calls
   # time too unsteadily, so this is judged on its counts alone.
   duel "server: a GET over a UNIX socket", judge: :counted,
-       setup: -> { start_server(HELLO_APP) },
+       setup: lambda {
+         @server = Puma::Server.new(HELLO_APP, nil, server_options)
+         @socket_dir = Dir.mktmpdir("puma-duel-")
+         @socket_path = File.join(@socket_dir, "puma.sock")
+         @listener = @server.add_unix_listener(@socket_path)
+         # Keep handle_servers from accepting on @listener; the benchmark accepts directly.
+         @server.binder.ios.delete(@listener)
+         @server.run
+       },
        teardown: lambda {
          @listener.close unless @listener.closed?
          stop_server
          FileUtils.remove_entry(@socket_dir) if @socket_dir
        } do
     once do
-      @socket_dir = Dir.mktmpdir("puma-duel-")
-      @socket_path = File.join(@socket_dir, "puma.sock")
-      @listener = @server.add_unix_listener(@socket_path)
       @request = http_request("GET", "/", headers: curl_headers.merge("Connection" => "close"))
     end
     socket = UNIXSocket.new(@socket_path)
