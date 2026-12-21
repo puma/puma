@@ -151,7 +151,11 @@ module Puma
       end
 
       alias_method :syswrite, :write
-      alias_method :<<, :write
+
+      def <<(data)
+        write(data)
+        self
+      end
 
       # As with SSL_write, retry with the same data after IO::EAGAINWaitWritable
       def write_nonblock(data, exception: true)
