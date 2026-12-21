@@ -344,7 +344,9 @@ ReactorPush ==
   /\ UNCHANGED <<waiting, trimRequested, min, max, acceptLoop, phase, joining,
                  initState, forceState, oob>>
 
-\* Worker in process_client requeueing a ready keep-alive client when waiting = 0.
+\* Worker in process_client requeueing a ready keep-alive client.
+\* Note: `@thread_pool.waiting > 0` is read without @mutex, so waiting may be
+\* non-zero by the time `@thread_pool.with_mutex` is acquired.
 KeepAliveRequeue(t) ==
   /\ "MultiProducer" \in Features
   /\ Running
@@ -352,7 +354,6 @@ KeepAliveRequeue(t) ==
   /\ pc[t] = "app"
   /\ ~forceState.raised[t]
   /\ ~forceState.interruptible[t]
-  /\ waiting = 0
   /\ WorkLimit = 0 \/ jobs.accepted < WorkLimit
   /\ IF WorkLimit = 0
        THEN UNCHANGED jobs
