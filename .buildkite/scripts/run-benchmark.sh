@@ -54,8 +54,10 @@ docker run --rm --init \
   rubylang/ruby:4.0-noble \
   bash -euo pipefail -c '
     export BUNDLE_PATH="/bk-cache/bundle/benchmark"
-    mkdir -p "${BUNDLE_PATH}" /bk-cache/bin
-    export PATH="/bk-cache/bin:${PATH}"
+    mkdir -p "${BUNDLE_PATH}"
+    # Same version as the Ubuntu package. The cache outlives a build, so keep the version in the path.
+    HEY_VERSION=v0.1.4
+    export PATH="/bk-cache/hey-${HEY_VERSION}:${PATH}"
     export DEBIAN_FRONTEND=noninteractive
 
     echo "--- :package: Install wrk, hey, and build dependencies"
@@ -65,7 +67,7 @@ docker run --rm --init \
     if ! command -v hey >/dev/null 2>&1; then
       apt-get install -y -qq --no-install-recommends hey 2>/dev/null || {
         apt-get install -y -qq --no-install-recommends golang-go
-        GOBIN=/bk-cache/bin go install github.com/rakyll/hey@latest
+        GOBIN="/bk-cache/hey-${HEY_VERSION}" go install "github.com/rakyll/hey@${HEY_VERSION}"
       }
     fi
     wrk --version || true
