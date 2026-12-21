@@ -604,6 +604,7 @@ module Puma
           case handle_request(processor, client, requests + 1)
           when :close
           when :async
+            owned = false
             next_action = :async
           when :keep_alive
             requests += 1
@@ -655,8 +656,6 @@ module Puma
         end
       when :reactor
         owned = false if @reactor.add(client)
-      when :async
-        owned = false
       end
 
       processed
