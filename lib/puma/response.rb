@@ -144,10 +144,25 @@ module Puma
       rescue Exception => error # rubocop:disable Lint/RescueException -- Capture any exception for rack.response_finished callbacks before re-raising
         raise
       ensure
-        res_body.close if !res_body.equal?(app_body) && res_body.respond_to?(:close)
+        if !res_body.equal?(app_body) && res_body.respond_to?(:close)
+          begin
+            res_body.close
+          rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Lowlevel error body#close boundary; must not escape or skip app_body.close / rack.response_finished
+            error ||= e
+            @log_writer.unknown_error e, client, "Rack app"
+          end
+        end
       end
     ensure
-      app_body.close if app_body.respond_to? :close
+      if app_body.respond_to? :close
+        begin
+          app_body.close
+        rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- User-supplied body#close boundary; response already sent, must not escape or skip rack.response_finished
+          error ||= e
+          @log_writer.unknown_error e, client, "Rack app"
+          report_lowlevel_error(e, env)
+        end
+      end
       client&.tempfile_close
       if (after_reply = env[RACK_AFTER_REPLY]) && !after_reply.empty?
         unless @after_reply_warned
