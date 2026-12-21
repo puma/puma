@@ -1004,14 +1004,78 @@ class TestRequestCompliance < TestRequestBase
   end
 
   def test_no_100_continue_for_http10
-    written = +""
-    req = "POST / HTTP/1.0\r\nHost: test.com\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello"
-    create_client(req) do |client|
-      client.io.define_singleton_method(:write_nonblock) { |str, **| written << str; str.bytesize }
-    end
+    [
+      "Expect: 100-continue",
+      "Expect: 100-CONTINUE",
+      "Expect: 100-continue\r\nExpect: 100-continue",
+    ].each do |expect_header|
+      written = +""
+      req = "POST / HTTP/1.0\r\nHost: test.com\r\n#{expect_header}\r\nContent-Length: 5\r\n\r\nhello"
+      create_client(req) do |client|
+        client.io.define_singleton_method(:write_nonblock) { |str, **| written << str; str.bytesize }
+      end
 
-    assert_empty written
-    assert_equal "hello", @client.body.read
+      assert_empty written, "HTTP/1.0 must ignore #{expect_header.inspect}"
+      assert_equal "hello", @client.body.read
+    end
+  end
+
+  def test_100_continue_rfc9110_variants
+    [
+      "Expect: 100-continue",
+      "Expect: 100-Continue",
+      "Expect: 100-CONTINUE",
+      "Expect: 100-cOnTiNuE",
+      "Expect: 100-continue\r\nExpect: 100-continue",
+      "Expect: 100-continue, 100-CONTINUE",
+      "Expect: , 100-continue",
+      "Expect: 100-continue, ",
+      "Expect: , \t 100-Continue \t ,",
+      "Expect:  \t 100-continue \t ",
+      "Expect: other, 100-continue",
+    ].each do |expect_header|
+      # Content-Length framing
+      written = +""
+      req = "POST / HTTP/1.1\r\nHost: test.com\r\n#{expect_header}\r\nContent-Length: 5\r\n\r\nhello"
+      create_client(req) do |client|
+        client.io.define_singleton_method(:write_nonblock) { |str, **| written << str; str.bytesize }
+      end
+
+      assert_equal "HTTP/1.1 100 Continue\r\n\r\n", written,
+        "Expected 100 Continue for Content-Length with #{expect_header.inspect}"
+      assert_equal "hello", @client.body.read
+
+      # Chunked framing
+      written = +""
+      req = "POST / HTTP/1.1\r\nHost: test.com\r\n#{expect_header}\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+      create_client(req) do |client|
+        client.io.define_singleton_method(:write_nonblock) { |str, **| written << str; str.bytesize }
+      end
+
+      assert_equal "HTTP/1.1 100 Continue\r\n\r\n", written,
+        "Expected 100 Continue for chunked with #{expect_header.inspect}"
+      assert_equal "hello", @client.body.read
+    end
+  end
+
+  def test_no_100_continue_for_non_matching_expect
+    [
+      "Expect: other",
+      "Expect: ",
+      "Expect: , , \t ,",
+      "Expect: 100-continue-extra",
+      "Expect: x100-continue",
+      "Expect: 100-continue;foo=bar",
+    ].each do |expect_header|
+      written = +""
+      req = "POST / HTTP/1.1\r\nHost: test.com\r\n#{expect_header}\r\nContent-Length: 5\r\n\r\nhello"
+      create_client(req) do |client|
+        client.io.define_singleton_method(:write_nonblock) { |str, **| written << str; str.bytesize }
+      end
+
+      assert_empty written, "Did not expect 100 Continue for #{expect_header.inspect}"
+      assert_equal "hello", @client.body.read
+    end
   end
 
   def test_no_100_continue_before_te_cl_rejection

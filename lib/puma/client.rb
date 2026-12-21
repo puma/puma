@@ -607,7 +607,7 @@ module Puma
         raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
       end
 
-      if @env[HTTP_EXPECT] == CONTINUE && @env[SERVER_PROTOCOL] != HTTP_10
+      if expect_continue?
         if @continue_callback && (response = @continue_callback.call(@env))
           reject_continue response
         end
@@ -983,6 +983,17 @@ module Puma
       end
       @requests_served += 1
       @ready = true
+    end
+
+    # RFC 9110 §10.1.1: Expect is a comma-separated list of expectations,
+    # 100-continue is matched case-insensitively, empty elements are ignored
+    # (RFC 9110 §5.6.1.2), and HTTP/1.0 requests must ignore it.
+    def expect_continue?
+      expect = @env[HTTP_EXPECT]
+      return false unless expect && @env[SERVER_PROTOCOL] != HTTP_10
+      return true if expect.casecmp?(CONTINUE)
+
+      expect.split(',').any? { |e| e.gsub(STRIP_OWS, '').casecmp?(CONTINUE) }
     end
 
     def reject_continue(response)
