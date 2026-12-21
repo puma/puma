@@ -52,3 +52,12 @@ Write release notes directly in the draft GitHub release:
 - List every PR that changed app or library code (`lib/`, `ext/`, `bin/`). PRs that only touch tests or CI are left out.
 - Cite the PR on `main` (`#NNNN`, which GitHub auto-links) even when the stable branch received it through a backport PR.
 - A security line cites its GHSA as a full link. Once a CVE is assigned, it goes beside the GHSA.
+
+### Social preview and media
+
+GitHub builds a release's Open Graph card (`og:image`, `1200×600`) by screenshotting the release title alongside the top of the Markdown body (a roughly `600×340` / `16:9` region on the bottom-left), and fills `og:description` from the leading text.
+
+- **Hero banner first.** GitHub's Open Graph renderer does not wait for `<video>` attachments to decode, so leading with a video URL produces a grey loading spinner in link previews. When a release includes a video or hero art, place a static `16:9` PNG or JPEG banner as the first element in the release body so the Open Graph card renders it cleanly.
+- **Leading summary line.** Place a short one-sentence summary right below the banner (or at the top when there is no banner) so `og:description` shows a real summary rather than an attachment filename.
+- **Video poster frame.** GitHub's Markdown `<video>` player has no `poster` attribute and displays frame 0 before playback. Export a GitHub-specific `.mp4` with the hero banner prepended as frame 0 (one frame, with matching audio padding to keep sync), and keep the clean master `.mp4` separate for platforms that autoplay or accept a custom thumbnail (such as X and YouTube).
+- **Publish before sharing.** Finalize the banner and summary in the release body before pasting the release URL into social platforms, since crawlers cache `og:image` on first fetch.
