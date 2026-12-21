@@ -429,12 +429,235 @@
         "multi_producer",
         "combined_safety"
       ],
-      "abstractions": "Models the keep-alive requeue branch when waiting == 0; HTTP parsing and socket I/O are excluded.",
-      "sha256": "5749738ac4943d5f"
+      "abstractions": "Models the keep-alive requeue push into ThreadPool; full client ownership and post-handoff ensure cleanup are modeled in ClientLifecycle.tla.",
+      "sha256": "a49cf5642fc3e1c6"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#process_client",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "WorkerPop",
+        "WorkerInitialReactorAdd",
+        "WorkerStartRequest",
+        "WorkerFinishClose",
+        "WorkerFinishAsync",
+        "WorkerFinishKeepAlive",
+        "WorkerKeepAliveInline",
+        "WorkerKeepAliveRequeue",
+        "WorkerKeepAliveReactorAdd",
+        "WorkerKeepAliveClose",
+        "WorkerEnsureReset"
+      ],
+      "properties": [
+        "NoBufferCorruption",
+        "UniqueClientOwner",
+        "NoDoubleClose",
+        "NoUseAfterClose",
+        "NoPushAfterPoolShutdown",
+        "NoClientLeakOnShutdown",
+        "ShutdownCompletes"
+      ],
+      "configs": [
+        "client_keepalive_buffer",
+        "client_reactor_buffer",
+        "client_ownership_shutdown",
+        "client_shutdown_liveness"
+      ],
+      "abstractions": "Models client ownership across all handoff paths (@thread_pool << client, @reactor.add client, :async) and the non-atomic ensure block (client.io_buffer.reset and close_client_safely); HTTP parsing and error-response formatting are excluded.",
+      "sha256": "a54de6dae5860885"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#reactor_wakeup",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "ReactorWakeupToPool",
+        "ReactorWakeupClose",
+        "ReactorShutdownDrainToPool",
+        "ReactorShutdownDrainClose"
+      ],
+      "properties": [
+        "NoBufferCorruption",
+        "NoDeregisterAfterWorkerClose",
+        "UniqueClientOwner",
+        "NoDoubleClose",
+        "NoPushAfterPoolShutdown",
+        "NoClientLeakOnShutdown"
+      ],
+      "configs": [
+        "client_reactor_buffer",
+        "client_reactor_deregister",
+        "client_ownership_shutdown"
+      ],
+      "abstractions": "Models ready/shutdown handoff to ThreadPool vs timeout/EOF close; byte-level reading and timeout recalculation are excluded.",
+      "sha256": "0cbd6ee759c9095d"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#hand_to_thread_pool",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "ReactorWakeupToPool",
+        "ReactorShutdownDrainToPool"
+      ],
+      "properties": [
+        "NoPushAfterPoolShutdown",
+        "UniqueClientOwner",
+        "NoDoubleClose"
+      ],
+      "configs": [
+        "client_ownership_shutdown"
+      ],
+      "abstractions": "Models @thread_pool << client and RuntimeError rescue closing the client on shutdown; ThreadError is excluded.",
+      "sha256": "b18d1928341f4a21"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#handle_servers",
+      "contains": "if queue_requests",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "BeginReactorShutdown",
+        "BeginPoolShutdown"
+      ],
+      "properties": [
+        "NoPushAfterPoolShutdown",
+        "NoClientLeakOnShutdown",
+        "ShutdownCompletes"
+      ],
+      "configs": [
+        "client_ownership_shutdown",
+        "client_shutdown_liveness"
+      ],
+      "abstractions": "Models @queue_requests = false followed by @reactor.shutdown before graceful_shutdown.",
+      "sha256": "6fd58b0327a0eb73"
+    },
+    {
+      "file": "lib/puma/server.rb",
+      "method": "Server#graceful_shutdown",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "BeginPoolShutdown",
+        "FinishPoolShutdown"
+      ],
+      "properties": [
+        "NoPushAfterPoolShutdown",
+        "NoClientLeakOnShutdown",
+        "ShutdownCompletes"
+      ],
+      "configs": [
+        "client_ownership_shutdown",
+        "client_shutdown_liveness"
+      ],
+      "abstractions": "Binder close and body deadline are excluded.",
+      "sha256": "4a6f8223533dd5a9"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#add",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "WorkerInitialReactorAdd",
+        "WorkerKeepAliveReactorAdd"
+      ],
+      "properties": [
+        "NoBufferCorruption",
+        "UniqueClientOwner",
+        "NoClientLeakOnShutdown"
+      ],
+      "configs": [
+        "client_reactor_buffer",
+        "client_ownership_shutdown"
+      ],
+      "abstractions": "Models @input << client returning false on ClosedQueueError; selector wakeup is implicit.",
+      "sha256": "60125f3d2e28285d"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#shutdown",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "BeginReactorShutdown",
+        "BeginPoolShutdown"
+      ],
+      "properties": [
+        "NoPushAfterPoolShutdown",
+        "NoClientLeakOnShutdown",
+        "ShutdownCompletes"
+      ],
+      "configs": [
+        "client_ownership_shutdown",
+        "client_shutdown_liveness"
+      ],
+      "abstractions": "Models @input.close and joining the reactor thread until select_loop exits.",
+      "sha256": "5d110c4d848f4db9"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#select_loop",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "ReactorPopInput",
+        "ReactorEnterShutdownDrain",
+        "ReactorShutdownDrainToPool",
+        "ReactorShutdownDrainClose",
+        "ReactorFinishShutdown"
+      ],
+      "properties": [
+        "UniqueClientOwner",
+        "NoClientLeakOnShutdown",
+        "ShutdownCompletes"
+      ],
+      "configs": [
+        "client_ownership_shutdown",
+        "client_shutdown_liveness"
+      ],
+      "abstractions": "Models draining @input, waking registered clients, shutdown drain of remaining clients, and closing the selector; timeout sorting and nio4r readiness events are abstracted as nondeterministic wakeups.",
+      "sha256": "adcd336b79521e02"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#register",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "ReactorPopInput"
+      ],
+      "properties": [
+        "UniqueClientOwner",
+        "NoClientLeakOnShutdown"
+      ],
+      "configs": [
+        "client_ownership_shutdown"
+      ],
+      "abstractions": "Models adding an open client to the selector/timeout set; timeout bucket placement and ArgumentError rescue are excluded.",
+      "sha256": "245e9d9fab059f4a"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#wakeup!",
+      "spec": "ClientLifecycle.tla",
+      "tla": [
+        "ReactorWakeupToPool",
+        "ReactorWakeupClose",
+        "ReactorDeregister"
+      ],
+      "properties": [
+        "NoDeregisterAfterWorkerClose",
+        "UniqueClientOwner",
+        "NoDoubleClose"
+      ],
+      "configs": [
+        "client_reactor_deregister",
+        "client_ownership_shutdown"
+      ],
+      "abstractions": "Models the two-step sequence of calling @block.call(client) followed by @selector.deregister(client.to_io) and timeout deletion.",
+      "sha256": "8b78de96a453e543"
     }
   ],
   "complete_files": [
-    "lib/puma/thread_pool.rb"
+    "lib/puma/thread_pool.rb",
+    "lib/puma/reactor.rb"
   ],
   "unmodeled": [
     {
@@ -546,6 +769,46 @@
       "file": "lib/puma/thread_pool.rb",
       "method": "ThreadPool#shutdown_debug",
       "reason": "diagnostic backtrace output only"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#initialize",
+      "reason": "initializes empty selector, input queue, and timeout maps, as Init does"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#run",
+      "reason": "spawns the reactor thread running select_loop"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#expire_timeouts",
+      "reason": "timeout scheduling policy; any registered client may wake or time out nondeterministically"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#insert_timeout",
+      "reason": "internal timeout-lane bookkeeping only"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#delete_timeout",
+      "reason": "internal timeout-lane bookkeeping only"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#sort_early_timeouts!",
+      "reason": "internal timeout-lane sorting only"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#interests",
+      "reason": "nio4r :r/:w interest selection; readiness is nondeterministic in the model"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#requeue_moved_timeouts",
+      "reason": "internal timeout-lane reordering only"
     }
   ]
 }

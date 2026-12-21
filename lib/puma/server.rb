@@ -558,21 +558,47 @@ module Puma
     #
     # Return true if one or more requests were processed.
     def process_client(processor, client)
-      close_socket = true
+      owned = true
 
-      requests = 0
+      if @queue_requests
+        initial = begin
+          raise client.reactor_error if client.reactor_error
 
-      begin
-        raise client.reactor_error if client.reactor_error
+          if client.eagerly_finish { shutdown_body_limit }
+            :ready
+          else
+            client.set_read_timeout(@first_data_timeout)
+            :reactor
+          end
+        rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
+          client_error(e, client, 0)
+          :close
+        ensure
+          client.io_buffer.reset
+        end
 
-        if @queue_requests && !client.eagerly_finish { shutdown_body_limit }
-
-          client.set_read_timeout(@first_data_timeout)
-          if @reactor.add client
-            close_socket = false
+        case initial
+        when :close
+          return false
+        when :reactor
+          begin
+            if @reactor.add(client)
+              owned = false
+              return false
+            end
+          rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates handoff failures to client_error
+            client_error(e, client, 0) if owned
+            client.io_buffer.reset if owned
             return false
           end
         end
+      end
+
+      requests = 0
+      next_action = :close
+
+      processed = begin
+        raise client.reactor_error if client.reactor_error
 
         with_force_shutdown(client) do
           client.finish(@first_data_timeout) { shutdown_body_limit }
@@ -585,7 +611,8 @@ module Puma
           case handle_request(processor, client, requests + 1)
           when :close
           when :async
-            close_socket = false
+            owned = false
+            next_action = :async
           when :keep_alive
             requests += 1
 
@@ -605,12 +632,7 @@ module Puma
               if @thread_pool.waiting > 0
                 can_loop = true
               else
-                @thread_pool.with_mutex do
-                  unless shutting_down?
-                    @thread_pool << client
-                    close_socket = false
-                  end
-                end
+                next_action = :requeue
               end
             elsif @queue_requests
               if client.can_close?
@@ -618,22 +640,39 @@ module Puma
               else
                 client.set_read_timeout @first_data_timeout
               end
-              if @reactor.add client
-                close_socket = false
-              end
+              next_action = :reactor
             end
           end
         end
         true
       rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
         client_error(e, client, requests)
-        # The ensure tries to close +client+ down
+        next_action = :close
         requests > 0
       ensure
         client.io_buffer.reset
-
-        close_client_safely(client) if close_socket
       end
+
+      begin
+        case next_action
+        when :requeue
+          @thread_pool.with_mutex do
+            unless shutting_down?
+              @thread_pool << client
+              owned = false
+            end
+          end
+        when :reactor
+          owned = false if @reactor.add(client)
+        end
+      rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates handoff failures (e.g. ThreadError) to client_error
+        client_error(e, client, requests) if owned
+        client.io_buffer.reset if owned
+      end
+
+      processed
+    ensure
+      close_client_safely(client) if owned
     end
 
     # Accepting fails while the process is out of file descriptors or memory.

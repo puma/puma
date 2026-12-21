@@ -6,6 +6,8 @@ on:
     paths:
       - 'lib/puma/thread_pool.rb'
       - 'lib/puma/server.rb'
+      - 'lib/puma/reactor.rb'
+      - 'lib/puma/response.rb'
       - 'test/tla/**'
       - '.github/workflows/tla.yml'
   workflow_dispatch:
