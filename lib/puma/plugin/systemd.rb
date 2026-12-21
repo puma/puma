@@ -100,9 +100,6 @@ Puma::Plugin.create do
     1_000_000.0
   end
 
-  # Each notification opens a socket, so it can fail temporarily (e.g. EMFILE).
-  # Watchdog pings run at half of systemd's deadline, so retry sooner than the
-  # next interval. Log once per outage.
   def notify_every(interval, log_writer, name)
     failing = false
     loop do
