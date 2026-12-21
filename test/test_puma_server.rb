@@ -450,6 +450,18 @@ class TestPumaServer < PumaServerTestBase
     assert_equal body, data
   end
 
+  def test_response_after_client_closes_write_side
+    server_run do |env|
+      env["puma.socket"].wait_readable(2)
+      [200, {}, ["ok"]]
+    end
+
+    socket = send_http GET_10
+    socket.close_write
+
+    assert_equal "HTTP/1.0 200 OK\r\ncontent-length: 2\r\n\r\nok", socket.read_response
+  end
+
   def test_connection_closed
     checking = false
     server_run do |env|
@@ -460,7 +472,7 @@ class TestPumaServer < PumaServerTestBase
     end
     socket = new_socket
     client_port = socket.local_address.ip_port
-    @server.define_singleton_method(:closed_socket?) do |server_socket|
+    @server.define_singleton_method(:closed_socket?) do |server_socket, **|
       checking && server_socket.to_io.remote_address.ip_port == client_port
     rescue SystemCallError
       false
