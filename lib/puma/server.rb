@@ -557,40 +557,38 @@ module Puma
     #
     # Return true if one or more requests were processed.
     def process_client(processor, client)
+      owned = true
+
       if @queue_requests
-        completed = false
         initial = begin
           raise client.reactor_error if client.reactor_error
 
-          res = if client.eagerly_finish { shutdown_body_limit }
+          if client.eagerly_finish { shutdown_body_limit }
             :ready
           else
             client.set_read_timeout(@first_data_timeout)
             :reactor
           end
-          completed = true
-          res
         rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
           client_error(e, client, 0)
-          completed = true
           :close
         ensure
           client.io_buffer.reset
-          close_client_safely(client) unless completed
         end
 
         case initial
         when :close
-          close_client_safely(client)
           return false
         when :reactor
-          return false if @reactor.add(client)
+          if @reactor.add(client)
+            owned = false
+            return false
+          end
         end
       end
 
       requests = 0
       next_action = :close
-      completed = false
 
       processed = begin
         raise client.reactor_error if client.reactor_error
@@ -638,38 +636,32 @@ module Puma
             end
           end
         end
-        completed = true
         true
       rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
         client_error(e, client, requests)
         next_action = :close
-        completed = true
         requests > 0
       ensure
         client.io_buffer.reset
-        close_client_safely(client) unless completed
       end
 
       case next_action
       when :requeue
-        queued = @thread_pool.with_mutex do
-          if shutting_down?
-            false
-          else
+        @thread_pool.with_mutex do
+          unless shutting_down?
             @thread_pool << client
-            true
+            owned = false
           end
         end
-        close_client_safely(client) unless queued
       when :reactor
-        close_client_safely(client) unless @reactor.add(client)
-      when :close
-        close_client_safely(client)
+        owned = false if @reactor.add(client)
       when :async
-        # Connection hijacked; owned by application
+        owned = false
       end
 
       processed
+    ensure
+      close_client_safely(client) if owned
     end
 
     # Accepting fails while the process is out of file descriptors or memory.

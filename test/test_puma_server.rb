@@ -28,11 +28,14 @@ class PumaServerTestBase < PumaTest
 
     @log_writer = Puma::LogWriter.strings
     @events = Puma::Events.new
+    @tracked_clients = []
     @server = Puma::Server.new @app, @events, {log_writer: @log_writer, date_header: false}
   end
 
   def teardown
     @server.stop(true)
+    leaked = @tracked_clients.reject { |c| c.closed? || c.hijacked }
+    assert_empty leaked, "Leaked open Puma::Client(s) after server.stop(true): #{leaked.map(&:inspect).join(', ')}"
   end
 
   def server_run(**options, &block)
@@ -40,6 +43,14 @@ class PumaServerTestBase < PumaTest
     options[:min_threads] ||= 1
     options[:date_header] ||= false
     @server = Puma::Server.new block || @app, @events, options
+    tracked = @tracked_clients
+    @server.singleton_class.prepend(Module.new do
+      define_method(:new_client) do |*args|
+        client = super(*args)
+        tracked << client
+        client
+      end
+    end)
     @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
     @server.run
   ensure
@@ -3997,6 +4008,7 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_pipelined_keepalive_requeue_does_not_reset_io_buffer_after_handoff
+    skip_unless :unix
     server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
 
     socket_server, socket_client = UNIXSocket.pair
@@ -4025,6 +4037,7 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_reactor_handoff_does_not_reset_io_buffer_after_handoff
+    skip_unless :unix
     server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
 
     socket_server, socket_client = UNIXSocket.pair
@@ -4052,6 +4065,7 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_initial_reactor_handoff_does_not_reset_io_buffer_after_handoff
+    skip_unless :unix
     server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
 
     socket_server, socket_client = UNIXSocket.pair
