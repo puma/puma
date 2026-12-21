@@ -580,8 +580,14 @@ module Puma
         when :close
           return false
         when :reactor
-          if @reactor.add(client)
-            owned = false
+          begin
+            if @reactor.add(client)
+              owned = false
+              return false
+            end
+          rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates handoff failures to client_error
+            client_error(e, client, 0) if owned
+            client.io_buffer.reset if owned
             return false
           end
         end
@@ -646,16 +652,21 @@ module Puma
         client.io_buffer.reset
       end
 
-      case next_action
-      when :requeue
-        @thread_pool.with_mutex do
-          unless shutting_down?
-            @thread_pool << client
-            owned = false
+      begin
+        case next_action
+        when :requeue
+          @thread_pool.with_mutex do
+            unless shutting_down?
+              @thread_pool << client
+              owned = false
+            end
           end
+        when :reactor
+          owned = false if @reactor.add(client)
         end
-      when :reactor
-        owned = false if @reactor.add(client)
+      rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates handoff failures (e.g. ThreadError) to client_error
+        client_error(e, client, requests) if owned
+        client.io_buffer.reset if owned
       end
 
       processed
