@@ -163,7 +163,7 @@ module Puma
           @pidfile            ||= @config.options[:pidfile]
         end
       end
-    rescue => e # rubocop:disable Puma/NoRescueStandardError
+    rescue => e # rubocop:disable Puma/NoRescueStandardError -- CLI initialization and user config file evaluation boundary
       @stdout.puts e.message
       exit 1
     end
@@ -330,7 +330,7 @@ module Puma
         send_signal
       end
 
-    rescue => e # rubocop:disable Puma/NoRescueStandardError
+    rescue => e # rubocop:disable Puma/NoRescueStandardError -- Top-level control CLI command boundary
       message e.message
       exit 1
     end

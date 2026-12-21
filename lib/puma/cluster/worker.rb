@@ -60,7 +60,7 @@ module Puma
 
         begin
           @server = start_server
-        rescue Exception => e # rubocop:disable Lint/RescueException
+        rescue Exception => e # rubocop:disable Lint/RescueException -- Must log any worker boot failure (including ScriptError/LoadError) before exiting
           log "! Unable to start worker"
           log e
           log e.backtrace.join("\n    ")

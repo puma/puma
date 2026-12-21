@@ -370,7 +370,7 @@ module Puma
           else
             block.call arg
           end
-        rescue => e # rubocop:disable Puma/NoRescueStandardError
+        rescue => e # rubocop:disable Puma/NoRescueStandardError -- User-supplied lifecycle hook boundary
           handle_hook_error e, key, log_writer
         end
       end
