@@ -117,7 +117,8 @@ module Puma
         max_delay: @options[:wait_for_less_busy_worker] || 0 # Real default is in Configuration::DEFAULTS, this is for unit testing
       )
 
-      if @options[:fiber_per_request]
+      @fiber_per_request = @options[:fiber_per_request]
+      if @fiber_per_request
         singleton_class.prepend(FiberPerRequest)
       end
 
@@ -573,8 +574,6 @@ module Puma
         rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates all client failures to client_error
           client_error(e, client, 0)
           :close
-        ensure
-          client.io_buffer.reset
         end
 
         case initial
@@ -588,7 +587,6 @@ module Puma
             end
           rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates handoff failures to client_error
             client_error(e, client, 0) if owned
-            client.io_buffer.reset if owned
             return false
           end
         end
@@ -649,8 +647,6 @@ module Puma
         client_error(e, client, requests)
         next_action = :close
         requests > 0
-      ensure
-        client.io_buffer.reset
       end
 
       begin
@@ -667,7 +663,6 @@ module Puma
         end
       rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Per-client error boundary; delegates handoff failures (e.g. ThreadError) to client_error
         client_error(e, client, requests) if owned
-        client.io_buffer.reset if owned
       end
 
       processed
