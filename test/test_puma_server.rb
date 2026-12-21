@@ -3968,6 +3968,141 @@ class TestPumaServer < PumaServerTestBase
     assert_match(/\AHTTP\/1\.1 500 Internal Server Error\r\n/, response)
   end
 
+  def test_body_close_raises_keep_alive
+    finished = []
+    lowlevel_errors = []
+    error_body = ArrayClose.new(["error"])
+
+    server_run(lowlevel_error_handler: ->(e, _env) { lowlevel_errors << e; [500, {}, error_body] }) do |env|
+      if env["PATH_INFO"] == "/first"
+        body = Object.new
+        body.define_singleton_method(:each) { |&blk| blk.call "ok" }
+        body.define_singleton_method(:close) { raise "close boom" }
+        env["rack.response_finished"] << ->(_e, status, _h, err) { finished << [:first, status, err&.message] }
+        env["rack.response_finished"] << ->(_e, status, _h, err) { finished << [:second, status, err&.message] }
+        [200, { "content-type" => "text/plain", "content-length" => "2" }, body]
+      else
+        [200, { "content-type" => "text/plain", "content-length" => "6" }, ["second"]]
+      end
+    end
+
+    socket = new_socket
+    socket << "GET /first HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    first = socket.read_response
+    assert_equal "HTTP/1.1 200 OK", first.status
+    assert_equal "ok", first.body
+
+    socket << "GET /second HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    second = socket.read_response
+    assert_equal "HTTP/1.1 200 OK", second.status
+    assert_equal "second", second.body
+
+    assert_equal [[:second, 200, "close boom"], [:first, 200, "close boom"]], finished
+    assert_equal ["close boom"], lowlevel_errors.map(&:message)
+    assert error_body.closed?
+    assert_includes @log_writer.stderr.string, "close boom"
+  end
+
+  def test_body_close_raises_connection_close
+    finished_error = nil
+    body = Object.new
+    body.define_singleton_method(:each) { |&blk| blk.call "ok" }
+    body.define_singleton_method(:close) { raise "close boom" }
+
+    server_run do |env|
+      env["rack.response_finished"] << ->(_e, _s, _h, err) { finished_error = err }
+      [200, { "content-type" => "text/plain", "content-length" => "2" }, body]
+    end
+
+    response = send_http_read_all "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 2\r\n\r\nok", response
+    assert_equal "close boom", finished_error&.message
+    assert_includes @log_writer.stderr.string, "close boom"
+  end
+
+  def test_body_close_raises_pipelined
+    finished_error = nil
+    requests = []
+
+    server_run do |env|
+      requests << env["PATH_INFO"]
+      if env["PATH_INFO"] == "/first"
+        body = Object.new
+        body.define_singleton_method(:each) { |&blk| blk.call "first" }
+        body.define_singleton_method(:close) { raise "close boom" }
+        env["rack.response_finished"] << ->(_e, _s, _h, err) { finished_error = err }
+        [200, { "content-type" => "text/plain", "content-length" => "5" }, body]
+      else
+        [200, { "content-type" => "text/plain", "content-length" => "6" }, ["second"]]
+      end
+    end
+
+    response = send_http_read_all(
+      "GET /first HTTP/1.1\r\nHost: test.com\r\n\r\n" \
+      "GET /second HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    )
+
+    expected =
+      "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nfirst" \
+      "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 6\r\n\r\nsecond"
+    assert_equal expected, response
+    assert_equal ["/first", "/second"], requests
+    assert_equal "close boom", finished_error&.message
+  end
+
+  def test_body_close_raises_pipelined_streamed
+    finished_error = nil
+    requests = []
+
+    server_run do |env|
+      requests << env["PATH_INFO"]
+      if env["PATH_INFO"] == "/first"
+        body = Object.new
+        body.define_singleton_method(:each) { |&blk| blk.call "first" }
+        body.define_singleton_method(:close) { raise "close boom" }
+        env["rack.response_finished"] << ->(_e, _s, _h, err) { finished_error = err }
+        [200, { "content-type" => "text/plain" }, body]
+      else
+        [200, { "content-type" => "text/plain", "content-length" => "6" }, ["second"]]
+      end
+    end
+
+    response = send_http_read_all(
+      "GET /first HTTP/1.1\r\nHost: test.com\r\n\r\n" \
+      "GET /second HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    )
+
+    expected =
+      "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\n\r\n5\r\nfirst\r\n0\r\n\r\n" \
+      "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 6\r\n\r\nsecond"
+    assert_equal expected, response
+    assert_equal ["/first", "/second"], requests
+    assert_equal "close boom", finished_error&.message
+  end
+
+  def test_body_each_and_close_both_raise_preserves_original_error
+    finished_error = nil
+    body = Object.new
+    body.define_singleton_method(:each) do |&blk|
+      blk.call "partial"
+      raise "each boom"
+    end
+    body.define_singleton_method(:close) { raise "close boom" }
+
+    server_run do |env|
+      env["rack.response_finished"] << ->(_e, _s, _h, err) { finished_error = err }
+      [200, { "content-type" => "text/plain" }, body]
+    end
+
+    response = send_http_read_all "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
+
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\n\r\n7\r\npartial\r\n", response
+    assert_equal "each boom", finished_error&.message
+    assert_includes @log_writer.stderr.string, "each boom"
+    assert_includes @log_writer.stderr.string, "close boom"
+  end
+
   def test_response_write_boundaries
     chunked_arr = Class.new(Array) { def to_ary; nil; end }
     small_file = "a" * 1024
