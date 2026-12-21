@@ -97,6 +97,7 @@ class TestPumaUnixSocket < PumaTest
 
   def test_unix_inherited_listener_remote_address
     skip_unless :unix
+    skip_if :jruby, suffix: ' - for_fd on UNIXServer raises ClassCastException'
     @tmp_socket_path = tmp_path('.sock')
     unix_server = UNIXServer.new(@tmp_socket_path)
     app = lambda { |env| [200, {}, [env['REMOTE_ADDR']]] }
@@ -125,6 +126,7 @@ class TestPumaUnixSocket < PumaTest
 
   def test_unix_inherited_tcp_server_wrapper_remote_address
     skip_unless :unix
+    skip_if :jruby, suffix: ' - for_fd on UNIXServer raises ClassCastException'
     @tmp_socket_path = tmp_path('.sock')
     unix_server = UNIXServer.new(@tmp_socket_path)
     tcp_wrapped = TCPServer.for_fd(unix_server.fileno)
