@@ -666,7 +666,7 @@ module Puma
           end
           next
         when TRANSFER_ENCODING
-          next unless http_11 && !resp_info[:transfer_encoding] && vs.is_a?(::String) && vs.downcase == CHUNKED
+          next unless !resp_info[:transfer_encoding] && vs.is_a?(::String) && vs.downcase == CHUNKED
           next if status == 204 || status == 205 || status == 304 || status < 200
           resp_info[:transfer_encoding] = vs
           next
@@ -706,6 +706,8 @@ module Puma
       if resp_info[:transfer_encoding]
         if resp_info[:content_length]
           resp_info[:transfer_encoding] = nil
+        elsif !http_11
+          raise "Invalid response: transfer-encoding: chunked requires an HTTP/1.1 request, got #{proto}"
         else
           resp_info[:allow_chunked] = false
           io_buffer << TRANSFER_ENCODING_CHUNKED
