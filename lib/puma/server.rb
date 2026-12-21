@@ -204,7 +204,7 @@ module Puma
     end
 
     if closed_socket_supported?
-      def closed_socket?(socket)
+      def closed_socket?(socket, include_half_closed: false)
         skt = socket.to_io
         return false unless skt.kind_of?(TCPSocket) && @precheck_closing
 
@@ -222,11 +222,12 @@ module Puma
             return false
           end
           # TIME_WAIT: 6, CLOSE: 7, CLOSE_WAIT: 8, LAST_ACK: 9, CLOSING: 11
-          (state >= 6 && state <= 9) || state == 11
+          return include_half_closed if state == 8
+          state == 6 || state == 7 || state == 9 || state == 11
         end
       end
     else
-      def closed_socket?(socket)
+      def closed_socket?(socket, include_half_closed: false)
         false
       end
     end

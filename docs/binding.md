@@ -6,7 +6,9 @@ Bind Puma to a socket with the `-b` (or `--bind`) flag:
 $ puma -b tcp://127.0.0.1:9292
 ```
 
-When using a TCP socket on Linux, Puma will automatically skip requests whose connection has closed by the time it's taken from the queue. If you'd like to avoid wasting time on connections that are closing after your app starts handling them, you can call `env["puma.connection_closed?"]` at any time during the lifecycle of a request. A `false` result does not guarantee that the connection will remain open. Puma cannot check this for you during a request: it is waiting for your app to return a response.
+On Linux, Puma skips queued requests when the TCP connection is already closed. If the client closes only its write side after sending a request, Puma still processes the request and sends the response.
+
+Your app can call `env["puma.connection_closed?"]` while handling a request. This check also returns `true` when the client has closed its write side and may still be waiting for the response. A `false` result does not guarantee that the connection will remain open.
 
 To use a UNIX Socket instead of TCP:
 
