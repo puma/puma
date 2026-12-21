@@ -4007,7 +4007,7 @@ class TestPumaServer < PumaServerTestBase
     end
   end
 
-  def test_pipelined_keepalive_requeue_does_not_reset_io_buffer_after_handoff
+  def test_pipelined_keepalive_requeue_does_not_touch_client_after_handoff
     skip_unless :unix
     server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
 
@@ -4017,26 +4017,29 @@ class TestPumaServer < PumaServerTestBase
     client = @server.new_client(socket_server, socket_server)
     processor = Puma::ThreadPool::ProcessorThread.new(@pool)
 
-    handoff_buffer = nil
+    handed_off = false
+    post_handoff_calls = []
+    proxy = Object.new
+    proxy.define_singleton_method(:method_missing) do |name, *args, &blk|
+      post_handoff_calls << name if handed_off
+      client.public_send(name, *args, &blk)
+    end
+    proxy.define_singleton_method(:respond_to_missing?) { |name, include_private = false| client.respond_to?(name, include_private) }
+
     @pool.stub(:waiting, 0) do
-      @pool.stub(:<<, ->(c) {
-        # Simulate another worker thread immediately picking up +c+ and
-        # buffering response headers before File.open yields the GVL.
-        c.io_buffer << "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
-        handoff_buffer = c.io_buffer
-      }) do
-        @server.process_client(processor, client)
+      @pool.stub(:<<, ->(_c) { handed_off = true }) do
+        @server.process_client(processor, proxy)
       end
     end
 
-    refute_nil handoff_buffer, "expected client to be requeued to thread pool"
-    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n", handoff_buffer.string
+    assert handed_off, "expected client to be requeued to thread pool"
+    assert_empty post_handoff_calls, "client was touched after handoff: #{post_handoff_calls.inspect}"
   ensure
     socket_client&.close
     socket_server&.close
   end
 
-  def test_reactor_handoff_does_not_reset_io_buffer_after_handoff
+  def test_reactor_handoff_does_not_touch_client_after_handoff
     skip_unless :unix
     server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
 
@@ -4047,46 +4050,108 @@ class TestPumaServer < PumaServerTestBase
     processor = Puma::ThreadPool::ProcessorThread.new(@pool)
     reactor = @server.instance_variable_get(:@reactor)
 
-    handoff_buffer = nil
-    reactor.stub(:add, ->(c) {
-      # Simulate reactor immediately waking up and another worker buffering headers.
-      c.io_buffer << "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
-      handoff_buffer = c.io_buffer
-      true
-    }) do
-      @server.process_client(processor, client)
+    handed_off = false
+    post_handoff_calls = []
+    proxy = Object.new
+    proxy.define_singleton_method(:method_missing) do |name, *args, &blk|
+      post_handoff_calls << name if handed_off
+      client.public_send(name, *args, &blk)
+    end
+    proxy.define_singleton_method(:respond_to_missing?) { |name, include_private = false| client.respond_to?(name, include_private) }
+
+    reactor.stub(:add, ->(_c) { handed_off = true }) do
+      @server.process_client(processor, proxy)
     end
 
-    refute_nil handoff_buffer, "expected client to be handed to reactor"
-    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n", handoff_buffer.string
+    assert handed_off, "expected client to be handed to reactor"
+    assert_empty post_handoff_calls, "client was touched after handoff: #{post_handoff_calls.inspect}"
   ensure
     socket_client&.close
     socket_server&.close
   end
 
-  def test_initial_reactor_handoff_does_not_reset_io_buffer_after_handoff
+  def test_initial_reactor_handoff_does_not_touch_client_after_handoff
     skip_unless :unix
     server_run(min_threads: 1, max_threads: 1) { |_env| [200, { "content-type" => "text/plain" }, ["ok"]] }
 
     socket_server, socket_client = UNIXSocket.pair
-    # No request data sent yet, so eagerly_finish returns false and hands to reactor.
     client = @server.new_client(socket_server, socket_server)
     processor = Puma::ThreadPool::ProcessorThread.new(@pool)
     reactor = @server.instance_variable_get(:@reactor)
 
-    handoff_buffer = nil
-    reactor.stub(:add, ->(c) {
-      c.io_buffer << "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n"
-      handoff_buffer = c.io_buffer
-      true
-    }) do
-      refute @server.process_client(processor, client)
+    handed_off = false
+    post_handoff_calls = []
+    proxy = Object.new
+    proxy.define_singleton_method(:method_missing) do |name, *args, &blk|
+      post_handoff_calls << name if handed_off
+      client.public_send(name, *args, &blk)
+    end
+    proxy.define_singleton_method(:respond_to_missing?) { |name, include_private = false| client.respond_to?(name, include_private) }
+
+    reactor.stub(:add, ->(_c) { handed_off = true }) do
+      refute @server.process_client(processor, proxy)
     end
 
-    refute_nil handoff_buffer, "expected client to be handed to reactor"
-    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n", handoff_buffer.string
+    assert handed_off, "expected client to be handed to reactor"
+    assert_empty post_handoff_calls, "client was touched after handoff: #{post_handoff_calls.inspect}"
   ensure
     socket_client&.close
     socket_server&.close
+  end
+
+  def test_prepare_response_uses_narrow_client_interface
+    skip_unless :unix
+    server_run(min_threads: 1, max_threads: 1)
+    narrow_client_class = Struct.new(:env, :io, :requests_served, :take_pending_write)
+    socket_server, socket_client = UNIXSocket.pair
+    client = narrow_client_class.new(
+      { "REQUEST_METHOD" => "GET", "SERVER_PROTOCOL" => "HTTP/1.1" },
+      socket_server,
+      0,
+      nil
+    ).freeze
+
+    refute_respond_to client, :io_buffer
+    result = @server.prepare_response(200, { "content-type" => "text/plain" }, ["hello"], 1, client)
+    assert_equal :keep_alive, result
+
+    socket_server.close
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nhello", socket_client.read
+  ensure
+    socket_client&.close
+    socket_server&.close unless socket_server&.closed?
+  end
+
+  def test_reentrant_prepare_response_does_not_corrupt_buffers
+    skip_unless :unix
+    server_run(min_threads: 1, max_threads: 1)
+    narrow_client_class = Struct.new(:env, :io, :requests_served, :take_pending_write)
+
+    outer_server, outer_client = UNIXSocket.pair
+    inner_server, inner_client = UNIXSocket.pair
+
+    env = { "REQUEST_METHOD" => "GET", "SERVER_PROTOCOL" => "HTTP/1.1" }
+    c_outer = narrow_client_class.new(env, outer_server, 0, nil).freeze
+    c_inner = narrow_client_class.new(env, inner_server, 0, nil).freeze
+
+    reentrant_body = Object.new
+    srv = @server
+    reentrant_body.define_singleton_method(:each) { |&b| b.call("outer") }
+    reentrant_body.define_singleton_method(:to_ary) do
+      srv.prepare_response(200, { "content-type" => "text/plain" }, ["inner"], 1, c_inner)
+      ["outer"]
+    end
+
+    @server.prepare_response(200, { "content-type" => "text/plain" }, reentrant_body, 1, c_outer)
+
+    outer_server.close
+    inner_server.close
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\nouter", outer_client.read
+    assert_equal "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 5\r\n\r\ninner", inner_client.read
+  ensure
+    outer_client&.close
+    outer_server&.close unless outer_server&.closed?
+    inner_client&.close
+    inner_server&.close unless inner_server&.closed?
   end
 end

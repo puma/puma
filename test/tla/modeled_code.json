@@ -465,7 +465,7 @@
         "client_shutdown_liveness"
       ],
       "abstractions": "Models client ownership across all handoff paths (@thread_pool << client, @reactor.add client, :async) and the non-atomic ensure block (client.io_buffer.reset and close_client_safely); HTTP parsing and error-response formatting are excluded.",
-      "sha256": "a54de6dae5860885"
+      "sha256": "dcb11a88fe569c62"
     },
     {
       "file": "lib/puma/server.rb",
