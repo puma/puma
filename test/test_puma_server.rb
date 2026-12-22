@@ -1559,15 +1559,27 @@ class TestPumaServer < PumaServerTestBase
     assert_equal 1, calls
   end
 
-  def test_Expect_100_continue_callback_false_sends_continue
+  def test_Expect_100_continue_callback_receives_normalized_env_before_body
     seen = Queue.new
-    callback = ->(env) { seen << env; false }
-    server_run(continue_callback: callback) { [200, {}, [""]] }
+    callback = ->(env) { seen << env.dup; false }
+    server_run(continue_callback: callback) { |env| [200, {}, [env['rack.input'].read]] }
 
-    response = send_http_read_all "GET /upload HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nExpect: 100-continue\r\n\r\n"
+    response = send_http_read_all "POST http://example.com:8080/upload?a=1 HTTP/1.1\r\n" \
+      "Host: test.com\r\nConnection: close\r\nX_Custom: value\r\n" \
+      "Expect: 100-continue\r\nContent-Length: 5\r\n\r\nhello"
 
-    assert_equal "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
-    assert_equal '/upload', seen.pop(true)['PATH_INFO']
+    assert_equal "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 5\r\n\r\nhello", response
+    env = seen.pop(true)
+    assert_equal '/upload', env['PATH_INFO']
+    assert_equal 'a=1', env['QUERY_STRING']
+    assert_equal 'example.com', env['SERVER_NAME']
+    assert_equal '8080', env['SERVER_PORT']
+    assert_equal 'http', env['rack.url_scheme']
+    assert_equal @host, env['REMOTE_ADDR']
+    assert_equal 'value', env['HTTP_X_CUSTOM']
+    refute_nil env['puma.socket']
+    assert_respond_to env['rack.hijack'], :call
+    assert_kind_of Puma::NullIO, env['rack.input']
   end
 
   def test_Expect_100_continue_callback_response_skips_body
