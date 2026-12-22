@@ -3815,28 +3815,30 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_update_thread_pool_min_max
-    # delay enough that 5 requests back up faster than threads finish them,
-    # so the pool spawns up to max rather than reusing the existing thread
-    @app = ->(env) do
-      sleep 0.1
+    started = Queue.new
+    release = Queue.new
+    server_run(min_threads: 1, max_threads: 1, auto_trim_time: 1) do |env|
+      started << true
+      release.pop
       [200, {}, [env['rack.url_scheme']]]
     end
-
-    server_run(min_threads: 1, max_threads: 1, auto_trim_time: 1)
 
     assert_equal 1, @server.stats[:running]
 
     @server.update_thread_pool_min_max(min: 3, max: 3)
 
-    # By making multiple requests, we can ensure that the pool is filled up to the max.
-    req_ary = send_http_array 5
-    req_ary.map { |req| req.read_response }
+    requests = send_http_array 5
+    Timeout.timeout(5) { 3.times { started.pop } }
+    release.close
+    requests.each(&:read_response)
 
     assert_equal 3, @pool.max
     assert_equal 3, @pool.min
     assert_equal 3, @server.max_threads
     assert_equal 3, @server.min_threads
-    assert_equal 3, @pool&.spawned
+    assert_equal 3, @pool.spawned
+  ensure
+    release.close
   end
 
   def test_plugin_control_update_thread_pool_min_max_preserves_defaults

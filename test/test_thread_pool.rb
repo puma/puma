@@ -651,13 +651,8 @@ class TestThreadPool < PumaTest
 
     assert_equal 1, pool.spawned
 
-    # Thread.pass helps with intermittent tests, JRuby
     pool.trim
-    Thread.pass
-    sleep 0.1 unless Puma::IS_MRI # intermittent without
     assert_equal 0, pool.spawned
-    Thread.pass
-    sleep 0.1 unless Puma::IS_MRI # intermittent without
     assert_equal 1, exited.length
   end
 
@@ -671,8 +666,7 @@ class TestThreadPool < PumaTest
       assert_equal 2, pool.spawned
     end
 
-    start = Time.now
-    Thread.pass until pool.spawned == 1 || Time.now - start > 1
+    wait_until { pool.spawned == 1 }
 
     assert_equal 1, pool.spawned
   end
@@ -718,8 +712,7 @@ class TestThreadPool < PumaTest
     pool << 1
     pool << 2
 
-    start = Time.now
-    Thread.pass until pool.spawned == 0 || Time.now - start > 1
+    wait_until { pool.spawned == 0 }
 
     assert_equal 0, pool.spawned
   end
@@ -782,17 +775,17 @@ class TestThreadPool < PumaTest
   end
 
   def test_correct_waiting_count_for_killed_threads
-    pool = new_pool(1, 1) { |_| }
-    sleep 1
+    processed = Queue.new
+    pool = new_pool(1, 1) { |_, work| processed << work }
+    assert_equal 1, pool.waiting
 
-    # simulate our waiting processor thread getting killed for whatever reason
-    pool.instance_eval { @processors[0].kill }
-    sleep 1
+    victim = pool.instance_variable_get(:@processors).first
+    victim.kill
+    assert victim.join(1), "worker did not exit"
     pool.reap
-    sleep 1
 
     pool << 0
-    sleep 1
+    assert_equal 0, Timeout.timeout(1) { processed.pop }
     assert_equal 0, pool.backlog
   end
 

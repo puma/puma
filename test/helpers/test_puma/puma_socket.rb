@@ -228,13 +228,11 @@ module TestPuma
     # @param len [Integer] the number of requests to send
     # @return [Array<PumaSSLSocket, PumaTCPSocket, PumaUNIXSocket>]
     #
-    def send_http_array(req = GET_11, len, dly: 0.000_1, max_retries: 5)
+    def send_http_array(req = GET_11, len, max_retries: 5)
       Array.new(len) {
         retries = 0
         begin
-          skt = send_http req
-          sleep dly if dly
-          skt
+          send_http req
         rescue Errno::ECONNREFUSED
           retries += 1
           if retries < max_retries
