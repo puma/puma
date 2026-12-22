@@ -114,24 +114,21 @@ class TestIntegrationSingle < TestIntegration
         # Single#stop_blocked logs before @server.stop wakes the accept loop
         # and closes @binder, so wait until the listening socket actually
         # refuses new connections while `first` is still held in the app.
-        deadline = Process.clock_gettime(PROC_CLK_MONO) + RESP_READ_TIMEOUT
-        refused = false
-        while Process.clock_gettime(PROC_CLK_MONO) < deadline
+        refused = poll_until(timeout: RESP_READ_TIMEOUT) do
           begin
             TCPSocket.new(HOST, bind_port).close
+            false
           rescue Errno::ECONNREFUSED
-            refused = true
-            break
+            true
           rescue Errno::ECONNRESET, Errno::ECONNABORTED
-            # Listener closed mid-handshake; retry to confirm ECONNREFUSED.
+            false
           end
-          sleep 0.01
         end
         assert refused, 'server continued accepting new connections after SIGTERM'
       ensure
         release.close
       end
-      assert_equal 'Finished', read_body(first)
+      assert_equal @pid.to_s, read_body(first)
     end
 
     wait_server 15

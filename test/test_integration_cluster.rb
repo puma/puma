@@ -417,24 +417,24 @@ class TestIntegrationCluster < TestIntegration
   end
 
   def test_queue_requests_disabled_does_not_pin_new_requests_to_busy_worker
-    cli_server "-w #{workers} -t 1:1 test/rackup/sleep_pid.ru", config: "queue_requests false"
-
-    get_worker_pids # wait for workers to boot
-
-    slow = Thread.new { read_body(fast_connect("sleep2"), 5).split.last.to_i }
-    sleep 0.5
-
-    mutex = Mutex.new
-    fast_pids = []
-    Array.new(8) do
-      Thread.new do
-        pid = read_body(fast_connect("sleep0"), 3).split.last.to_i
-        mutex.synchronize { fast_pids << pid }
+    TCPServer.open(HOST, 0) do |gate|
+      cli_server "-w #{workers} -t 1:1 test/rackup/request_gate.ru", config: "queue_requests false",
+        env: { 'GATE_PORT' => gate.addr[1].to_s }
+      pids = get_worker_pids
+      slow = connect('held')
+      assert gate.wait_readable(LOG_TIMEOUT), "slow request did not enter the app"
+      release = gate.accept
+      begin
+        requests = Array.new(8) { fast_connect }
+        fast_pids = requests.map { |socket| read_body(socket, 3).to_i }
+      ensure
+        release.close
       end
-    end.each(&:join)
 
-    assert_equal 1, fast_pids.uniq.size
-    refute_equal slow.value, fast_pids.first
+      slow_pid = read_body(slow).to_i
+      assert_includes pids, slow_pid
+      assert_equal pids - [slow_pid], fast_pids.uniq
+    end
   end
 
   def test_worker_index_is_with_in_options_limit
