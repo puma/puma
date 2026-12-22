@@ -76,23 +76,11 @@ class TestPumaServerSSL < PumaTest
 
   def test_request_wont_block_thread
     start_server
-    # Open a connection and give enough data to trigger a read, then wait
-    ctx = OpenSSL::SSL::SSLContext.new
-    ctx.verify_mode = OpenSSL::SSL::VERIFY_NONE
-    @bind_port = @server.connected_ports[0]
-
     socket = send_http "HEAD", ctx: new_ctx
-    sleep 0.1
-
-    # Capture the amount of threads being used after connecting and being idle
-    thread_pool = @server.instance_variable_get(:@thread_pool)
-    busy_threads = thread_pool.spawned - thread_pool.waiting
-
+    reactor = @server.instance_variable_get(:@reactor)
+    assert poll_until(timeout: 2) { reactor.reactor_size == 1 && @server.stats[:busy_threads].zero? },
+      "Our connection is monopolizing a thread"
     socket.close
-
-    # The thread pool should be empty since the request would block on read
-    # and our request should have been moved to the reactor.
-    assert busy_threads.zero?, "Our connection is monopolizing a thread"
   end
 
   def test_very_large_return
@@ -148,8 +136,7 @@ class TestPumaServerSSL < PumaTest
       send_http_read_response ctx: client_ctx
     end
 
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-    sleep 0.01 until @log_writer.error || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    wait_until("TLS rejection to be logged", timeout: 5) { @log_writer.error }
 
     assert_match(/unsupported protocol|version too low/, @log_writer.error&.message.to_s)
 
@@ -194,15 +181,11 @@ class TestPumaServerSSL < PumaTest
 
     tcp.join
     ssl.join
-    sleep 1.0
 
     assert_nil body_http
     assert_equal "https", body_https
 
-    thread_pool = @server.instance_variable_get(:@thread_pool)
-    busy_threads = thread_pool.spawned - thread_pool.waiting
-
-    assert busy_threads.zero?, "Our connection wasn't dropped"
+    assert poll_until(timeout: 2) { @server.stats[:busy_threads].zero? }, "Our connection wasn't dropped"
   end
 
   def test_http_10_close_no_errors
@@ -372,9 +355,9 @@ class TestPumaServerSSLClient < PumaTest
       client_error = e
     end
 
-    sleep 0.1
     assert_equal !!error, !!client_error, client_error
     if error && !error.eql?(true)
+      wait_until("TLS error details", timeout: 5) { log_writer.addr && (!subject || log_writer.cert) }
       assert_match error, log_writer.error.message
       assert_includes host_addrs, log_writer.addr
     end
@@ -590,7 +573,7 @@ class TestPumaServerSSLClientCloseError < PumaTest
     skt = new_socket host: LOCALHOST, ctx: ctx
     yield skt
 
-    sleep 0.1
+    wait_until("TLS close error", timeout: 5) { log_writer.error == close_error }
     assert_equal close_error, log_writer.errors.last
   ensure
     server&.stop true

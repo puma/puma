@@ -53,9 +53,7 @@ class TestPumaServerNotifyCloseRace < PumaTest
     assert_nil error,
       "notify_safely raised in trap context: #{error&.class}: #{error&.message}"
 
-    # The puma srv thread reads STOP_COMMAND off @check; give it a moment.
-    deadline = Time.now + 2
-    sleep 0.01 until server.shutting_down? || Time.now > deadline
+    assert server.thread.join(2), "server did not stop after STOP_COMMAND"
     assert_predicate server, :shutting_down?,
       "STOP_COMMAND was not delivered through @notify"
   ensure

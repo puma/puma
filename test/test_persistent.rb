@@ -43,7 +43,6 @@ class TestPersistent < PumaTest
     @server = Puma::Server.new @simple, nil, opts
     @bind_port = (@server.add_tcp_listener HOST, 0).addr[1]
     @server.run
-    sleep 0.15 if Puma.jruby?
   end
 
   def teardown
@@ -168,7 +167,7 @@ class TestPersistent < PumaTest
     assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\ncontent-length: 5\r\n\r\n" \
       "Hello", response
 
-    sleep 2
+    assert socket.wait_readable(3), "persistent connection did not time out"
 
     # EOFError            - Ubuntu & macOS
     # Errno::ECONNABORTED - Windows

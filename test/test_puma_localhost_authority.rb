@@ -146,8 +146,9 @@ class TestPumaSSLLocalhostAuthority < PumaTest
     rescue OpenSSL::SSL::SSLError, EOFError, Errno::ECONNRESET
       # Errno::ECONNRESET TruffleRuby
     end
-    sleep 0.1
 
     assert_equal(cert.to_pem, local_authority_crt.to_pem)
+  ensure
+    @server&.stop(true)
   end
 end if ::Puma::HAS_SSL && !Puma::IS_JRUBY
