@@ -392,6 +392,28 @@ class TestBinderParallel < TestBinderBase
     refute File.socket?(unix_path)
   end
 
+  def test_close_listeners_is_idempotent_for_unix_sockets
+    skip_unless :unix
+
+    unix_path = tmp_path('.sock')
+    @binder.parse ["unix://#{unix_path}"], @log_writer
+    assert File.socket?(unix_path)
+
+    @binder.close_listeners
+    refute File.exist?(unix_path)
+    refute_includes @binder.unix_paths, unix_path
+
+    UNIXServer.open(unix_path) do |replacement|
+      @binder.close_listeners
+
+      assert File.socket?(unix_path)
+      refute replacement.closed?
+      UNIXSocket.open(unix_path, &:close)
+    end
+  ensure
+    File.unlink unix_path if UNIX_SKT_EXIST && unix_path && File.exist?(unix_path)
+  end
+
   def test_import_from_env_listen_inherit
     @binder.parse ["tcp://127.0.0.1:0"], @log_writer
     removals = @binder.create_inherited_fds(@binder.redirects_for_restart_env)

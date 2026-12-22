@@ -118,6 +118,46 @@ class TestIntegrationCluster < TestIntegration
     term_closes_listeners unix: true
   end
 
+  def test_term_does_not_unlink_replacement_unix_socket
+    skip_unless :unix
+    skip_unless_signal_exist? :TERM
+
+    Dir.mktmpdir do |dir|
+      socket = File.join(dir, "puma.sock")
+      ready = File.join(dir, "ready")
+      draining = File.join(dir, "draining")
+      finish = File.join(dir, "finish")
+
+      config = <<~CONFIG
+        workers 1
+        bind "unix://#{socket}"
+        raise_exception_on_sigterm false
+        after_booted { File.write(#{ready.inspect}, "") }
+        before_worker_shutdown do
+          File.write(#{draining.inspect}, "")
+          sleep 0.01 until File.exist?(#{finish.inspect})
+        end
+      CONFIG
+
+      cli_server "test/rackup/hello.ru", config: config, no_bind: true
+      Timeout.timeout(10) { sleep 0.01 until File.exist?(ready) }
+
+      Process.kill :TERM, @pid
+      Timeout.timeout(10) { sleep 0.01 until File.exist?(draining) }
+
+      UNIXServer.open(socket) do |replacement|
+        File.write(finish, "")
+        _, status = Process.wait2(@pid)
+        @pid = nil
+
+        assert status.success?
+        assert File.socket?(socket)
+        refute replacement.closed?
+        UNIXSocket.open(socket, &:close)
+      end
+    end
+  end
+
   def test_term_exit_code
     cli_server "-w #{workers} test/rackup/hello.ru"
     _, status = stop_server
