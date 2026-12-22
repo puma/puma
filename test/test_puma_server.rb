@@ -416,6 +416,21 @@ class TestPumaServer < PumaServerTestBase
     # assert_equal 0, @server.stats[:reactor_max]
   end
 
+  def send_partial_http(*fragments)
+    index = @tracked_clients.size
+    socket = new_socket
+    sent = 0
+    fragments.each do |fragment|
+      socket << fragment
+      sent += fragment.bytesize
+      wait_until("Puma to read #{sent} bytes", timeout: 5) do
+        client = @tracked_clients[index]
+        client && client.bytes_read >= sent
+      end
+    end
+    socket
+  end
+
   def test_proper_stringio_body
     data = nil
 
@@ -426,9 +441,7 @@ class TestPumaServer < PumaServerTestBase
 
     fifteen = "1" * 15
 
-    socket = send_http "PUT / HTTP/1.0\r\nContent-Length: 30\r\n\r\n#{fifteen}"
-
-    sleep 0.1 # important so that the previous data is sent as a packet
+    socket = send_partial_http "PUT / HTTP/1.0\r\nContent-Length: 30\r\n\r\n#{fifteen}"
     socket << fifteen
 
     assert_includes socket.read_response, 'StringIO'
@@ -606,14 +619,9 @@ class TestPumaServer < PumaServerTestBase
       "GET / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ngood\r\n3\r\nbye\r\n0\r\n\r\n"
     )
 
-    sleep 0.05 # let both requests be processed?
-
-    data = socket.sysread 1_024
-
-    assert_equal(
-      "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello" \
-      "HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\ngoodbye", data
-    )
+    expected = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello" \
+      "HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\ngoodbye"
+    assert_equal expected, Timeout.timeout(5) { socket.read(expected.bytesize) }
 
     socket << "GET / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nH\r\n4\r\nello\r\n0\r\n\r\n"
 
@@ -1804,36 +1812,18 @@ class TestPumaServer < PumaServerTestBase
 
   def test_chunked_request_invalid_extension_header_length_split
     body = nil
-    completed_loops = 0
-    server_run { |env|
+    server_run(environment: :production) { |env|
       body = env['rack.input'].read
       [200, {}, [""]]
     }
 
-    # includes 1st chunk length
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\n\r\n1;"
+    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1;"
+    junk = "*" * (Puma::Client::MAX_CHUNK_HEADER_SIZE / 4)
+    socket = send_partial_http(header, junk, junk, junk)
+    socket << junk
 
-    junk = "*" * 1_024
-
-    # Ubuntu allows us to close the client socket after an error write, and still
-    # read with the client.  macOS and Windows won't allow a read.
-
-    begin
-      10.times do |i|
-        socket << junk
-        completed_loops = i
-        sleep 0.1
-      end
-      socket << "\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
-
-      response = socket.read_response
-      refute_equal 'hello', body
-      assert_equal "HTTP/1.1 400 Bad Request\r\nConnection: close\r\ncontent-length: 0\r\n\r\n", response
-
-    # errors raised vary by OS
-    rescue Errno::EPIPE, Errno::ECONNABORTED, Errno::ECONNRESET
-    end
-    assert_equal 4, completed_loops
+    assert_equal "HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", socket.read_response
+    assert_nil body
   end
 
   def test_chunked_request_rejects_invalid_chunk_data_terminator_when_split_across_reads
@@ -1852,11 +1842,8 @@ class TestPumaServer < PumaServerTestBase
     ]
 
     cases.each do |label, part1, part2|
-      socket = send_http "#{header}#{part1}"
-      if part2
-        sleep 0.2
-        socket << part2
-      end
+      socket = send_partial_http "#{header}#{part1}"
+      socket << part2 if part2
       response = socket.read_response
 
       assert_match %r{\AHTTP/1\.1 400 }, response,
@@ -1864,8 +1851,7 @@ class TestPumaServer < PumaServerTestBase
     end
 
     data = "A" * (Puma::Const::CHUNK_SIZE + 1)
-    socket = send_http "#{header}#{data.bytesize.to_s(16)}\r\n#{data}"
-    sleep 0.2
+    socket = send_partial_http "#{header}#{data.bytesize.to_s(16)}\r\n#{data}"
     socket << "XX0\r\n\r\n"
     response = socket.read_response
 
@@ -1887,11 +1873,8 @@ class TestPumaServer < PumaServerTestBase
     ]
 
     cases.each do |part1, part2|
-      socket = send_http "#{header}#{part1}"
-      if part2
-        sleep 0.2
-        socket << part2
-      end
+      socket = send_partial_http "#{header}#{part1}"
+      socket << part2 if part2
       response = socket.read_response
 
       assert_match %r{\AHTTP/1\.1 400 }, response,
@@ -1908,9 +1891,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n"
-    sleep 1
-
+    socket = send_partial_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n"
     socket << "h\r\n4\r\nello\r\n0\r\n\r\n"
 
     response = socket.read_response
@@ -1929,9 +1910,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n"
-    sleep 1
-
+    socket = send_partial_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n"
     socket << "4\r\nello\r\n0\r\n\r\n"
 
     response = socket.read_response
@@ -1950,9 +1929,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r"
-    sleep 1
-
+    socket = send_partial_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r"
     socket << "\nh\r\n4\r\nello\r\n0\r\n\r\n"
 
     response = socket.read_response
@@ -1971,9 +1948,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1"
-    sleep 1
-
+    socket = send_partial_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1"
     socket << "\r\nh\r\n4\r\nello\r\n0\r\n\r\n"
 
     response = socket.read_response
@@ -1992,9 +1967,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n4\r\ne"
-    sleep 1
-
+    socket = send_partial_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n4\r\ne"
     socket << "llo\r\n0\r\n\r\n"
 
     response = socket.read_response
@@ -2017,14 +1990,8 @@ class TestPumaServer < PumaServerTestBase
 
     chunked_body = "#{part1.size.to_s(16)}\r\n#{part1}\r\n1\r\nb\r\n0\r\n\r\n"
 
-    socket = send_http "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
-
-    sleep 0.1
-
-    socket << chunked_body[0..-10]
-
-    sleep 0.1
-
+    header = "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+    socket = send_partial_http(header, chunked_body[0..-10])
     socket << chunked_body[-9..-1]
 
     response = socket.read_response
@@ -2043,10 +2010,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r"
-
-    sleep 1
-
+    socket = send_partial_http "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r"
     socket << "\n0\r\n\r\n"
 
     response = socket.read_response
@@ -2065,10 +2029,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello"
-
-    sleep 1
-
+    socket = send_partial_http "PUT /path HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello"
     socket << "\r\n0\r\n\r\n"
 
     response = socket.read_response
@@ -2087,10 +2048,7 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: test.com\r\n\r\n0\r\n"
-
-    sleep 1
-
+    socket = send_partial_http "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: test.com\r\n\r\n0\r\n"
     response = socket.send_http("X-Trailer: value\r\n\r\n#{GET_11}").read_all
 
     assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n" * 2, response
@@ -2107,12 +2065,9 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: test.com\r\n\r\n" \
+    socket = send_partial_http "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: test.com\r\n\r\n" \
     "5\r\nhello\r\n" \
     "6\r\n\nworld\r\n0\r\n"
-
-    sleep 1
-
     responses = socket.send_http("X-Trailer: value\r\n\r\n#{GET_11}").read_all
 
     assert_equal "hello\nworld", body
@@ -2145,9 +2100,7 @@ class TestPumaServer < PumaServerTestBase
     data1 = req_body[0..7218]  # Number here is arbitrary, so that the first chunk of data ends with `40`
     data2 = req_body[7219..-1] # remaining data
 
-    socket = send_http "#{header}#{data1}"
-
-    sleep 0.1 # This makes it easier to reproduce the issue, might need to be adjusted
+    socket = send_partial_http "#{header}#{data1}"
     socket << data2
 
     response = socket.read_response
@@ -2198,29 +2151,18 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n4\r\nello\r\n0\r\n"
+    header = "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n4\r\nello\r\n0\r\n"
 
-    last_crlf_written = false
-    last_crlf_writer = Thread.new do
-      sleep 0.1
-      socket << "\r"
-      sleep 0.1
-      socket << "\n"
-      last_crlf_written = true
-    end
-
+    socket = send_partial_http(header, "\r")
+    refute socket.wait_readable(0), "response sent before the final LF"
+    socket << "\n"
     response = socket.read_response
 
     assert_equal "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n", response
     assert_equal "hello", body
     assert_equal "5", content_length
-    sleep 0.05 if TRUFFLE
-    assert_equal true, last_crlf_written
-
-    last_crlf_writer.join
 
     socket << "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ngood\r\n3\r\nbye\r\n0\r\n\r\n"
-    sleep 0.1
 
     response = socket.read_response
 
@@ -2300,7 +2242,6 @@ class TestPumaServer < PumaServerTestBase
     assert_equal "127.0.0.1", remote_addr
 
     socket << "GET / HTTP/1.1\r\nHost: test.com\r\nX-Forwarded-For: 127.0.0.2\r\nConnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ngood\r\n3\r\nbye\r\n0\r\n\r\n"
-    sleep 0.1
 
     response = socket.read_response
 
@@ -2419,13 +2360,11 @@ class TestPumaServer < PumaServerTestBase
     addr = IPAddr.new(remote_ip)
     family = addr.ipv4? ? "TCP4" : "TCP6"
     target = addr.ipv4? ? "127.0.0.1" : "::1"
-    skt = new_socket
+    header = "PROXY #{family} #{remote_ip} #{target} 10000 80\r\n"
     if multisend
-      skt << "PROXY #{family} #{remote_ip} #{target} 10000 80\r\n"
-      sleep 0.15
-      skt << req
+      send_partial_http(header) << req
     else
-      skt << ("PROXY #{family} #{remote_ip} #{target} 10000 80\r\n" + req)
+      send_http(header + req)
     end
   end
 
@@ -2455,9 +2394,7 @@ class TestPumaServer < PumaServerTestBase
     assert_equal @host, response.body
 
     # Bare PROXY UNKNOWN\r\n sent separately from the HTTP request
-    socket = new_socket
-    socket << "PROXY UNKNOWN\r\n"
-    sleep 0.15
+    socket = send_partial_http "PROXY UNKNOWN\r\n"
     socket << "GET / HTTP/1.0\r\n\r\n"
     response = socket.read_response
     assert_equal "HTTP/1.0 200 OK", response.status
@@ -3650,14 +3587,12 @@ class TestPumaServer < PumaServerTestBase
       [200, {}, [""]]
     }
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n0\r\nX-Trailer: "
+    header = "GET / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n0\r\nX-Trailer: "
 
     # the last write takes the buffered trailer past the limit
-    junk = "x" * 1_024
-    (Puma::Client::MAX_CHUNK_HEADER_SIZE / junk.bytesize).times do
-      sleep 0.1
-      socket << junk
-    end
+    junk = "x" * (Puma::Client::MAX_CHUNK_HEADER_SIZE / 4)
+    socket = send_partial_http(header, junk, junk, junk)
+    socket << junk
 
     assert_equal "HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", socket.read_response(timeout: 3)
     refute app_called
@@ -3689,8 +3624,7 @@ class TestPumaServer < PumaServerTestBase
 
     trailer = "X-Trailer: #{'x' * (Puma::Client::MAX_CHUNK_HEADER_SIZE - 15)}\r\n\r\n"
     assert_equal Puma::Client::MAX_CHUNK_HEADER_SIZE, trailer.bytesize
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n0\r\n#{trailer[0..-5]}"
-    sleep 0.1
+    socket = send_partial_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nh\r\n0\r\n#{trailer[0..-5]}"
     socket << trailer[-4..]
 
     assert_equal "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", socket.read_response
