@@ -113,7 +113,6 @@ module TestPuma
               response.times = times
               return response if finished
             end
-            sleep 0.000_1
           when :wait_readable
             # continue loop
           when :wait_writable # :wait_writable for ssl

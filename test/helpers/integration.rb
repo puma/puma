@@ -203,8 +203,7 @@ class TestIntegration < PumaTest
   end
 
   def wait_for_server_exit(pid, timeout)
-    deadline = Process.clock_gettime(PROC_CLK_MONO) + timeout
-    loop do
+    poll_until(timeout: timeout) do
       if pid == @pid && @server && !@server.closed?
         # Keep a full stdout pipe from blocking the child during shutdown.
         output = @server.read_nonblock(RESP_READ_LEN, exception: false)
@@ -212,10 +211,8 @@ class TestIntegration < PumaTest
       end
       result = Process.wait2(pid, Process::WNOHANG)
       return result if result
-      remaining = deadline - Process.clock_gettime(PROC_CLK_MONO)
-      return :timeout if remaining <= 0
-      sleep [remaining, 0.01].min
     end
+    :timeout
   rescue Errno::ECHILD
     nil
   end
@@ -431,9 +428,15 @@ class TestIntegration < PumaTest
                 return [hdrs, body]
               end
             end
-            sleep 0.000_1
-          when :wait_readable, :wait_writable # :wait_writable for ssl
-            sleep 0.000_2
+          when :wait_readable, :wait_writable
+            remaining = timeout - (Process.clock_gettime(PROC_CLK_MONO) - t_st)
+            raise Timeout::Error, 'Client Read Timeout' if remaining <= 0
+
+            if part == :wait_readable
+              connection.to_io.wait_readable(remaining)
+            else
+              connection.to_io.wait_writable(remaining)
+            end
           when nil
             raise EOFError
           end
@@ -700,18 +703,13 @@ class TestIntegration < PumaTest
   # does not happen within `timeout` seconds, rather than passing quietly on a
   # server that has stopped answering.
   def wait_for_replies(replies, target, mutex:, timeout: 15, what: nil)
-    deadline = Process.clock_gettime(PROC_CLK_MONO) + timeout
     count = 0
-    loop do
+    poll_until(timeout: timeout) do
       count = mutex.synchronize { replies[:success] }
-      break if count >= target
-      if Process.clock_gettime(PROC_CLK_MONO) > deadline
-        flunk "Only #{count} successful requests #{what}, " \
-          "expected #{target} within #{timeout} seconds"
-      end
-      sleep 0.05
+      return count if count >= target
     end
-    count
+    flunk "Only #{count} successful requests #{what}, " \
+      "expected #{target} within #{timeout} seconds"
   end
 
   # use `PWR` for linux, `:INFO` for mac
