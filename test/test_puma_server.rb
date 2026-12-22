@@ -3299,13 +3299,22 @@ class TestPumaServer < PumaServerTestBase
     end
   end
 
-  def test_absolute_form_non_http_scheme_is_misdirected
-    server_run { |env| [200, {}, [env['PATH_INFO'].to_s]] }
+  def test_absolute_form_hierarchical_non_http_scheme_delivered
+    server_run { |env| [200, {}, ["#{env['HTTP_HOST']}|#{env['PATH_INFO']}"]] }
 
-    ["ftp://example.com/%2Fadmin", "ftp://example.com//admin", "FTP://example.com/%2Fadmin"].each do |target|
+    [
+      ["ftp://example.com/%2Fadmin", "example.com|/%2Fadmin"],
+      ["ftp://example.com//admin", "example.com|//admin"],
+      ["FTP://example.com/%2Fadmin", "example.com|/%2Fadmin"],
+      ["ws://example.org/chat", "example.org|/chat"],
+    ].each do |target, expected|
       response = send_http_read_response "GET #{target} HTTP/1.1\r\nHost: test.com\r\n\r\n"
-      assert_equal "HTTP/1.1 421 #{STATUS_CODES[421]}", response.status, target
+      assert_equal 'HTTP/1.1 200 OK', response.status, target
+      assert_equal expected, response.body, target
     end
+
+    response = send_http_read_response "GET urn:isbn:0451450523 HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_equal 'HTTP/1.1 400 Bad Request', response.status
   end
 
   def test_absolute_form_http_preserves_path_info_and_query_string
