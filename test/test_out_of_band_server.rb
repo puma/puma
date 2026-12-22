@@ -63,7 +63,7 @@ class TestOutOfBandServer < PumaTest
     @server = Puma::Server.new app, nil, out_of_band: [oob], **options
     @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
     @server.run
-    sleep 0.15 if Puma.jruby?
+    @reactor = @server.instance_variable_get(:@reactor)
   end
 
   # Sequential requests should trigger out_of_band after every request.
@@ -86,7 +86,7 @@ class TestOutOfBandServer < PumaTest
     oob_server app_wait: true, max_threads: 2
     n = 100
     Array.new(n) { send_http GET_10 }
-    Thread.pass until @request_count == n
+    wait_until("all requests to enter the app", timeout: 5) { @mutex.synchronize { @request_count == n } }
     @mutex.synchronize do
       @app_released = true
       @app_finished.broadcast
@@ -102,16 +102,19 @@ class TestOutOfBandServer < PumaTest
 
     # Establish connection for Req2 before OOB
     req2 = new_socket
-    sleep 0.01
+    wait_until("second connection to enter the reactor", timeout: 5) { @reactor.reactor_size == 1 }
 
     @mutex.synchronize do
       send_http GET_10
       @oob_finished.wait(@mutex) # enter OOB
 
-      # Send Req2
+      handoff = Queue.new
+      @server.define_singleton_method(:hand_to_thread_pool) do |client|
+        handoff << true
+        super(client)
+      end
       req2 << GET_10
-      # If Req2 is processed now it raises 'OOB Conflict' in the response.
-      sleep 0.01
+      Timeout.timeout(5) { handoff.pop }
 
       @oob_finished.signal # exit OOB
       # Req2 should be processed now.
@@ -125,8 +128,10 @@ class TestOutOfBandServer < PumaTest
   # Partial requests should not trigger OOB.
   def test_partial_request
     oob_server
-    new_socket.close
-    sleep 0.01
+    socket = new_socket
+    wait_until("connection to enter the reactor", timeout: 5) { @reactor.reactor_size == 1 }
+    socket.close
+    wait_until("connection to leave the reactor", timeout: 5) { @reactor.reactor_size.zero? }
     assert_equal 0, @oob_count
   end
 
@@ -148,13 +153,19 @@ class TestOutOfBandServer < PumaTest
     @mutex.synchronize do
       send_http GET_10
       @oob_finished.wait(@mutex)
+
+      waiting = Queue.new
+      pool = @server.instance_variable_get(:@thread_pool)
+      pool.define_singleton_method(:wait_while_out_of_band_running) do
+        waiting << true
+        super()
+      end
+      socket = new_socket
+      Timeout.timeout(5) { waiting.pop }
+      wait_until("accept loop to block") { @server.thread.stop? }
+      assert @server.binder.ios.last.wait_readable(0), "New connection accepted during out of band"
+      socket.close
+      @oob_finished.signal
     end
-    accepted = false
-    io = @server.binder.ios.last
-    io.stub(:accept_nonblock, -> { accepted = true; new_socket }) do
-      new_socket.close
-      sleep 0.01
-    end
-    refute accepted, 'New connection accepted during out of band'
   end
 end
