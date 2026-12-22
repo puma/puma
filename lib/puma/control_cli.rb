@@ -146,15 +146,19 @@ module Puma
             user_config.state_path @state if @state
             user_config.quiet if @quiet
             user_config.pidfile @pidfile if @pidfile
-            if @control_url
-              control_options = @control_auth_token ? { auth_token: @control_auth_token } : {}
-              user_config.activate_control_app @control_url, control_options
-            end
             user_config.environment @environment if @environment
             file_config.load @config_file
           end
           Puma.cli_config = @config if defined?(Puma.cli_config)
           @config.clamp
+
+          # Resolve the token from -T or the config (including mode hooks)
+          # before activate_control_app falls back to generating one.
+          if @control_url
+            @config.configure do |user_config|
+              user_config.activate_control_app @control_url, auth_token: @config.options[:control_auth_token]
+            end
+          end
 
           @state              ||= @config.options[:state]
           @control_data_only = @config.options[:control_data_only] unless @control_url

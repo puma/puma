@@ -528,6 +528,51 @@ class TestPumaControlCli < PumaTest
     end
   end
 
+  def test_control_url_preserves_config_token_on_start_and_stats
+    Dir.mktmpdir do |dir|
+      cfg = File.join(dir, "puma.rb")
+      File.write(cfg, <<~RUBY)
+        port 0
+        activate_control_app "tcp://127.0.0.1:0", { auth_token: "from_config" }
+        app { [200, {}, ["OK"]] }
+      RUBY
+
+      url = "tcp://127.0.0.1:0"
+      t = start_control_server ["-F", cfg, "-C", url]
+      wait_booted
+      bound_url = control_url_with_bound_port url
+
+      assert_command_cli_output ["-F", cfg, "-C", bound_url, "stats"], "Command stats sent success"
+      assert_command_cli_output ["-C", bound_url, "-T", "from_config", "stop"], "Command stop sent success"
+      assert_kind_of Thread, t.join, "server didn't stop"
+    end
+  end
+
+  def test_control_url_uses_token_from_mode_hook_unless_overridden
+    Dir.mktmpdir do |dir|
+      cfg = File.join(dir, "puma.rb")
+      File.write(cfg, <<~RUBY)
+        workers 0
+        single do
+          activate_control_app "tcp://127.0.0.1:0", auth_token: "from_hook"
+        end
+      RUBY
+
+      opts = ["-F", cfg, "--control-token-header"]
+      assert_includes capture_control_request(opts), "Authorization: Bearer from_hook"
+      assert_includes capture_control_request(opts + ["-T", "from_cli"]), "Authorization: Bearer from_cli"
+    end
+  end
+
+  def test_control_url_generates_token_when_none_configured
+    opts = ["-F", "test/config/app.rb", "-C", "tcp://127.0.0.1:0", "start"]
+    tokens = Array.new(2) do
+      Puma::ControlCLI.new(opts.dup).instance_variable_get(:@config).options[:control_auth_token]
+    end
+    tokens.each { |token| refute_empty token }
+    refute_equal tokens.first, tokens.last
+  end
+
   def test_start_control_token_flag_overrides_config
     Dir.mktmpdir do |dir|
       cfg = File.join(dir, "puma.rb")
