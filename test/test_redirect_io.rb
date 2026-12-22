@@ -80,17 +80,7 @@ class TestRedirectIO < TestIntegration
   end
 
   def assert_file_contents(path, include = FILE_STR)
-    retries_max = 50 # 5 seconds
-    content = nil
-    retries_max.times do
-      content = File.read(path)
-      if content.include?(include)
-        break
-      else
-        sleep 0.1
-      end
-    end
-    assert_includes content, include,
+    assert poll_until(timeout: 5) { File.read(path).include?(include) },
       "File #{File.basename(path)} does not include #{include}"
   end
 end
