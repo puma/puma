@@ -1526,6 +1526,25 @@ class TestPumaServer < PumaServerTestBase
     assert_equal "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", response
   end
 
+  def test_Expect_100_not_sent_when_content_length_over_limit
+    callback_called = false
+    callback = ->(_env) { callback_called = true; false }
+    server_run(http_content_length_limit: 10, continue_callback: callback) { [200, {}, ["OK"]] }
+
+    response = send_http_read_all "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 11\r\nExpect: 100-continue\r\n\r\n"
+
+    assert_match %r{\AHTTP/1\.1 413 }, response
+    refute_includes response, "100 Continue"
+    refute callback_called, "continue_callback must not run for a request Puma already rejected"
+
+    # a body at the limit is still accepted
+    socket = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n"
+    assert_equal "HTTP/1.1 100 Continue\r\n\r\n", socket.readpartial(1024)
+    assert callback_called
+    socket << "0123456789"
+    assert_match %r{\AHTTP/1\.1 200 OK}, socket.read_all
+  end
+
   def test_Expect_100_rfc9110_variants
     server_run { |env| [200, {}, [env['rack.input'].read]] }
 

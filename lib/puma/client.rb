@@ -598,10 +598,16 @@ module Puma
             raise HttpParserError501, "#{TE_ERR_MSG}, unknown value: '#{te}'"
           end
         end
-      elsif cl && (CONTENT_LENGTH_VALUE_INVALID.match?(cl) || cl.empty?)
-        @error_status_code = 400
-        @env[HTTP_CONNECTION] = 'close'
-        raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
+      elsif cl
+        if CONTENT_LENGTH_VALUE_INVALID.match?(cl) || cl.empty?
+          @error_status_code = 400
+          @env[HTTP_CONNECTION] = 'close'
+          raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
+        end
+
+        content_length = cl.to_i
+
+        raise_above_http_content_limit if @http_content_length_limit&.< content_length
       end
 
       # Validate framing before req_env_post_parse rewrites underscore headers.
@@ -633,10 +639,6 @@ module Puma
         set_ready
         return true
       end
-
-      content_length = cl.to_i
-
-      raise_above_http_content_limit if @http_content_length_limit&.< content_length
 
       remain = content_length - parser_body.bytesize
 
