@@ -51,7 +51,7 @@ module Puma
     COMPRESSION_TRANSFER_CODINGS = %w[compress deflate gzip].freeze
 
     # chunked body validation (RFC 9112 §7.1, §7.1.1)
-    CHUNK_SIZE_VALID = /\A\h{1,15}\z/.freeze
+    CHUNK_SIZE_VALID = /\A0*\h{1,15}\z/.freeze
     CHUNK_EXT_TCHAR = /[!#$%&'*+\-.^_`|~0-9A-Za-z]/.freeze
     CHUNK_EXT_TOKEN = /#{CHUNK_EXT_TCHAR}+/.freeze
     CHUNK_EXT_QUOTED = /"(?:[\t \x21\x23-\x5B\x5D-\x7E\x80-\xFF]|\\[\t \x21-\x7E\x80-\xFF])*"/n.freeze
@@ -851,6 +851,10 @@ module Puma
       while !io.eof?
         line = io.gets
         if line.end_with?(CHUNK_VALID_ENDING)
+          if line.bytesize > MAX_CHUNK_HEADER_SIZE
+            raise HttpParserError, "maximum size of chunk header exceeded"
+          end
+
           header = line.b.byteslice(0, line.bytesize - CHUNK_VALID_ENDING_SIZE)
           if semi = header.index(';')
             chunk_hex = header.byteslice(0, semi).sub(/[ \t]+\z/, '')

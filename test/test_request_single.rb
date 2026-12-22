@@ -345,6 +345,21 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal 'Hello World', @client.env['rack.input'].read
   end
 
+  def test_chunked_size_with_leading_zeros
+    create_client "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n" \
+      "0000000000000001;foo=bar\r\nA\r\n0000000000000000\r\n\r\n"
+
+    assert_equal '1', @client.env[CONTENT_LENGTH]
+    assert_equal 'A', @client.env['rack.input'].read
+  end
+
+  def test_padded_chunk_header_at_size_limit
+    size = '1'.rjust(Puma::Client::MAX_CHUNK_HEADER_SIZE - 2, '0')
+    create_client "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n#{size}\r\nA\r\n0\r\n\r\n"
+
+    assert_equal 'A', @client.env['rack.input'].read
+  end
+
   def test_content_chunked
     request = request = <<~REQ.gsub("\n", "\r\n")
       GET / HTTP/1.1
@@ -795,16 +810,22 @@ class TestRequestChunkedInvalid < TestRequestBase
       "Chunk size cannot be empty or nil"
   end
 
-  # chunk sizes exceeding 15 hex digits (including >= 2^64) are rejected as 400
+  def test_padded_chunk_header_over_size_limit
+    size = '1'.rjust(Puma::Client::MAX_CHUNK_HEADER_SIZE - 1, '0')
+    assert_invalid "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n#{size}\r\nA\r\n0\r\n\r\n",
+      "maximum size of chunk header exceeded"
+  end
+
+  # Reject sizes exceeding 15 significant hex digits, even with zero padding.
   def test_chunked_size_too_large
     te = 'Transfer-Encoding: chunked'
-    ['1000000000000000', '10000000000000000'].each do |size|
+    ['1000000000000000', '10000000000000000', '01000000000000000'].each do |size|
       assert_invalid "#{GET_PREFIX}#{te}\r\n\r\n#{size}\r\nA\r\n0\r\n\r\n",
         "Invalid chunk size: '#{size}'"
     end
   end
 
-  # 15 hex digits is the maximum allowed chunk size and does not raise RangeError
+  # 15 significant hex digits is the maximum allowed chunk size.
   def test_chunked_size_max_hex_digits
     te = 'Transfer-Encoding: chunked'
     chunked = "fffffffffffffff\r\nHello"
