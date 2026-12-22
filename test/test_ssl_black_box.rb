@@ -133,10 +133,8 @@ class TestSSLHandshakeAndReactor < PumaTest
     start_ssl_server(server_opts: { queue_requests: true, first_data_timeout: 1, min_threads: 1, max_threads: 1 })
 
     stalled = Array.new(5) { new_socket(host: HOST4) }
-    sleep 0.1
-
-    thread_pool = @server.instance_variable_get(:@thread_pool)
-    assert_equal 0, thread_pool.spawned - thread_pool.waiting,
+    reactor = @server.instance_variable_get(:@reactor)
+    assert poll_until(timeout: 1) { reactor.reactor_size == stalled.size && @server.stats[:busy_threads].zero? },
       "Silent TCP connections on SSL listener should not pin worker threads"
 
     assert_equal "https", send_http_read_resp_body(host: HOST4, ctx: new_ctx, timeout: 5)
@@ -166,10 +164,8 @@ class TestSSLHandshakeAndReactor < PumaTest
       sock.syswrite(partial_hello)
       sock
     end
-    sleep 0.1
-
-    thread_pool = @server.instance_variable_get(:@thread_pool)
-    assert_equal 0, thread_pool.spawned - thread_pool.waiting,
+    reactor = @server.instance_variable_get(:@reactor)
+    assert poll_until(timeout: 1) { reactor.reactor_size == stalled.size && @server.stats[:busy_threads].zero? },
       "Partial TLS ClientHello should not pin worker threads"
 
     assert_equal "https", send_http_read_resp_body(host: HOST4, ctx: new_ctx, timeout: 5)
@@ -275,7 +271,7 @@ class TestSSLHandshakeAndReactor < PumaTest
     raw = new_socket(host: HOST4)
     raw.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 1024) rescue nil
     raw.syswrite(client_hello)
-    sleep 0.1
+    assert raw.wait_readable(2), "server did not start the TLS handshake"
 
     assert_equal "https", send_http_read_resp_body(host: HOST4, ctx: new_ctx, timeout: 5)
     assert socket_closed_by_peer?(raw, timeout: 4)
@@ -302,12 +298,14 @@ class TestSSLHandshakeAndReactor < PumaTest
     end
 
     Timeout.timeout(5) { entered.pop }
-    stop_thread = Thread.new { @server.stop(true) }
-    sleep 0.1
-    release << true
+    @server.stop
+    wait_until("server shutdown", timeout: 5) { @server.shutting_down? }
+    release.close
 
     assert_equal "drained", req_thread.value
-    stop_thread.join(5)
+    assert @server.thread.join(5), "server did not drain the HTTPS request"
+  ensure
+    release.close
   end
 end if ::Puma::HAS_SSL
 
@@ -701,7 +699,7 @@ class TestSSLFileDescriptorHygiene < PumaTest
       host: HOST4,
       ctx: new_ctx
     )
-    sleep 0.1
+    wait_until("warmup request to finish") { @server.stats[:busy_threads].zero? }
 
     baseline_fds = open_fd_count
     skip "Cannot inspect open FDs on this platform" unless baseline_fds

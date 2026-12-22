@@ -58,11 +58,6 @@ class TestRequestInvalidMultiple < PumaTest
     @server = Puma::Server.new app, nil, options
     @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
     @server.run
-    min_threads = options[:min_threads]
-    until @server.running >= min_threads
-      Thread.pass
-      sleep 0.01
-    end
   end
 
   def teardown
@@ -78,11 +73,6 @@ class TestRequestInvalidMultiple < PumaTest
     @server = Puma::Server.new block || @app, nil, options
     @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
     @server.run
-    min_threads = options[:min_threads]
-    until @server.running >= min_threads
-      Thread.pass
-      sleep 0.01
-    end
   end
 
   def assert_status(request, status = 400, socket: nil)
