@@ -230,15 +230,11 @@ class TestIntegrationPumactl < TestIntegration
     min_threads = 1
     max_threads = 2
 
-    cli_server "-w#{workers} -t#{min_threads}:#{max_threads} -q test/rackup/hello.ru #{set_pumactl_args unix: true} -S #{@state_path}"
+    cli_server "-w#{workers} -t#{min_threads}:#{max_threads} -q test/rackup/hello.ru #{set_pumactl_args unix: true} -S #{@state_path}",
+      config: 'after_booted { puts "cluster ready" }'
 
-    worker_pids = get_worker_pids # waits for workers to boot
-
-    status = get_stats
-
-    assert_equal 2, status["workers"]
-
-    sleep 0.5 # needed for GHA ?
+    worker_pids = get_worker_pids
+    wait_for_server_to_include "cluster ready"
 
     stats_hash = get_stats
 

@@ -247,13 +247,10 @@ class TestIntegrationCluster < TestIntegration
 
   # mimicking stuck workers, test respawn with external TERM
   def test_stuck_external_term_spawn
-    worker_respawn(0) do |phase0_worker_pids|
-      last = phase0_worker_pids.last
-      # test is tricky if only one worker is TERM'd, so kill all but
-      # spread out, so all aren't killed at once
-      phase0_worker_pids.each do |pid|
+    worker_respawn do |phase0_worker_pids|
+      phase0_worker_pids.map do |pid|
         Process.kill :TERM, pid
-        sleep 4 unless pid == last
+        get_worker_pids(0, 1).first
       end
     end
   end
@@ -266,10 +263,11 @@ class TestIntegrationCluster < TestIntegration
   def test_workers_respawn_with_process_detach
     config = 'test/config/process_detach_before_fork.rb'
 
-    worker_respawn(0, workers, config) do |phase0_worker_pids|
+    worker_respawn(config) do |phase0_worker_pids|
       phase0_worker_pids.each do |pid|
         Process.kill :KILL, pid
       end
+      get_worker_pids 0
     end
 
     # `test/config/process_detach_before_fork.rb` forks and detaches a
@@ -286,16 +284,17 @@ class TestIntegrationCluster < TestIntegration
 
   # mimicking stuck workers, test restart
   def test_stuck_phased_restart
-    worker_respawn { |phase0_worker_pids| Process.kill :USR1, @pid }
+    worker_respawn do
+      Process.kill :USR1, @pid
+      get_worker_pids 1
+    end
   end
 
   def test_puma_stats_clustered
-    worker_check_interval = 2
-
     cli_server "-w 1 -t 1:1 #{set_pumactl_args unix: true} test/rackup/hello.ru",
-      config: "worker_check_interval #{worker_check_interval}"
+      config: 'after_booted { puts "cluster ready" }'
 
-    sleep worker_check_interval + 1
+    wait_for_server_to_include "cluster ready"
 
     stats = get_stats
 
@@ -311,16 +310,20 @@ class TestIntegrationCluster < TestIntegration
   def test_worker_check_interval
     # iso8601 2022-12-14T00:05:49Z
     re_8601 = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/
-    worker_check_interval = 1
+    cli_server "-w 1 -t 1:1 #{set_pumactl_args} test/rackup/hello.ru", config: <<~CONFIG
+      worker_check_interval 1
+      after_booted { puts "cluster ready" }
+    CONFIG
 
-    cli_server "-w 1 -t 1:1 #{set_pumactl_args} test/rackup/hello.ru", config: "worker_check_interval #{worker_check_interval}"
-
-    sleep worker_check_interval + 1
+    wait_for_server_to_include "cluster ready"
     checkin_1 = get_stats["worker_status"].first["last_checkin"]
     assert_match re_8601, checkin_1
 
-    sleep worker_check_interval + 1
-    checkin_2 = get_stats["worker_status"].first["last_checkin"]
+    checkin_2 = nil
+    wait_until("worker to check in again", timeout: 3) do
+      checkin_2 = get_stats["worker_status"].first["last_checkin"]
+      checkin_2 != checkin_1
+    end
     assert_match re_8601, checkin_2
 
     # iso8601 sorts as a string
@@ -414,24 +417,24 @@ class TestIntegrationCluster < TestIntegration
   end
 
   def test_queue_requests_disabled_does_not_pin_new_requests_to_busy_worker
-    cli_server "-w #{workers} -t 1:1 test/rackup/sleep_pid.ru", config: "queue_requests false"
-
-    get_worker_pids # wait for workers to boot
-
-    slow = Thread.new { read_body(fast_connect("sleep2"), 5).split.last.to_i }
-    sleep 0.5
-
-    mutex = Mutex.new
-    fast_pids = []
-    Array.new(8) do
-      Thread.new do
-        pid = read_body(fast_connect("sleep0"), 3).split.last.to_i
-        mutex.synchronize { fast_pids << pid }
+    TCPServer.open(HOST, 0) do |gate|
+      cli_server "-w #{workers} -t 1:1 test/rackup/request_gate.ru", config: "queue_requests false",
+        env: { 'GATE_PORT' => gate.addr[1].to_s }
+      pids = get_worker_pids
+      slow = connect('held')
+      assert gate.wait_readable(LOG_TIMEOUT), "slow request did not enter the app"
+      release = gate.accept
+      begin
+        requests = Array.new(8) { fast_connect }
+        fast_pids = requests.map { |socket| read_body(socket, 3).to_i }
+      ensure
+        release.close
       end
-    end.each(&:join)
 
-    assert_equal 1, fast_pids.uniq.size
-    refute_equal slow.value, fast_pids.first
+      slow_pid = read_body(slow).to_i
+      assert_includes pids, slow_pid
+      assert_equal pids - [slow_pid], fast_pids.uniq
+    end
   end
 
   def test_worker_index_is_with_in_options_limit
@@ -711,7 +714,7 @@ class TestIntegrationCluster < TestIntegration
     Process.kill :USR1, @pid
 
     get_worker_pids 2
-    assert_raises(Errno::ESRCH) { 20.times { Process.kill(0, mold_pid); sleep 0.1 } }
+    assert poll_until(timeout: 2) { bad_exit_pids([mold_pid]).empty? }, "mold #{mold_pid} did not exit"
   end
 
   def test_fork_worker_spawn
@@ -720,7 +723,6 @@ class TestIntegrationCluster < TestIntegration
       fork_worker 0
       app do |_|
         pid = spawn('ls', [:out, :err]=>'/dev/null')
-        sleep 0.01
         exitstatus = Process.detach(pid).value.exitstatus
         [200, {}, [exitstatus.to_s]]
       end
@@ -1279,50 +1281,23 @@ class TestIntegrationCluster < TestIntegration
     end
   end
 
-  def worker_respawn(phase = 1, size = workers, config = 'test/config/worker_respawn.rb')
-    threads = []
+  def worker_respawn(config = 'test/config/worker_respawn.rb')
+    TCPServer.open(HOST, 0) do |gate|
+      cli_server "-w #{workers} -t 1:1 -C #{config} test/rackup/request_gate.ru",
+        env: { 'GATE_PORT' => gate.addr[1].to_s }
+      original = get_worker_pids
 
-    cli_server "-w #{workers} -t 1:1 -C #{config} test/rackup/sleep_pid.ru"
-
-    # make sure two workers have booted
-    phase0_worker_pids = get_worker_pids
-
-    [35, 40].each do |sleep_time|
-      threads << Thread.new do
-        begin
-          connect "sleep#{sleep_time}"
-          # stuck connections will raise IOError or Errno::ECONNRESET
-          # when shutdown
-        rescue IOError, Errno::ECONNRESET
-        end
+      workers.times do
+        connect('held')
+        assert gate.wait_readable(LOG_TIMEOUT), "worker did not enter the app"
+        @ios_to_close << gate.accept
       end
+
+      replacements = yield original
+      assert_equal workers, replacements.uniq.length
+      assert_empty original & replacements, "Both workers should be replaced with new processes"
+      assert_empty bad_exit_pids(original)
     end
-
-    @start_time = Time.now.to_f
-
-    # below should 'cancel' the phase 0 workers, either via phased_restart or
-    # externally TERM'ing them
-    yield phase0_worker_pids
-
-    # wait for new workers to boot
-    phase1_worker_pids = get_worker_pids phase
-
-    # should be empty if all phase 0 workers cleanly exited
-    phase0_exited = bad_exit_pids phase0_worker_pids
-
-    # Since 35 is the shorter of the two requests, server should restart
-    # and cancel both requests
-    assert_operator (Time.now.to_f - @start_time).round(2), :<, 35
-
-    msg = "phase0_worker_pids #{phase0_worker_pids.inspect}  phase1_worker_pids #{phase1_worker_pids.inspect}  phase0_exited #{phase0_exited.inspect}"
-    assert_equal workers, phase0_worker_pids.length, msg
-
-    assert_equal workers, phase1_worker_pids.length, msg
-    assert_empty phase0_worker_pids & phase1_worker_pids, "#{msg}\nBoth workers should be replaced with new"
-
-    assert_empty phase0_exited, msg
-
-    threads.each { |th| Thread.kill th }
   end
 
   # Returns an array of pids still in the process table, so it should
