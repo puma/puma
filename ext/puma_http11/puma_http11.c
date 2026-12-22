@@ -195,6 +195,11 @@ static void validate_ascii(const char *at, size_t length)
  * Absolute-form targets only trigger request_uri, so check their path and
  * query components against the same limits here.
  */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline, cold))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
 static void validate_absolute_uri_lengths(const char *at, size_t length)
 {
   const char *end;
@@ -202,15 +207,15 @@ static void validate_absolute_uri_lengths(const char *at, size_t length)
   const char *target_end;
   const char *colon;
 
-  if (length == 0 || at[0] == '/' || at[0] == '*') {
+  if (at[0] == '*') {
     return;
   }
 
   end = at + length;
   qmark = memchr(at, '?', length);
   target_end = qmark ? qmark : end;
-
   colon = memchr(at, ':', (size_t)(target_end - at));
+
   if (colon != NULL) {
     if (colon + 2 < target_end && colon[1] == '/' && colon[2] == '/') {
       if (colon + 3 < target_end) {
@@ -462,7 +467,9 @@ static void request_uri(puma_parser* hp, const char *at, size_t length)
 
   VALIDATE_MAX_LENGTH(length, REQUEST_URI);
   validate_ascii(at, length);
-  validate_absolute_uri_lengths(at, length);
+  if (length > 0 && at[0] != '/') {
+    validate_absolute_uri_lengths(at, length);
+  }
 
   val = rb_str_new(at, length);
   rb_hash_aset(hp->request, global_request_uri, val);
