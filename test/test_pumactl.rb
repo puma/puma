@@ -17,7 +17,6 @@ class TestPumaControlCli < PumaTest
   def wait_booted(log: nil)
     @server_log = +''
     begin
-      sleep 0.01 until @wait.wait_readable(0.01)
       line = @wait.gets
       flunk "Server exited before booting:\n#{@server_log}" unless line
       STDOUT.syswrite "#{line}\n" if log

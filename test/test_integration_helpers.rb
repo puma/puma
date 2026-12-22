@@ -72,11 +72,8 @@ class TestIntegrationHelpers < PumaTest
   end
 
   def test_fragmented_line_can_match
-    @writer.write 'rea'
-    writer = Thread.new { sleep 0.01; @writer.write "dy\n" }
+    write_fragments "rea", "dy\n"
     assert_equal "ready\n", wait_for_match(/ready/, timeout: 1)
-  ensure
-    writer&.join
   end
 
   def test_final_line_without_newline_can_match
@@ -92,11 +89,8 @@ class TestIntegrationHelpers < PumaTest
   end
 
   def test_crlf_split_across_reads_is_normalized
-    @writer.write "ready\r"
-    writer = Thread.new { sleep 0.01; @writer.write "\n" }
+    write_fragments "ready\r", "\n"
     assert_equal "ready\n", wait_for_match(/^ready$/, timeout: 1)
-  ensure
-    writer&.join
   end
 
   def test_watchdog_exception_is_not_retried
@@ -180,6 +174,13 @@ class TestIntegrationHelpers < PumaTest
   end
 
   private
+
+  def write_fragments(first, second)
+    @reader.define_singleton_method(:read_nonblock) do |size, **options|
+      super([size, first.bytesize].min, **options)
+    end
+    @writer.write first + second
+  end
 
   def within_probe_deadline(&block)
     Timeout.timeout(2, ProbeTimeout, &block)

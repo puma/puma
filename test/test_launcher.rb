@@ -84,13 +84,9 @@ class TestLauncher < PumaTest
       c.app -> {[200, {}, ['']]}
     end
     launcher = create_launcher(conf)
-    launcher.events.after_booted {
-      sleep 1.1 unless Puma.mri?
-      launcher.stop
-    }
+    launcher.events.after_booted { launcher.stop }
     launcher.stats # Ensure `stats` method return without errors before run
     launcher.run
-    sleep 1 unless Puma.mri?
     Puma::Server::STAT_METHODS.each do |stat|
       assert_includes launcher.stats, stat
     end
@@ -226,14 +222,10 @@ class TestLauncher < PumaTest
     is_stopped = nil
 
     launcher = create_launcher(conf)
-    launcher.events.after_booted {
-      sleep 1.1 unless Puma.mri?
-      launcher.stop
-    }
+    launcher.events.after_booted { launcher.stop }
     launcher.events.after_stopped { is_stopped = true }
 
     launcher.run
-    sleep 0.2 unless Puma.mri?
     assert is_stopped, "after_stopped not called"
   end
 

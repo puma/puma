@@ -34,10 +34,7 @@ class TestCLI < PumaTest
   end
 
   def wait_booted
-    @wait.sysread 1
-  rescue Errno::EAGAIN
-    sleep 0.001
-    retry
+    Timeout.timeout(10) { @wait.read(1) || flunk("Server exited before booting") }
   end
 
   def teardown
@@ -229,11 +226,6 @@ class TestCLI < PumaTest
     t = Thread.new { cli.run }
 
     wait_booted
-
-    if TRUFFLE
-      Thread.pass
-      sleep 0.2
-    end
 
     # All thread backtraces may be very large, just get a chunk
     socket = send_http "GET /thread-backtraces HTTP/1.0\r\n\r\n", path: @tmp_path

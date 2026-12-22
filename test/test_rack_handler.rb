@@ -22,11 +22,9 @@ module TestRackUp
     # `Verbose: true` is included for `NameError`,
     # see https://github.com/puma/puma/pull/3118
     def test_after_booted
-      after_booted = false
+      booted = Queue.new
       events = Puma::Events.new
-      events.after_booted do
-        after_booted = true
-      end
+      events.after_booted { booted << true }
 
       launcher = nil
       thread = Thread.new do
@@ -35,16 +33,10 @@ module TestRackUp
         end
       end
 
-      # Wait for launcher to boot
-      Timeout.timeout(10) do
-        sleep 0.5 until launcher
-      end
-      sleep 1.5 unless Puma::IS_MRI
-
-      launcher.stop
-      thread.join
-
-      assert_equal after_booted, true
+      assert Timeout.timeout(10) { booted.pop }
+    ensure
+      launcher&.stop
+      thread&.join
     end
   end
 
@@ -61,22 +53,19 @@ module TestRackUp
       options[:Port] ||= 0
       options[:Silent] = true
 
-      @launcher = nil
+      booted = Queue.new
+      launcher = nil
       thread = Thread.new do
-        ::Rack::Handler::Puma.run(app, **options) do |s, p|
-          @launcher = s
+        ::Rack::Handler::Puma.run(app, **options) do |s|
+          launcher = s
+          launcher.events.after_booted { booted << true }
         end
       end
 
-      # Wait for launcher to boot
-      Timeout.timeout(10) do
-        sleep 0.5 until @launcher
-      end
-      sleep 1.5 unless Puma::IS_MRI
-
-      yield @launcher
+      Timeout.timeout(10) { booted.pop }
+      yield launcher
     ensure
-      @launcher&.stop
+      launcher&.stop
       thread&.join
     end
 
@@ -353,10 +342,15 @@ module TestRackUp
       # JRuby & TruffleRuby take a long time using IO.popen
       skip_unless :mri
       io = IO.popen "rackup -p 0"
-      io.wait_readable 2
-      sleep 0.7
-      log = io.sysread 2_048
-      pid = log[/PID: (\d+)/, 1] || io.pid
+      pid = io.pid
+      log = +''
+      Timeout.timeout(10) do
+        io.each_line do |line|
+          log << line
+          pid = line[/PID: (\d+)/, 1] || pid
+          break if line.include?('Use Ctrl-C to stop')
+        end
+      end
       assert_includes log, 'Puma version'
       assert_includes log, 'Use Ctrl-C to stop'
     ensure
