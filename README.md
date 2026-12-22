@@ -110,6 +110,7 @@ and the loaded configuration will be printed as part of the boot process.
 * [Compile options](docs/compile_options.md) and [Java options](docs/java_options.md)
 * [Architecture](docs/architecture.md)
 * [Support policy](docs/puma_support.md)
+* [Versioning and breaking changes](docs/versioning.md)
 * [Upgrade guides](docs/upgrading)
 
 ## Platform Constraints

@@ -25,7 +25,7 @@ Fixes for unpublished security advisories come from the `security-triage` skill.
 2. **Completeness**: older copies of the fixed code that only this branch still has.
 3. **Not applicable** claims, verified independently.
 4. **Scope**: every file touched outside `lib/`, `ext/`, `test/`.
-5. **SemVer**: anything [Versioning](../../../docs/puma_support.md#versioning) calls a breaking change, plus new config or DSL, changed defaults, and raised Ruby or dependency floors. A patch release with any of these needs the maintainer's explicit override.
+5. **SemVer**: anything [Versioning](../../../docs/versioning.md) calls a breaking change, plus new config or DSL, changed defaults, and raised Ruby or dependency floors. A patch release with any of these needs the maintainer's explicit override.
 
 Done when every finding is fixed or the maintainer has ruled on it.
 
