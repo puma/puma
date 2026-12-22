@@ -226,6 +226,7 @@ module Puma
       close_body = false
       response_hijack = nil
       content_length = resp_info[:content_length]
+      bounded_length = content_length
       keep_alive     = resp_info[:keep_alive]
 
       if res_body.respond_to?(:each) && !resp_info[:response_hijack]
@@ -238,12 +239,12 @@ module Puma
             content_length = body.sum(&:bytesize)
           elsif res_body.is_a?(File) && res_body.respond_to?(:size)
             body = res_body
-            content_length = body.size
+            content_length = bounded_length = body.size
           elsif res_body.respond_to?(:to_path) && (fn = res_body.to_path) &&
               File.readable?(fn)
             body = File.open fn, 'rb'
             close_body = true
-            content_length = body.size
+            content_length = bounded_length = body.size
           else
             body = res_body
           end
@@ -251,11 +252,11 @@ module Puma
             (fn = res_body.to_path) && File.readable?(fn)
           body = File.open fn, 'rb'
           close_body = true
-          content_length = body.size
+          content_length = bounded_length = body.size
         elsif !res_body.is_a?(::File) && res_body.respond_to?(:filename) &&
             res_body.respond_to?(:bytesize) && File.readable?(fn = res_body.filename)
           # Sprockets::Asset
-          content_length = res_body.bytesize unless content_length
+          content_length = bounded_length = res_body.bytesize unless content_length
           if (body_str = res_body.to_hash[:source])
             body = [body_str]
           else                           # avoid each and use a File object
@@ -320,10 +321,10 @@ module Puma
         return :async
       end
 
-      remaining, truncated = fast_write_response socket, body, io_buffer, chunked, content_length, resp_info
+      write_status = fast_write_response socket, body, io_buffer, chunked, bounded_length, resp_info
       clean = true
 
-      if truncated
+      if write_status == :truncated
         report_lowlevel_error(
           StandardError.new("Response body exceeded declared Content-Length (#{content_length} bytes); truncated"),
           env
@@ -331,7 +332,7 @@ module Puma
       end
 
       # if we're shutting down, close keep_alive connections
-      !shutting_down? && keep_alive && (!remaining || remaining <= 0) ? :keep_alive : :close
+      !shutting_down? && keep_alive && write_status != :incomplete ? :keep_alive : :close
     rescue ConnectionError, EOFError
       raise
     rescue StandardError => e # rubocop:disable Puma/NoRescueStandardError -- Rack response body streaming boundary (executes user body#each)
@@ -400,17 +401,18 @@ module Puma
       remaining = content_length
       truncated = false
       body.each do |part|
-        next if part.nil? || part.bytesize.zero?
+        next if part.nil? || (byte_size = part.bytesize).zero?
         if remaining
           if remaining <= 0
             truncated = true
             break
           end
-          if part.bytesize > remaining
+          if byte_size > remaining
             part = part.byteslice(0, remaining)
+            byte_size = remaining
             truncated = true
           end
-          remaining -= part.bytesize
+          remaining -= byte_size
         end
         yield part
       end
@@ -478,8 +480,18 @@ module Puma
             end
           end
           io_buffer.write CLOSE_CHUNKED
-        else
+        elsif content_length
           remaining, truncated = each_bounded_part(body, content_length) do |part|
+            io_buffer.write part
+            if io_buffer.length > IO_BUFFER_LEN_MAX
+              cork_socket socket unless corked
+              corked = true
+              flush_io_buffer socket, io_buffer, resp_info
+            end
+          end
+        else
+          body.each do |part|
+            next if part.nil? || part.bytesize.zero?
             io_buffer.write part
             if io_buffer.length > IO_BUFFER_LEN_MAX
               cork_socket socket unless corked
@@ -496,13 +508,14 @@ module Puma
           empty_body = true
           body.each do |part|
             next if part.nil? || (byte_size = part.bytesize).zero?
+            io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
             if empty_body
               empty_body = false
               cork_socket socket
               corked = true
+              resp_info[:head_sent] = true
             end
-            io_buffer.append byte_size.to_s(16), LINE_END, part, LINE_END
-            flush_io_buffer socket, io_buffer, resp_info
+            fast_write_str socket, io_buffer.read_and_reset
           end
           if empty_body
             io_buffer << CLOSE_CHUNKED
@@ -521,7 +534,13 @@ module Puma
       end
       socket.flush
       uncork_socket socket if corked
-      [remaining, truncated]
+      if truncated
+        :truncated
+      elsif remaining && remaining > 0
+        :incomplete
+      else
+        :complete
+      end
     rescue Errno::EAGAIN, Errno::EWOULDBLOCK
       raise ConnectionError, SOCKET_WRITE_ERR_MSG
     rescue  Errno::EPIPE, SystemCallError, IOError
@@ -649,13 +668,14 @@ module Puma
       resp_info[:response_hijack] = nil
       has_date = false
       has_connection_close = false
+      has_transfer_encoding = false
 
       headers.each do |k, vs|
         next if illegal_header_key?(k)
 
         key = k.downcase
         case key
-        when CONTENT_LENGTH2
+        when "content-length"
           if vs.is_a?(::Array)
             next if vs.empty? || vs.uniq.size != 1
             vs = vs.first
@@ -666,17 +686,18 @@ module Puma
             resp_info[:content_length] = vs.to_i
           end
           next
-        when TRANSFER_ENCODING
-          next unless !resp_info[:transfer_encoding] && vs.is_a?(::String) && vs.downcase == CHUNKED
+        when "transfer-encoding"
+          next unless !has_transfer_encoding && vs.is_a?(::String) && vs.downcase == CHUNKED
           next if status == 204 || status == 205 || status == 304 || status < 200
+          has_transfer_encoding = true
           resp_info[:transfer_encoding] = vs
           next
-        when HIJACK
+        when "rack.hijack"
           resp_info[:response_hijack] = vs
           next
-        when DATE
+        when "date"
           has_date = true
-        when CONNECTION
+        when "connection"
           if status != 101
             vals = vs.is_a?(::Array) ? vs : [vs.to_s]
             if vals.any? { |v| v.downcase.split(",").any? { |opt| opt.strip == CLOSE } }
@@ -684,8 +705,10 @@ module Puma
               has_connection_close = true
             end
           end
-        when BANNED_HEADER_KEY
+        when "status"
           next
+        else
+          next if key.start_with?("rack.")
         end
 
         if vs.is_a?(::String) && (vs.empty? || !illegal_header_value?(vs))
@@ -710,7 +733,7 @@ module Puma
         end
       end
 
-      if resp_info[:transfer_encoding]
+      if has_transfer_encoding
         if resp_info[:content_length]
           resp_info[:transfer_encoding] = nil
         elsif !http_11
