@@ -23,10 +23,6 @@ class TestThreadPool < PumaTest
     @pool = Puma::ThreadPool.new("tst", options, &block)
   end
 
-  def wait_until(timeout = 1)
-    Timeout.timeout(timeout) { sleep 0.01 until yield }
-  end
-
   def mutex_pool(min, max, pool_shutdown_grace_time: nil, &block)
     block = proc { } unless block
     options = {
@@ -881,7 +877,7 @@ class TestThreadPool < PumaTest
 
     mutex.unlock
 
-    Timeout.timeout(1) { sleep 0.01 until pool.spawned == 2 }
+    wait_until { pool.spawned == 2 }
     assert_equal 2, pool.spawned
     assert_equal 2, pool.pool_capacity
   ensure
@@ -960,8 +956,8 @@ class TestThreadPool < PumaTest
     pool << :w3
 
     shutdown_thread = Thread.new { pool.shutdown(-1) }
-    Timeout.timeout(1) do
-      sleep 0.005 until pool.with_mutex { pool.instance_variable_get(:@shutdown) } && shutdown_thread.status == "sleep"
+    wait_until("pool shutdown") do
+      pool.with_mutex { pool.instance_variable_get(:@shutdown) } && shutdown_thread.status == "sleep"
     end
 
     allow_w1_mark_io << true

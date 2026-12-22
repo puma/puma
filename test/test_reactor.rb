@@ -82,28 +82,16 @@ class TestReactor < PumaTest
     @mutex.synchronize { @wakes.select { |w, _| w.equal?(c) }.map(&:last) }
   end
 
-  def wait_until(message = "condition")
+  def wait_for_wakes(c, count = 1)
     deadline = now + WAIT
     @mutex.synchronize do
-      until yield
+      until @wakes.count { |w, _| w.equal?(c) } >= count
         remaining = deadline - now
-        flunk "timed out after #{WAIT}s waiting for #{message}" if remaining <= 0
+        flunk "timed out after #{WAIT}s waiting for #{count} wake(s)" if remaining <= 0
         @cond.wait(@mutex, remaining)
       end
     end
-  end
-
-  def wait_for_wakes(c, count = 1)
-    wait_until("#{count} wake(s)") { @wakes.count { |w, _| w.equal?(c) } >= count }
     wakes_of(c)
-  end
-
-  def poll_until(message)
-    deadline = now + WAIT
-    until yield
-      flunk "timed out after #{WAIT}s waiting for #{message}" if now > deadline
-      sleep 0.005
-    end
   end
 
   def shutdown
@@ -133,7 +121,7 @@ class TestReactor < PumaTest
   def test_idle_client_is_not_woken_before_shutdown
     c = client(60)
     add c
-    poll_until("registration") { @reactor.reactor_size == 1 }
+    wait_until("registration", timeout: WAIT) { @reactor.reactor_size == 1 }
 
     shutdown_at = shutdown
     assert_equal 1, wakes_of(c).size
@@ -175,7 +163,7 @@ class TestReactor < PumaTest
   def test_deadlines_added_while_waiting_on_a_longer_one
     long = client(60)
     add long
-    poll_until("registration") { @reactor.reactor_size == 1 }
+    wait_until("registration", timeout: WAIT) { @reactor.reactor_size == 1 }
 
     short = client(0.1)
     add short
@@ -207,7 +195,7 @@ class TestReactor < PumaTest
       false
     end
     add ahead, c
-    poll_until("registration") { @reactor.reactor_size == 2 }
+    wait_until("registration", timeout: WAIT) { @reactor.reactor_size == 2 }
     c.peer.write "x"
 
     woken = wait_for_wakes(c, 2)
@@ -236,7 +224,7 @@ class TestReactor < PumaTest
     rng = Random.new(1)
     clients = Array.new(20) { client(30 + rng.rand * 30) }
     add(*clients)
-    poll_until("registration") { @reactor.reactor_size == clients.size }
+    wait_until("registration", timeout: WAIT) { @reactor.reactor_size == clients.size }
 
     shutdown
     clients.each { |c| assert_equal 1, wakes_of(c).size }
@@ -276,10 +264,10 @@ class TestReactor < PumaTest
     a = client(60)
     b = client(60)
     add a, b
-    poll_until("2 registered") { @reactor.reactor_size == 2 }
+    wait_until("2 registered", timeout: WAIT) { @reactor.reactor_size == 2 }
 
     a.peer.write "x"
-    poll_until("1 left") { @reactor.reactor_size == 1 }
+    wait_until("1 left", timeout: WAIT) { @reactor.reactor_size == 1 }
     assert_equal 2, @reactor.reactor_max
   end
 

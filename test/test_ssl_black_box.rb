@@ -97,16 +97,6 @@ module SSLBlackBoxHelper
     end
   end
 
-  def wait_until(timeout: 5, interval: 0.02)
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-    loop do
-      return true if yield
-      return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-
-      sleep interval
-    end
-  end
-
   def socket_closed_by_peer?(sock, timeout: 5)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
     loop do
@@ -754,7 +744,7 @@ class TestSSLFileDescriptorHygiene < PumaTest
       ctx: new_ctx
     )
 
-    settled = wait_until(timeout: 5) do
+    settled = poll_until(timeout: 5) do
       GC.start
       (open_fd_count - baseline_fds) <= 4
     end
@@ -906,7 +896,7 @@ class TestSSLConfigAndErrors < PumaTest
       send_http_read_resp_body(host: HOST4, ctx: client_cert_ctx(cert_name: "client_expired"))
     end
 
-    assert wait_until(timeout: 5) { @log_writer.stderr.string.include?("SSL error") },
+    assert poll_until(timeout: 5) { @log_writer.stderr.string.include?("SSL error") },
       "Expected SSL error in stderr, got: #{@log_writer.stderr.string.inspect}"
     assert_includes @log_writer.stderr.string, "/DC=net/DC=puma/CN=localhost"
   end
@@ -1088,7 +1078,7 @@ class TestSSLConfigAndErrors < PumaTest
     assert_kind_of StandardError, err
     assert_equal "https", env["HTTPS"]
 
-    assert wait_until(timeout: 5) { @log_writer.stderr.string.include?("SSL error") }
+    assert poll_until(timeout: 5) { @log_writer.stderr.string.include?("SSL error") }
     stderr = @log_writer.stderr.string
     assert_includes stderr, "SSL error, peer:"
     assert_includes stderr, "peer cert: /DC=net/DC=puma/CN=localhost"

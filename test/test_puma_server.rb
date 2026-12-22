@@ -518,9 +518,7 @@ class TestPumaServer < PumaServerTestBase
     server_run do |env|
       results << env["puma.connection_closed?"].call
       closed_by_client.pop
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
-      sleep 0.01 until (closed = env["puma.connection_closed?"].call) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-      results << closed
+      results << poll_until(timeout: 2) { env["puma.connection_closed?"].call }
       [200, {}, ["ok"]]
     end
     socket = send_http GET_11
@@ -3156,8 +3154,8 @@ class TestPumaServer < PumaServerTestBase
     socket.write(GET_11) unless buffered
 
     @server.public_send(command)
-    Timeout.timeout(5) do
-      sleep 0.001 until @pool.with_mutex { @pool.instance_variable_get(:@shutdown) }
+    wait_until("pool shutdown", timeout: 5) do
+      @pool.with_mutex { @pool.instance_variable_get(:@shutdown) }
     end
     resume.close
 
@@ -3913,7 +3911,7 @@ class TestPumaServer < PumaServerTestBase
 
     req_ary = send_http_array 6
     4.times { started.pop }
-    Timeout.timeout(2) { sleep 0.01 until @pool.backlog == 2 }
+    wait_until(timeout: 2) { @pool.backlog == 2 }
 
     assert_equal 4, @pool.spawned
     assert_equal 2, @pool.backlog
@@ -3921,7 +3919,7 @@ class TestPumaServer < PumaServerTestBase
     @server.update_thread_pool_min_max(max: 2)
 
     2.times { release << true }
-    Timeout.timeout(2) { sleep 0.01 until @pool.spawned == 2 }
+    wait_until(timeout: 2) { @pool.spawned == 2 }
 
     assert_equal 2, @pool.spawned
     assert_equal 2, @pool.backlog
@@ -3945,7 +3943,7 @@ class TestPumaServer < PumaServerTestBase
     assert_equal 4, @pool.spawned
 
     @server.update_thread_pool_min_max(min: 2, max: 2)
-    Timeout.timeout(2) { sleep 0.01 until @pool.spawned == 2 }
+    wait_until(timeout: 2) { @pool.spawned == 2 }
 
     assert_equal 2, @pool.spawned
     assert_equal 2, @pool.waiting
