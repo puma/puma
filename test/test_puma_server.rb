@@ -423,12 +423,16 @@ class TestPumaServer < PumaServerTestBase
     fragments.each do |fragment|
       socket << fragment
       sent += fragment.bytesize
-      wait_until("Puma to read #{sent} bytes", timeout: 5) do
-        client = @tracked_clients[index]
-        client && client.bytes_read >= sent
-      end
+      wait_for_bytes_read(sent, index)
     end
     socket
+  end
+
+  def wait_for_bytes_read(count, index = 0)
+    wait_until("Puma to read #{count} bytes", timeout: 5) do
+      client = @tracked_clients[index]
+      client && client.bytes_read >= count
+    end
   end
 
   def test_proper_stringio_body
@@ -707,10 +711,8 @@ class TestPumaServer < PumaServerTestBase
     end
 
     # This request will cause the server to try and send early hints
-    _ = send_http "HEAD / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
-
-    # Give the server some time to try to write (and fail)
-    sleep 0.1
+    socket = send_http "HEAD / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n"
+    Timeout.timeout(5) { socket.read }
 
     # Expect no errors in stderr
     assert @log_writer.stderr.pos.zero?, "Server didn't swallow the connection error"
@@ -825,8 +827,7 @@ class TestPumaServer < PumaServerTestBase
     assert_match(/Puma caught this error: undefined method [`']to_i' for/, response)
     assert_includes response, "Array"
     refute_includes response, 'lowlevel_error'
-    sleep 0.1 unless ::Puma::IS_MRI
-    assert app_body.closed?
+    assert poll_until(timeout: 2) { app_body.closed? }, "error response body was not closed"
   end
 
   def test_lowlevel_error_message
@@ -1192,10 +1193,8 @@ class TestPumaServer < PumaServerTestBase
   def test_idle_timeout_before_first_request
     server_run(idle_timeout: 1)
 
-    sleep 1.15
-
+    assert @server.thread.join(2.15), "server did not stop after the idle timeout"
     assert @server.shutting_down?
-    assert @server.thread.join(1)
 
     assert_raises Errno::ECONNREFUSED do
       send_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\nContent-Length: 12\r\n\r\n"
@@ -1243,10 +1242,8 @@ class TestPumaServer < PumaServerTestBase
 
     assert_equal "HTTP/1.1 200 OK", response.status
 
-    sleep 1.15
-
+    assert @server.thread.join(2.15), "server did not stop after the idle timeout"
     assert @server.shutting_down?
-    assert @server.thread.join(1)
 
     assert socket.wait_readable(1), 'Unexpected timeout'
     assert_raises Errno::ECONNREFUSED do
@@ -1279,10 +1276,8 @@ class TestPumaServer < PumaServerTestBase
 
     assert_equal "HTTP/1.1 200 OK", response.status
 
-    sleep 1.15
-
+    assert @server.thread.join(2.15), "server did not stop after the idle timeout"
     assert @server.shutting_down?
-    assert @server.thread.join(1)
 
     assert socket.wait_readable(1), 'Unexpected timeout'
     assert_raises Errno::ECONNREFUSED do
@@ -2327,7 +2322,7 @@ class TestPumaServer < PumaServerTestBase
   def test_open_connection_wait(**options)
     server_run(**options) { [200, {}, ["Hello"]] }
     socket = new_socket
-    sleep 0.1
+    wait_until("server to start waiting for data", timeout: 5) { @tracked_clients.first&.timeout_at }
     socket << GET_10
     assert_equal 'Hello', socket.read_body
   end
@@ -2547,22 +2542,19 @@ class TestPumaServer < PumaServerTestBase
       [204, {}, []]
     end
 
-    socket = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nh"
-    sleep 0.1
-
-    stop_thread = Thread.new { @server.stop(true) }
-    sleep 0.1
+    socket = send_partial_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nh"
+    @server.stop
+    wait_until("server shutdown") { @server.shutting_down? }
     socket << "ello"
 
     assert_equal "HTTP/1.1 204 No Content", socket.read_response(timeout: 2).status
-    assert stop_thread.join(2), "server did not stop after request body completed"
+    assert @server.thread.join(2), "server did not stop after request body completed"
     assert app_called
   ensure
     begin
       socket&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   def test_shutdown_body_timeout_limits_trickled_body
@@ -2655,17 +2647,18 @@ class TestPumaServer < PumaServerTestBase
       [204, {}, []]
     end
 
-    chunked = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n"
+    header = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n"
+    chunked = send_http header
     chunk = "#{(64 * 1024).to_s(16)}\r\n#{'a' * 64 * 1024}\r\n"
     streamer = Thread.new do
       loop { chunked.write chunk }
     rescue IOError, SystemCallError
     end
 
-    sleep 0.2
-    stop_thread = Thread.new { @server.stop(true) }
+    wait_for_bytes_read(header.bytesize + 1)
+    @server.stop
 
-    assert stop_thread.join(3), "server did not stop while a chunked body was streamed continuously"
+    assert @server.thread.join(3), "server did not stop while a chunked body was streamed continuously"
     refute app_called
   ensure
     streamer&.kill
@@ -2673,7 +2666,6 @@ class TestPumaServer < PumaServerTestBase
       chunked&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   def test_shutdown_body_timeout_serves_complete_requests_queued_past_deadline
@@ -2689,20 +2681,19 @@ class TestPumaServer < PumaServerTestBase
     slow = send_http "GET /slow HTTP/1.1\r\nHost: test.com\r\n\r\n"
     first_started.pop
     queued = send_http "GET /queued HTTP/1.1\r\nHost: test.com\r\n\r\n"
-    sleep 0.1
+    wait_until("second request to queue") { @pool.backlog == 1 }
 
-    stop_thread = Thread.new { @server.stop(true) }
+    @server.stop
 
     assert_equal "HTTP/1.1 204 No Content", slow.read_response(timeout: 3).status
     assert_equal "HTTP/1.1 204 No Content", queued.read_response(timeout: 3).status
-    assert stop_thread.join(3), "server did not stop"
+    assert @server.thread.join(3), "server did not stop"
   ensure
     begin
       slow&.close
       queued&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   def test_shutdown_body_timeout_applies_when_unbuffered_pool_is_full
@@ -2710,18 +2701,22 @@ class TestPumaServer < PumaServerTestBase
       [204, {}, []]
     end
 
-    slow = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 100000\r\n\r\na"
+    slow = send_partial_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 100000\r\n\r\na"
     trickler = Thread.new do
       loop { sleep 0.05; slow << "a" }
     rescue IOError, SystemCallError
     end
-    sleep 0.1
+    blocked = Queue.new
+    @pool.define_singleton_method(:wait_until_not_full) do
+      blocked << true
+      super()
+    end
     waiting = send_http "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
-    sleep 0.1
+    Timeout.timeout(5) { blocked.pop }
 
-    stop_thread = Thread.new { @server.stop(true) }
+    @server.stop
 
-    assert stop_thread.join(3), "server did not stop while its only thread read a trickled body"
+    assert @server.thread.join(3), "server did not stop while its only thread read a trickled body"
   ensure
     trickler&.kill
     begin
@@ -2729,7 +2724,6 @@ class TestPumaServer < PumaServerTestBase
       waiting&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   def test_shutdown_body_timeout_rejects_upload_queued_past_grace
@@ -2747,21 +2741,20 @@ class TestPumaServer < PumaServerTestBase
     slow = send_http "GET /slow HTTP/1.1\r\nHost: test.com\r\n\r\n"
     first_started.pop
     queued = send_http "POST /queued HTTP/1.1\r\nHost: test.com\r\nContent-Length: 100000\r\n\r\na"
-    sleep 0.1
+    wait_until("second request to queue") { @pool.backlog == 1 }
 
-    stop_thread = Thread.new { @server.stop(true) }
+    @server.stop
 
     assert_equal "HTTP/1.1 204 No Content", slow.read_response(timeout: 4).status
     assert_equal "HTTP/1.1 408 Request Timeout", queued.read_response(timeout: 4).status
     assert_equal ["/slow"], app_paths
-    assert stop_thread.join(3), "server did not stop"
+    assert @server.thread.join(3), "server did not stop"
   ensure
     begin
       slow&.close
       queued&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   def test_shutdown_body_timeout_restarts_with_server
@@ -2770,20 +2763,18 @@ class TestPumaServer < PumaServerTestBase
     sleep 0.6
     @server.run
 
-    socket = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\n\r\nh"
-    sleep 0.1
-    stop_thread = Thread.new { @server.stop(true) }
-    sleep 0.1
+    socket = send_partial_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\n\r\nh"
+    @server.stop
+    wait_until("server shutdown") { @server.shutting_down? }
     socket << "ello"
 
     assert_equal "HTTP/1.1 204 No Content", socket.read_response(timeout: 2).status
-    assert stop_thread.join(3), "server did not stop"
+    assert @server.thread.join(3), "server did not stop"
   ensure
     begin
       socket&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   def test_zero_first_data_timeout_reads_complete_body_without_queue
@@ -2815,45 +2806,45 @@ class TestPumaServer < PumaServerTestBase
   def test_zero_first_data_timeout_still_applies_shutdown_body_timeout
     server_run(queue_requests: false, first_data_timeout: 0, shutdown_body_timeout: 0.25) { [204, {}, []] }
 
-    socket = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: #{1024 * 1024 * 1024}\r\n\r\n"
+    header = "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: #{1024 * 1024 * 1024}\r\n\r\n"
+    socket = send_http header
     streamer = Thread.new do
       loop { socket.write "a" * 64 * 1024 }
     rescue IOError, SystemCallError
     end
-    sleep 0.2
-    stop_thread = Thread.new { @server.stop(true) }
+    wait_for_bytes_read(header.bytesize + 1)
+    @server.stop
 
-    assert stop_thread.join(3), "server did not stop while a body was streamed with first_data_timeout 0"
+    assert @server.thread.join(3), "server did not stop while a body was streamed with first_data_timeout 0"
   ensure
     streamer&.kill
     begin
       socket&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   def test_shutdown_body_timeout_counts_chunk_framing
     server_run(queue_requests: false, first_data_timeout: 10, shutdown_body_timeout: 0.25) { [204, {}, []] }
 
-    chunked = send_http "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n"
+    header = "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n"
+    chunked = send_http header
     chunk = "#{'0' * 4060}1\r\na\r\n" * 16
     streamer = Thread.new do
       loop { chunked.write chunk }
     rescue IOError, SystemCallError
     end
 
-    sleep 0.2
-    stop_thread = Thread.new { @server.stop(true) }
+    wait_for_bytes_read(header.bytesize + 1)
+    @server.stop
 
-    assert stop_thread.join(3), "server did not stop while padded chunks were streamed"
+    assert @server.thread.join(3), "server did not stop while padded chunks were streamed"
   ensure
     streamer&.kill
     begin
       chunked&.close
     rescue IOError, SystemCallError
     end
-    stop_thread&.join(2) || stop_thread&.kill
   end
 
   # Requests still pending after `force_shutdown_after` should have connection closed (408 w/pending POST body).
@@ -2973,10 +2964,9 @@ class TestPumaServer < PumaServerTestBase
 
     new_socket
     new_socket
-    sleep 0.3
 
-    assert thread.alive?, "accept loop died after a log write failed"
     assert_equal "HTTP/1.1 200 OK", send_http_read_response(GET_11, timeout: 5).status
+    assert thread.alive?, "accept loop died after a log write failed"
   end
 
   def test_shutdown_survives_a_failing_log_write
@@ -3025,31 +3015,23 @@ class TestPumaServer < PumaServerTestBase
 
     server_run(lowlevel_error_handler: handler) { [200, {}, ['Hello World']] }
 
-    # valid req & read, close
     socket = send_http GET_11
-    sleep 0.05  # macOS TruffleRuby may not get the body without
-    body = socket.read_body
-    assert_match 'Hello World', body
-    sleep 0.5
-    assert_empty @log_writer.stdout.string
-
-    # valid req, close
-    socket = send_http GET_10
+    assert_match 'Hello World', socket.read_body
     socket.close
-    sleep 0.5
-    assert_empty @log_writer.stdout.string
+    send_http(GET_10).close
+    send_http("GET / HTTP").close
 
-    # invalid req, close
-    socket = send_http "GET / HTTP"
-    socket.close
-    sleep 0.5
+    wait_until("all three clients to close", timeout: 5) do
+      @tracked_clients.size == 3 && @tracked_clients.all?(&:closed?)
+    end
     assert_empty @log_writer.stdout.string
   end
 
   def test_idle_connections_closed_immediately_on_shutdown
     server_run
     socket = new_socket
-    sleep 0.5 # give enough time for new connection to enter reactor
+    reactor = @server.instance_variable_get(:@reactor)
+    wait_until("idle connection to enter the reactor", timeout: 5) { reactor.reactor_size == 1 }
     @server.stop false
 
     assert socket.wait_readable(1), 'Unexpected timeout'
