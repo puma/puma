@@ -428,11 +428,10 @@ module Puma
     # processes the `env` and the request body
     def process_env_body
       validate_env
-      temp = setup_body
-      normalize_env
-      req_env_post_parse
+      ready = setup_body
+      @env[RACK_INPUT] = @body unless @body.equal?(EmptyBody)
       raise HttpParserError if @error_status_code
-      temp
+      ready
     end
 
     def timeout!
@@ -604,6 +603,11 @@ module Puma
         @env[HTTP_CONNECTION] = 'close'
         raise HttpParserError, "Invalid Content-Length: #{cl.inspect}"
       end
+
+      # Validate framing before req_env_post_parse rewrites underscore headers.
+      # The callback sees the empty input until setup_body creates the real one.
+      normalize_env
+      req_env_post_parse
 
       if expect_continue?
         if @continue_callback && (response = @continue_callback.call(@env))
