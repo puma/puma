@@ -648,7 +648,6 @@ module Puma
 
       resp_info[:response_hijack] = nil
       has_date = false
-      has_connection_close = false
 
       headers.each do |k, vs|
         next if illegal_header_key?(k)
@@ -677,13 +676,7 @@ module Puma
         when DATE
           has_date = true
         when CONNECTION
-          if status != 101
-            vals = vs.is_a?(::Array) ? vs : [vs.to_s]
-            if vals.any? { |v| v.downcase.split(",").any? { |opt| opt.strip == CLOSE } }
-              resp_info[:keep_alive] = false
-              has_connection_close = true
-            end
-          end
+          next unless status == 101
         when BANNED_HEADER_KEY
           next
         end
@@ -732,7 +725,7 @@ module Puma
       # for this protocol version
       # HTTP/1.0 keep-alive is written by prepare_response, which knows whether
       # the body can be delimited without closing the connection
-      io_buffer << CONNECTION_CLOSE if http_11 && !resp_info[:keep_alive] && !has_connection_close
+      io_buffer << CONNECTION_CLOSE if http_11 && !resp_info[:keep_alive]
       resp_info[:http_10_keep_alive] = !http_11 && resp_info[:keep_alive]
       resp_info
     end
