@@ -422,7 +422,11 @@ module Puma
         max_trims = [@spawned - @min, 0].max
         @trim_requested = max_trims if @trim_requested > max_trims
 
-        spawn_thread if @waiting < @todo.size && can_spawn_processor?
+        # During before_thread_start, spawn_thread has counted the new thread
+        # but has yet to register its processor or let it take queued work.
+        if @spawned == @processors.size && @waiting < @todo.size && can_spawn_processor?
+          spawn_thread
+        end
 
         @not_empty.broadcast if over_max_processors?
         @not_full.broadcast if not_full?

@@ -398,7 +398,10 @@ UpdateMinMax(lo, m) ==
   /\ max' = m
   /\ LET maxTrims == IF spawned > lo THEN spawned - lo ELSE 0
          tr1 == IF Running /\ trimRequested > maxTrims THEN maxTrims ELSE trimRequested
-         spawn == Running /\ waiting < todo /\ NormalProcessorsDelta(io, spawned, m) < 0
+         \* Spawn and registration are atomic here. In Ruby, a start hook
+         \* can resize the pool between these steps.
+         spawn == Running /\ spawned = Cardinality(registered)
+                          /\ waiting < todo /\ NormalProcessorsDelta(io, spawned, m) < 0
          n == NewId
          sp1 == IF spawn THEN spawned + 1 ELSE spawned
          reg1 == IF spawn THEN registered \cup {n} ELSE registered
