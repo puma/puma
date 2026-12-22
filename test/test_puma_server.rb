@@ -518,9 +518,7 @@ class TestPumaServer < PumaServerTestBase
     server_run do |env|
       results << env["puma.connection_closed?"].call
       closed_by_client.pop
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
-      sleep 0.01 until (closed = env["puma.connection_closed?"].call) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-      results << closed
+      results << poll_until(timeout: 2) { env["puma.connection_closed?"].call }
       [200, {}, ["ok"]]
     end
     socket = send_http GET_11
@@ -3156,8 +3154,8 @@ class TestPumaServer < PumaServerTestBase
     socket.write(GET_11) unless buffered
 
     @server.public_send(command)
-    Timeout.timeout(5) do
-      sleep 0.001 until @pool.with_mutex { @pool.instance_variable_get(:@shutdown) }
+    wait_until("pool shutdown", timeout: 5) do
+      @pool.with_mutex { @pool.instance_variable_get(:@shutdown) }
     end
     resume.close
 
@@ -3817,28 +3815,30 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_update_thread_pool_min_max
-    # delay enough that 5 requests back up faster than threads finish them,
-    # so the pool spawns up to max rather than reusing the existing thread
-    @app = ->(env) do
-      sleep 0.1
+    started = Queue.new
+    release = Queue.new
+    server_run(min_threads: 1, max_threads: 1, auto_trim_time: 1) do |env|
+      started << true
+      release.pop
       [200, {}, [env['rack.url_scheme']]]
     end
-
-    server_run(min_threads: 1, max_threads: 1, auto_trim_time: 1)
 
     assert_equal 1, @server.stats[:running]
 
     @server.update_thread_pool_min_max(min: 3, max: 3)
 
-    # By making multiple requests, we can ensure that the pool is filled up to the max.
-    req_ary = send_http_array 5
-    req_ary.map { |req| req.read_response }
+    requests = send_http_array 5
+    Timeout.timeout(5) { 3.times { started.pop } }
+    release.close
+    requests.each(&:read_response)
 
     assert_equal 3, @pool.max
     assert_equal 3, @pool.min
     assert_equal 3, @server.max_threads
     assert_equal 3, @server.min_threads
-    assert_equal 3, @pool&.spawned
+    assert_equal 3, @pool.spawned
+  ensure
+    release.close
   end
 
   def test_plugin_control_update_thread_pool_min_max_preserves_defaults
@@ -3913,7 +3913,7 @@ class TestPumaServer < PumaServerTestBase
 
     req_ary = send_http_array 6
     4.times { started.pop }
-    Timeout.timeout(2) { sleep 0.01 until @pool.backlog == 2 }
+    wait_until(timeout: 2) { @pool.backlog == 2 }
 
     assert_equal 4, @pool.spawned
     assert_equal 2, @pool.backlog
@@ -3921,7 +3921,7 @@ class TestPumaServer < PumaServerTestBase
     @server.update_thread_pool_min_max(max: 2)
 
     2.times { release << true }
-    Timeout.timeout(2) { sleep 0.01 until @pool.spawned == 2 }
+    wait_until(timeout: 2) { @pool.spawned == 2 }
 
     assert_equal 2, @pool.spawned
     assert_equal 2, @pool.backlog
@@ -3945,7 +3945,7 @@ class TestPumaServer < PumaServerTestBase
     assert_equal 4, @pool.spawned
 
     @server.update_thread_pool_min_max(min: 2, max: 2)
-    Timeout.timeout(2) { sleep 0.01 until @pool.spawned == 2 }
+    wait_until(timeout: 2) { @pool.spawned == 2 }
 
     assert_equal 2, @pool.spawned
     assert_equal 2, @pool.waiting

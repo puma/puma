@@ -364,6 +364,20 @@ class PumaTest < Minitest::Test # rubocop:disable Puma/TestsMustUsePumaTest
     "#{self.class.name}##{name}"
   end
 
+  def wait_until(message = "condition", timeout: 1, &block)
+    flunk "Timed out after #{timeout}s waiting for #{message}" unless poll_until(timeout: timeout, &block)
+  end
+
+  def poll_until(timeout:)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    until yield
+      remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      return false if remaining <= 0
+
+      sleep [remaining, 0.01].min
+    end
+    true
+  end
 
   def with_temp_env(temp_env, del_env={}, &block)
     original_env = {}
