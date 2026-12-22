@@ -285,18 +285,19 @@ class TestPersistent < PumaTest
       "Hello", response
   end
 
-  def test_app_connection_header_stripped_on_non_101_response
+  def test_app_connection_close_honored_on_non_101_response
     @server.instance_variable_set(:@persistent_timeout, 3)
     @headers["connection"] = "close"
 
     req = "#{@valid_request}GET /second HTTP/1.1\r\nHost: test.com\r\nContent-Type: text/plain\r\n\r\n"
     response = send_http_read_all req
 
-    assert_equal @valid_response * 2, response
-    assert_equal 2, @inputs.size
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\nconnection: close\r\ncontent-length: 5\r\n\r\n" \
+      "Hello", response
+    assert_equal 1, @inputs.size
   end
 
-  def test_app_connection_header_stripped_when_client_requests_close
+  def test_app_connection_close_not_duplicated_when_client_requests_close
     @headers["Connection"] = "close"
 
     response = send_http_read_all @close_request
@@ -305,12 +306,22 @@ class TestPersistent < PumaTest
       "Hello", response
   end
 
-  def test_app_connection_header_stripped_on_http10_keep_alive
+  def test_app_connection_close_honored_on_http10_keep_alive
     @headers["connection"] = "close"
 
-    response = send_http_read_response @keep_request
+    response = send_http_read_all @keep_request
 
-    assert_equal "HTTP/1.0 200 OK\r\nx-header: Works\r\nconnection: keep-alive\r\ncontent-length: 5\r\n\r\n" \
+    assert_equal "HTTP/1.0 200 OK\r\nx-header: Works\r\nconnection: close\r\ncontent-length: 5\r\n\r\n" \
+      "Hello", response
+  end
+
+  def test_app_connection_hop_header_preserved
+    @headers["connection"] = "x-foo"
+    @headers["x-foo"] = "bar"
+
+    response = send_http_read_all @close_request
+
+    assert_equal "HTTP/1.1 200 OK\r\nx-header: Works\r\nconnection: x-foo\r\nx-foo: bar\r\nconnection: close\r\ncontent-length: 5\r\n\r\n" \
       "Hello", response
   end
 

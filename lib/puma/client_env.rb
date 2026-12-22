@@ -41,10 +41,9 @@ module Puma
         end
 
         if scheme
-          scheme_lwr = scheme.downcase
-          unless scheme_lwr == HTTP || scheme_lwr == HTTPS
-            return if @env[REQUEST_METHOD] == 'CONNECT' && !target.include?('://')
-            @error_status_code = target.include?('://') ? 421 : 400
+          unless target.include?('://')
+            return if @env[REQUEST_METHOD] == 'CONNECT'
+            @error_status_code = 400
             @env[HTTP_CONNECTION] = CLOSE
             raise HttpParserError, "Unsupported request-target"
           end
