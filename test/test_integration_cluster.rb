@@ -1038,6 +1038,29 @@ class TestIntegrationCluster < TestIntegration
     assert_equal 'index 1 data 1', ary[1]
   end
 
+  def test_sigterm_during_worker_boot_write
+    cli_server "-w 1 test/rackup/hello.ru", config: <<~'CONFIG'
+      before_worker_boot do
+        # Hold the write lock across signal delivery, as IO#<< can on Ruby 3.4.
+        lock = Mutex.new
+        @config.options[:worker_write].define_singleton_method(:<<) do |message|
+          lock.synchronize do
+            super(message)
+            Process.kill(:TERM, Process.pid) if message.start_with?(Puma::Const::PipeRequest::PIPE_BOOT)
+          end
+        end
+      end
+
+      after_worker_shutdown do |worker|
+        puts "worker exit status=#{worker.process_status.exitstatus}"
+      end
+    CONFIG
+
+    assert_equal '0', wait_for_server_to_match(/worker exit status=(\d+)/, 1)
+  ensure
+    stop_server if @server
+  end
+
   def test_after_worker_shutdown_hook
     cli_server "-C test/config/after_shutdown_hook.rb test/rackup/hello.ru"
     get_worker_pids 0, 2 # make sure workers are booted

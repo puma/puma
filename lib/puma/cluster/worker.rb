@@ -111,7 +111,7 @@ module Puma
 
         Signal.trap "SIGTERM" do
           stopping = true
-          write_to_master "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n"
+          notify_external_term
           restart_server.clear
           @server.stop
           restart_server << false
@@ -189,7 +189,7 @@ module Puma
           stop_write.write_nonblock(".", exception: false)
         end
         Signal.trap "SIGTERM" do
-          write_to_master "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n"
+          notify_external_term
           stopping = true
           stop_write.write_nonblock(".", exception: false)
         end
@@ -231,6 +231,14 @@ module Puma
             end
           end
         end
+      end
+
+      def notify_external_term
+        # SIGTERM can interrupt IO#<< while it holds the pipe's write lock.
+        # This short message fits in PIPE_BUF, so one syswrite is atomic.
+        @worker_write.syswrite "#{PIPE_EXTERNAL_TERM}#{Process.pid}\n"
+      rescue SystemCallError, IOError
+        nil
       end
 
       def write_to_master(msg)
