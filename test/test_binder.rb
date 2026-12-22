@@ -4,9 +4,12 @@ require_relative "helper"
 require_relative "helpers/ssl" if ::Puma::HAS_SSL
 require_relative "helpers/tmp_path"
 
+require "tmpdir"
+
 require "puma/binder"
 require "puma/events"
 require "puma/configuration"
+require "puma/server"
 
 class TestBinderBase < PumaTest
   include SSLHelper if ::Puma::HAS_SSL
@@ -30,6 +33,20 @@ class TestBinderBase < PumaTest
 
   def ssl_context_for_binder(binder = @binder)
     binder.ios[0].instance_variable_get(:@ctx)
+  end
+
+  def activate_sockets_on(binder, *socks)
+    fds = socks.map do |sock|
+      sock.autoclose = false
+      sock.fileno
+    end
+    binder.define_singleton_method(:socket_activation_fd) { |int| fds.fetch(int) }
+    binder.create_activated_fds({ "LISTEN_FDS" => socks.length.to_s, "LISTEN_PID" => $$.to_s })
+  end
+
+  def close_socket_if_open(sock)
+    sock.close if sock && !sock.closed?
+  rescue Errno::EBADF
   end
 end
 
@@ -499,6 +516,313 @@ class TestBinderParallel < TestBinderBase
     assert binder.proto_env["rack.multiprocess"]
   end
 
+  def test_parse_closes_unused_activated_tcp_socket
+    skip_unless :unix
+
+    port = UniquePort.call
+    sock = Addrinfo.tcp("127.0.0.1", port).listen
+    activate_sockets_on(@binder, sock)
+    activated = @binder.activated_sockets.values.first
+
+    @binder.parse ["tcp://127.0.0.1:0"], @log_writer
+
+    assert_includes @log_writer.stdout.string, "* Closing unused activated socket: tcp://127.0.0.1:#{port}"
+    assert activated.closed?
+  ensure
+    activated&.close unless activated&.closed?
+  end
+
+  def test_parse_closes_and_unlinks_unused_activated_unix_socket
+    skip_unless :unix
+    skip_if :jruby
+
+    unix_path = tmp_path(".sock")
+    sock = Addrinfo.unix(unix_path).listen
+    activate_sockets_on(@binder, sock)
+    activated = @binder.activated_sockets.values.first
+
+    @binder.parse ["tcp://127.0.0.1:0"], @log_writer
+
+    assert_includes @log_writer.stdout.string, "* Closing unused activated socket: unix://#{unix_path}"
+    assert activated.closed?
+    refute File.exist?(unix_path)
+  ensure
+    activated&.close unless activated&.closed?
+  end
+
+  def test_parse_inherits_tcp_fd
+    skip_if :windows
+
+    sock = TCPServer.new("127.0.0.1", 0)
+    port = sock.addr[1]
+    fd = sock.fileno
+    sock.autoclose = false
+
+    @binder.create_inherited_fds("PUMA_INHERIT_0" => "#{fd}:tcp://127.0.0.1:#{port}")
+    @binder.parse ["tcp://127.0.0.1:#{port}"], @log_writer
+
+    assert_includes @log_writer.stdout.string, "* Inherited tcp://127.0.0.1:#{port}"
+    assert_equal [port], @binder.connected_ports
+
+    client = TCPSocket.new("127.0.0.1", port)
+    server_peer = @binder.ios.first.accept
+    refute_nil server_peer
+  ensure
+    client&.close
+    server_peer&.close
+  end
+
+  def test_parse_inherits_ssl_fd_and_redacts_log
+    skip_unless :ssl
+    skip_if :windows
+
+    sock = TCPServer.new("127.0.0.1", 0)
+    port = sock.addr[1]
+    fd = sock.fileno
+    sock.autoclose = false
+    url = "ssl://127.0.0.1:#{port}?#{ssl_query}"
+
+    @binder.create_inherited_fds("PUMA_INHERIT_0" => "#{fd}:#{url}")
+    @binder.parse [url], @log_writer
+
+    stdout = @log_writer.stdout.string
+    assert_includes stdout, "* Inherited ssl://127.0.0.1:#{port}"
+    refute_includes stdout, ssl_query
+    assert_kind_of Puma::MiniSSL::Server, @binder.ios.first
+    assert_equal [port], @binder.connected_ports
+  end
+
+  def test_parse_inherits_unix_fd
+    skip_unless :unix
+    skip_if :jruby
+
+    unix_path = tmp_path(".sock")
+    sock = UNIXServer.new(unix_path)
+    fd = sock.fileno
+    sock.autoclose = false
+
+    @binder.create_inherited_fds("PUMA_INHERIT_0" => "#{fd}:unix://#{unix_path}")
+    @binder.parse ["unix://#{unix_path}"], @log_writer
+
+    assert_includes @log_writer.stdout.string, "* Inherited unix://#{unix_path}"
+    assert @binder.unix_listener?(@binder.ios.first)
+
+    client = UNIXSocket.new(unix_path)
+    server_peer = @binder.ios.first.accept
+    refute_nil server_peer
+  ensure
+    client&.close
+    server_peer&.close
+  end
+
+  def test_parse_activates_tcp_socket
+    skip_unless :unix
+
+    port = UniquePort.call
+    sock = Addrinfo.tcp("127.0.0.1", port).listen
+    activate_sockets_on(@binder, sock)
+
+    @binder.parse ["tcp://127.0.0.1:#{port}"], @log_writer
+
+    stdout = @log_writer.stdout.string
+    assert_includes stdout, "* Activated tcp://127.0.0.1:#{port}"
+    refute_includes stdout, "Closing unused activated socket"
+    assert_equal [port], @binder.connected_ports
+  end
+
+  def test_parse_activates_ssl_socket_and_redacts_log
+    skip_unless :unix
+    skip_unless :ssl
+
+    port = UniquePort.call
+    sock = Addrinfo.tcp("127.0.0.1", port).listen
+    activate_sockets_on(@binder, sock)
+
+    @binder.parse ["ssl://127.0.0.1:#{port}?#{ssl_query}"], @log_writer
+
+    stdout = @log_writer.stdout.string
+    assert_includes stdout, "* Activated ssl://127.0.0.1:#{port}"
+    refute_includes stdout, ssl_query
+    refute_includes stdout, "Closing unused activated socket"
+    assert_kind_of Puma::MiniSSL::Server, @binder.ios.first
+    assert_equal [port], @binder.connected_ports
+  end
+
+  def test_parse_activates_unix_socket_via_symlink_path
+    skip_unless :unix
+    skip_if :jruby
+
+    Dir.mktmpdir("p", TmpPath::PUMA_TMPDIR) do |dir|
+      base = File.realpath(dir)
+      real_dir = File.join(base, "r")
+      link_dir = File.join(base, "l")
+      Dir.mkdir(real_dir)
+      File.symlink(real_dir, link_dir)
+
+      real_sock_path = File.join(real_dir, "s")
+      link_sock_path = File.join(link_dir, "s")
+
+      sock = Addrinfo.unix(real_sock_path).listen
+      activate_sockets_on(@binder, sock)
+
+      @binder.parse ["unix://#{link_sock_path}"], @log_writer
+
+      stdout = @log_writer.stdout.string
+      assert_includes stdout, "* Activated unix://#{link_sock_path}"
+      refute_includes stdout, "Closing unused activated socket"
+      assert @binder.unix_listener?(@binder.ios.first)
+    end
+  end
+
+  def test_take_activated_socket_via_symlink_path
+    skip_unless :unix
+
+    Dir.mktmpdir("p", TmpPath::PUMA_TMPDIR) do |dir|
+      base = File.realpath(dir)
+      real_dir = File.join(base, "r")
+      link_dir = File.join(base, "l")
+      Dir.mkdir(real_dir)
+      File.symlink(real_dir, link_dir)
+
+      real_sock_path = File.join(real_dir, "ctl.sock")
+      link_sock_path = File.join(link_dir, "ctl.sock")
+
+      sock = Object.new
+      @binder.activated_sockets[[:unix, real_sock_path]] = sock
+
+      assert_equal [[:unix, real_sock_path], sock],
+                   @binder.take_activated_socket("unix://#{link_sock_path}")
+      assert_empty @binder.activated_sockets
+    end
+  end
+
+  def test_create_activated_fds_ignores_wrong_pid_or_missing_fds
+    assert_equal [], @binder.create_activated_fds({})
+    assert_empty @binder.activated_sockets
+
+    assert_equal [], @binder.create_activated_fds("LISTEN_FDS" => "1", "LISTEN_PID" => ($$ + 1).to_s)
+    assert_empty @binder.activated_sockets
+  end
+
+  def test_create_activated_fds_multiple_sockets
+    skip_unless :unix
+
+    port1 = UniquePort.call
+    port2 = UniquePort.call
+    sock1 = Addrinfo.tcp("127.0.0.1", port1).listen
+    sock2 = Addrinfo.tcp("127.0.0.1", port2).listen
+
+    result = activate_sockets_on(@binder, sock1, sock2)
+
+    assert_equal %w[LISTEN_FDS LISTEN_PID], result
+    assert_equal 2, @binder.activated_sockets.size
+    assert @binder.activated_sockets.key?([:tcp, "127.0.0.1", port1])
+    assert @binder.activated_sockets.key?([:tcp, "127.0.0.1", port2])
+  ensure
+    @binder.activated_sockets.each_value { |s| s.close unless s.closed? }
+  end
+
+  def test_close_does_not_unlink_unix_socket_while_close_listeners_does
+    skip_unless :unix
+
+    unix_path = tmp_path(".sock")
+    @binder.parse ["unix://#{unix_path}"], @log_writer
+    assert File.socket?(unix_path)
+
+    # Cluster workers call Binder#close on shutdown and must not unlink
+    # the UNIX socket owned by the master process.
+    @binder.close
+    assert @binder.ios.all?(&:closed?)
+    assert File.exist?(unix_path)
+
+    @binder.close_listeners
+    refute File.exist?(unix_path)
+  end
+
+  def test_unix_active_socket_collision_raises
+    skip_unless :unix
+
+    unix_path = tmp_path(".sock")
+    existing = UNIXServer.new(unix_path)
+
+    error = assert_raises(RuntimeError) { @binder.parse ["unix://#{unix_path}"], @log_writer }
+    assert_equal "There is already a server bound to: #{unix_path}", error.message
+    refute existing.closed?
+    assert File.socket?(unix_path)
+  ensure
+    existing&.close
+  end
+
+  def test_unix_path_with_percent_encoded_spaces
+    skip_unless :unix
+
+    Dir.mktmpdir("p", TmpPath::PUMA_TMPDIR) do |dir|
+      unix_path = File.join(dir, "puma test.sock")
+      @binder.parse ["unix://#{unix_path.gsub(' ', '%20')}"], @log_writer
+
+      assert File.socket?(unix_path)
+      UNIXSocket.open(unix_path, &:close)
+      @binder.close
+    end
+  end
+
+  def test_parse_abstract_unix_socket
+    skip_unless :aunix
+
+    name = "puma_binder_test_#{$$}_#{object_id}"
+    @binder.parse ["unix://@#{name}"], @log_writer
+
+    assert_includes @log_writer.stdout.string, "unix://@#{name}"
+    assert @binder.unix_listener?(@binder.ios.first)
+    assert_empty @binder.unix_paths
+
+    client = UNIXSocket.new("\0#{name}")
+    server_peer = @binder.ios.first.accept
+    refute_nil server_peer
+
+    @binder.close_listeners
+    assert @binder.ios.all?(&:closed?)
+  ensure
+    client&.close
+    server_peer&.close
+  end
+
+  def test_explicit_ipv6_tcp_and_ssl_binds
+    skip "IPv6 loopback not available" unless Socket.ip_address_list.any?(&:ipv6_loopback?)
+
+    @binder.parse ["tcp://[::1]:0"], @log_writer
+    tcp_port = @binder.connected_ports.first
+    assert_match %r!http://\[::1\]:#{tcp_port}!, @log_writer.stdout.string
+    TCPSocket.open("::1", tcp_port, &:close)
+
+    if ::Puma::HAS_SSL
+      @binder.parse ["ssl://[::1]:0?#{ssl_query}"], @log_writer
+      ssl_port = @binder.connected_ports.last
+      assert_match %r!ssl://\[::1\]:#{ssl_port}!, @log_writer.stdout.string
+      refute_includes @log_writer.stdout.string, ssl_query
+    end
+  end
+
+  def test_parse_unknown_scheme_logs_error_and_exits
+    error = assert_raises(SystemExit) do
+      @binder.parse ["http://127.0.0.1:0"], @log_writer
+    end
+
+    assert_equal 1, error.status
+    assert_includes @log_writer.stderr.string, "Invalid URI: http://127.0.0.1:0"
+    assert_empty @binder.ios
+  end
+
+  def test_take_activated_socket_invalid_uri_returns_nil
+    assert_nil @binder.take_activated_socket(":::not a uri:::")
+  end
+
+  def test_log_url_redacts_ssl_query_case_insensitively
+    assert_equal "ssl://127.0.0.1:9292", Puma::Binder.log_url("ssl://127.0.0.1:9292?key=secret")
+    assert_equal "SSL://127.0.0.1:9292", Puma::Binder.log_url("SSL://127.0.0.1:9292?key=secret")
+    assert_equal "tcp://127.0.0.1:9292?low_latency=true", Puma::Binder.log_url("tcp://127.0.0.1:9292?low_latency=true")
+  end
+
   private
 
   def assert_activates_sockets(path: nil, port: nil, url: nil, sock: nil)
@@ -601,6 +925,129 @@ class TestBinderSingle < TestBinderBase
         error.message
       )
     end
+  end
+
+  def test_tcp_binder_sets_backlog
+    host = "127.0.0.1"
+    port = UniquePort.call
+    tcp_server = TCPServer.new(host, port)
+    observed_backlog = nil
+    tcp_server.define_singleton_method(:listen) do |backlog|
+      observed_backlog = backlog
+      super(backlog)
+    end
+
+    TCPServer.stub(:new, tcp_server) do
+      @binder.parse ["tcp://#{host}:#{port}?backlog=512"], @log_writer
+    end
+
+    assert_equal 512, observed_backlog
+  end
+
+  def test_unix_binder_sets_backlog
+    skip_unless :unix
+
+    unix_path = tmp_path(".sock")
+    unix_server = UNIXServer.new(unix_path)
+    observed_backlog = nil
+    unix_server.define_singleton_method(:listen) do |backlog|
+      observed_backlog = backlog
+      super(backlog)
+    end
+    # Remove the file before parse so add_unix_listener does not treat our
+    # stubbed UNIXServer as an active colliding listener.
+    File.unlink(unix_path)
+
+    UNIXServer.stub(:new, unix_server) do
+      @binder.parse ["unix://#{unix_path}?backlog=256"], @log_writer
+    end
+
+    assert_equal 256, observed_backlog
+  end
+
+  def test_unix_mode_query_param
+    skip_unless :unix
+
+    unix_path = tmp_path(".sock")
+    @binder.parse ["unix://#{unix_path}?mode=0660"], @log_writer
+
+    assert_equal 0o660, File.stat(unix_path).mode & 0o777
+  end
+
+  def test_unix_umask_query_param
+    skip_unless :unix
+
+    unix_path = tmp_path(".sock")
+    before_umask = File.umask
+    @binder.parse ["unix://#{unix_path}?umask=0077"], @log_writer
+
+    assert_equal 0, File.stat(unix_path).mode & 0o077
+    assert_equal before_umask, File.umask
+  end
+
+  def test_parse_abstract_unix_socket_unsupported_raises
+    skip_unless :unix
+
+    Puma.stub(:abstract_unix_socket?, false) do
+      error = assert_raises(RuntimeError) do
+        @binder.parse ["unix://@unsupported_test"], @log_writer
+      end
+      assert_equal "OS does not support abstract UNIXSockets", error.message
+    end
+  end
+
+  def test_parse_closes_unused_inherited_tcp_fd
+    skip_if :windows
+
+    sock = TCPServer.new("127.0.0.1", 0)
+    port = sock.addr[1]
+    fd = sock.fileno
+    sock.autoclose = false
+
+    @binder.create_inherited_fds("PUMA_INHERIT_0" => "#{fd}:tcp://127.0.0.1:#{port}")
+    @binder.parse ["tcp://127.0.0.1:0"], @log_writer
+
+    assert_includes @log_writer.stdout.string, "* Closing unused inherited connection: tcp://127.0.0.1:#{port}"
+    assert_raises(Errno::EBADF) { sock.stat }
+  ensure
+    close_socket_if_open(sock)
+  end
+
+  def test_parse_closes_unused_inherited_ssl_fd_and_redacts_query
+    skip_if :windows
+
+    sock = TCPServer.new("127.0.0.1", 0)
+    port = sock.addr[1]
+    fd = sock.fileno
+    sock.autoclose = false
+
+    @binder.create_inherited_fds("PUMA_INHERIT_0" => "#{fd}:ssl://127.0.0.1:#{port}?key=secret.key&cert=secret.crt")
+    @binder.parse ["tcp://127.0.0.1:0"], @log_writer
+
+    stdout = @log_writer.stdout.string
+    assert_includes stdout, "* Closing unused inherited connection: ssl://127.0.0.1:#{port}"
+    refute_includes stdout, "secret.key"
+    assert_raises(Errno::EBADF) { sock.stat }
+  ensure
+    close_socket_if_open(sock)
+  end
+
+  def test_parse_closes_and_unlinks_unused_inherited_unix_fd
+    skip_unless :unix
+
+    unix_path = tmp_path(".sock")
+    sock = UNIXServer.new(unix_path)
+    fd = sock.fileno
+    sock.autoclose = false
+
+    @binder.create_inherited_fds("PUMA_INHERIT_0" => "#{fd}:unix://#{unix_path}")
+    @binder.parse ["tcp://127.0.0.1:0"], @log_writer
+
+    assert_includes @log_writer.stdout.string, "* Closing unused inherited connection: unix://#{unix_path}"
+    assert_raises(Errno::EBADF) { sock.stat }
+    refute File.exist?(unix_path)
+  ensure
+    close_socket_if_open(sock)
   end
 end
 
@@ -861,4 +1308,135 @@ class TestBinderMRI < TestBinderBase
 
     assert_equal 0x8000 | 0x200000, ssl_context_for_binder.verification_flags
   end
+
+  def test_parse_ssl_store_pem_extraction
+    skip_unless :ssl
+
+    ssl_query # populates @cert and @key
+    cert_pem = File.read(@cert)
+    key_pem = File.read(@key)
+
+    conf = Puma::Configuration.new do |c|
+      c.ssl_bind "127.0.0.1", 0, cert_pem: cert_pem, key_pem: key_pem
+    end
+    conf.clamp
+
+    binder = Puma::Binder.new(@log_writer, conf.options)
+    binder.parse conf.options[:binds], @log_writer
+
+    ctx = ssl_context_for_binder(binder)
+    assert_equal cert_pem, ctx.cert_pem
+    assert_equal key_pem, ctx.key_pem
+  ensure
+    binder&.close_listeners
+  end
 end unless ::Puma::IS_JRUBY
+
+class TestBinderServerContract < PumaTest
+  parallelize_me!
+
+  include SSLHelper if ::Puma::HAS_SSL
+
+  def teardown
+    @server&.stop(true)
+  end
+
+  def test_server_binder_parse_tcp_serves_request_and_rack_env
+    log_writer = Puma::LogWriter.strings
+    conf = Puma::Configuration.new(max_threads: 4, workers: 0, log_writer: log_writer, date_header: false)
+    conf.clamp
+    received_env = nil
+    app = ->(env) do
+      received_env = env.dup
+      [200, {}, ["ok"]]
+    end
+
+    @server = Puma::Server.new(app, nil, conf.options)
+    @server.binder.parse ["tcp://127.0.0.1:0"], log_writer
+    @server.run
+
+    port = @server.connected_ports.first
+    response = TCPSocket.open("127.0.0.1", port) do |sock|
+      sock << "GET / HTTP/1.0\r\n\r\n"
+      sock.read
+    end
+
+    assert_match(/\AHTTP\/1\.0 200 OK/, response)
+    assert_nil received_env["HTTPS"]
+    assert_equal "http", received_env["rack.url_scheme"]
+    assert_equal true, received_env["rack.multithread"]
+    assert_equal false, received_env["rack.multiprocess"]
+    assert_equal log_writer.stderr, received_env["rack.errors"]
+    assert_equal "", received_env["SCRIPT_NAME"]
+  end
+
+  def test_server_inherit_binder_preserves_custom_env_and_rack_flags
+    log_writer = Puma::LogWriter.strings
+    conf = Puma::Configuration.new(
+      max_threads: 1,
+      workers: 2,
+      rack_url_scheme: "https",
+      log_writer: log_writer,
+      date_header: false
+    )
+    conf.clamp
+    received_env = nil
+    app = ->(env) do
+      received_env = env.dup
+      [200, {}, ["ok"]]
+    end
+
+    binder = Puma::Binder.new(log_writer, conf.options, env: { "SCRIPT_NAME" => "/api" })
+    binder.parse ["tcp://127.0.0.1:0"], log_writer
+
+    @server = Puma::Server.new(app, nil, conf.options)
+    @server.inherit_binder(binder)
+    @server.run
+
+    port = @server.connected_ports.first
+    response = TCPSocket.open("127.0.0.1", port) do |sock|
+      sock << "GET / HTTP/1.0\r\n\r\n"
+      sock.read
+    end
+
+    assert_match(/\AHTTP\/1\.0 200 OK/, response)
+    assert_equal false, received_env["rack.multithread"]
+    assert_equal true, received_env["rack.multiprocess"]
+    assert_equal "https", received_env["rack.url_scheme"]
+    assert_equal "/api", received_env["SCRIPT_NAME"]
+  end
+
+  def test_server_binder_parse_ssl_serves_https_rack_env
+    skip_unless :ssl
+
+    require "openssl"
+    log_writer = Puma::LogWriter.strings
+    conf = Puma::Configuration.new(max_threads: 2, workers: 0, log_writer: log_writer, date_header: false)
+    conf.clamp
+    received_env = nil
+    app = ->(env) do
+      received_env = env.dup
+      [200, {}, ["ok"]]
+    end
+
+    @server = Puma::Server.new(app, nil, conf.options)
+    @server.binder.parse ["ssl://127.0.0.1:0?#{ssl_query}"], log_writer
+    @server.run
+
+    port = @server.connected_ports.first
+    ctx = OpenSSL::SSL::SSLContext.new
+    ctx.verify_mode = OpenSSL::SSL::VERIFY_NONE
+    response = TCPSocket.open("127.0.0.1", port) do |tcp|
+      ssl = OpenSSL::SSL::SSLSocket.new(tcp, ctx)
+      ssl.sync_close = true
+      ssl.connect
+      ssl << "GET / HTTP/1.0\r\n\r\n"
+      ssl.read
+    end
+
+    assert_match(/\AHTTP\/1\.0 200 OK/, response)
+    assert_equal "https", received_env["HTTPS"]
+    assert_equal "https", received_env["rack.url_scheme"]
+    assert_equal log_writer.stderr, received_env["rack.errors"]
+  end
+end
