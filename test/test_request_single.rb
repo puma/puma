@@ -255,6 +255,19 @@ class TestRequestOversizeItem < TestRequestBase
     assert_invalid request, msg, status: 414
   end
 
+  def test_absolute_form_query_string
+    msg = Puma::IS_JRUBY ?
+      "HTTP element QUERY_STRING is longer than the 10240 allowed length." :
+      "HTTP element QUERY_STRING is longer than the (1024 * 10) allowed length (was 10241)"
+
+    [
+      "GET http://test.com/p?#{'a' * (5 * 1024)}=#{'b' * (5 * 1024)} HTTP/1.1\r\nHost: test.com\r\n\r\n",
+      "GET http://test.com?#{'a' * (5 * 1024)}=#{'b' * (5 * 1024)} HTTP/1.1\r\nHost: test.com\r\n\r\n",
+    ].each do |request|
+      assert_invalid request, msg, status: 414
+    end
+  end
+
   # limit is 8 * 1024
   def test_request_path
     msg = Puma::IS_JRUBY ?
@@ -262,6 +275,23 @@ class TestRequestOversizeItem < TestRequestBase
       "HTTP element REQUEST_PATH is longer than the (8192) allowed length (was 8193)"
 
     assert_invalid "GET /#{'a' * (8 * 1024)} HTTP/1.1\r\nHost: test.com\r\n\r\n", msg, status: 414
+  end
+
+  def test_absolute_form_request_path
+    msg = Puma::IS_JRUBY ?
+      "HTTP element REQUEST_PATH is longer than the 8192 allowed length." :
+      "HTTP element REQUEST_PATH is longer than the (8192) allowed length (was 8193)"
+
+    assert_invalid "GET http://test.com/#{'a' * (8 * 1024)} HTTP/1.1\r\nHost: test.com\r\n\r\n", msg, status: 414
+  end
+
+  def test_absolute_form_within_limits
+    create_client "GET http://test.com/#{'a' * (8 * 1024 - 1)} HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_equal 8 * 1024, @client.env['PATH_INFO'].bytesize
+
+    create_client "GET http://test.com/p?#{'a' * (10 * 1024)} HTTP/1.1\r\nHost: test.com\r\n\r\n"
+    assert_equal '/p', @client.env['PATH_INFO']
+    assert_equal 10 * 1024, @client.env['QUERY_STRING'].bytesize
   end
 
   # limit is 12 * 1024

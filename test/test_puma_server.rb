@@ -3936,6 +3936,18 @@ class TestPumaServer < PumaServerTestBase
     assert_match(/\AHTTP\/1\.[01] 414 URI Too Long\r\n/, res)
   end
 
+  def test_absolute_form_request_target_limits_return_414
+    server_run { |_env| [200, {}, ["ok"]] }
+
+    [
+      "GET http://test.com/#{'a' * 9000} HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n",
+      "GET http://test.com/p?#{'a' * 11_000} HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n",
+    ].each do |req|
+      res = send_http_read_response req
+      assert_match(/\AHTTP\/1\.[01] 414 URI Too Long\r\n/, res)
+    end
+  end
+
   def test_body_each_raises_after_head_closes_without_500_or_terminating_chunk
     closed = false
     finished_error = nil

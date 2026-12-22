@@ -189,6 +189,63 @@ static void validate_ascii(const char *at, size_t length)
   }
 }
 
+static const char *find_byte(const char *p, const char *end, char target)
+{
+  while (p < end) {
+    if (*p == target) {
+      return p;
+    }
+    p++;
+  }
+  return NULL;
+}
+
+/*
+ * Origin-form targets trigger the request_path and query_string parser
+ * callbacks, which enforce MAX_REQUEST_PATH_LENGTH and MAX_QUERY_STRING_LENGTH.
+ * Absolute-form targets only trigger request_uri, so check their path and
+ * query components against the same limits here.
+ */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+static void validate_absolute_uri_lengths(const char *at, size_t length)
+{
+  const char *end;
+  const char *qmark;
+  const char *target_end;
+  const char *colon;
+
+  if (at[0] == '*') {
+    return;
+  }
+
+  end = at + length;
+  qmark = find_byte(at, end, '?');
+  target_end = qmark ? qmark : end;
+  colon = find_byte(at, target_end, ':');
+
+  if (colon != NULL) {
+    if (colon + 2 < target_end && colon[1] == '/' && colon[2] == '/') {
+      const char *path_start = find_byte(colon + 3, target_end, '/');
+      if (path_start != NULL) {
+        size_t path_len = (size_t)(target_end - path_start);
+        VALIDATE_MAX_LENGTH(path_len, REQUEST_PATH);
+      }
+    } else if (colon + 1 < target_end && colon[1] == '/') {
+      size_t path_len = (size_t)(target_end - (colon + 1));
+      VALIDATE_MAX_LENGTH(path_len, REQUEST_PATH);
+    }
+  }
+
+  if (qmark != NULL) {
+    size_t query_len = (size_t)(end - (qmark + 1));
+    VALIDATE_MAX_LENGTH(query_len, QUERY_STRING);
+  }
+}
+
 static int validate_ipv4(const char *s, size_t len)
 {
   size_t i = 0;
@@ -419,6 +476,9 @@ static void request_uri(puma_parser* hp, const char *at, size_t length)
 
   VALIDATE_MAX_LENGTH(length, REQUEST_URI);
   validate_ascii(at, length);
+  if (length > 0 && at[0] != '/') {
+    validate_absolute_uri_lengths(at, length);
+  }
 
   val = rb_str_new(at, length);
   rb_hash_aset(hp->request, global_request_uri, val);

@@ -178,6 +178,41 @@ public class Http11 extends RubyObject {
         }
     }
 
+    private static int indexOfByte(byte[] buffer, int from, int to, byte target) {
+        for (int i = from; i < to; i++) {
+            if (buffer[i] == target) return i;
+        }
+        return -1;
+    }
+
+    private static void validateAbsoluteURILengths(Ruby runtime, byte[] buffer, int start, int length) {
+        if (length == 0 || buffer[start] == '/' || buffer[start] == '*') {
+            return;
+        }
+
+        int end = start + length;
+        int qmark = indexOfByte(buffer, start, end, (byte) '?');
+        int targetEnd = (qmark >= 0) ? qmark : end;
+
+        int colon = indexOfByte(buffer, start, targetEnd, (byte) ':');
+        if (colon >= 0) {
+            if (colon + 2 < targetEnd && buffer[colon + 1] == '/' && buffer[colon + 2] == '/') {
+                if (colon + 3 < targetEnd) {
+                    int pathStart = indexOfByte(buffer, colon + 3, targetEnd, (byte) '/');
+                    if (pathStart >= 0) {
+                        validateRequestPathLength(runtime, targetEnd - pathStart);
+                    }
+                }
+            } else if (colon + 1 < targetEnd && buffer[colon + 1] == '/') {
+                validateRequestPathLength(runtime, targetEnd - (colon + 1));
+            }
+        }
+
+        if (qmark >= 0) {
+            validateQueryStringLength(runtime, end - (qmark + 1));
+        }
+    }
+
     private static boolean validateIPv4(byte[] buffer, int start, int length) {
         int i = 0;
         int octets = 0;
@@ -346,6 +381,7 @@ public class Http11 extends RubyObject {
     public static void request_uri(Ruby runtime, RubyString[] envStrings, Http11Parser hp, int length) {
         validateRequestURILength(runtime, length);
         validateAscii(runtime, hp.buffer, hp.mark, length);
+        validateAbsoluteURILengths(runtime, hp.buffer, hp.mark, length);
         hp.data.fastASet(envStrings[EnvKey.REQUEST_URI.ordinal()], newValueString(runtime, hp, length));
     }
 

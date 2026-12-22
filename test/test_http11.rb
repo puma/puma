@@ -274,6 +274,58 @@ class Http11ParserTest < TestIntegration
     parser.reset
   end
 
+  def test_absolute_uri_path_and_query_limits
+    parser = Puma::HttpParser.new
+
+    # Exact path limit (8192 bytes, including leading '/') is allowed
+    valid_path_uri = "http://h/#{'a' * 8191}"
+    req = {}
+    parser.execute(req, "GET #{valid_path_uri} HTTP/1.1\r\n\r\n", 0)
+    assert parser.finished?
+    assert_equal valid_path_uri, req['REQUEST_URI']
+    assert_nil req['REQUEST_PATH']
+    parser.reset
+
+    # Path length 8193 bytes is rejected, including with IPv6 and userinfo authorities
+    [
+      "http://h/#{'a' * 8192}",
+      "http://[::1]:9292/#{'a' * 8192}",
+      "http://user:pass@h:8080/#{'a' * 8192}",
+    ].each do |uri|
+      err = assert_raises(Puma::HttpParserError, "expected #{uri.bytesize}-byte URI to fail") do
+        parser.execute({}, "GET #{uri} HTTP/1.1\r\n\r\n", 0)
+      end
+      assert_includes err.message, "HTTP element REQUEST_PATH"
+      parser.reset
+    end
+
+    # Exact query limit (10240 bytes) is allowed with or without a path slash
+    [
+      "http://h/p?#{'a' * 10_240}",
+      "http://h?#{'a' * 10_240}",
+      "http://h?a=/#{'a' * 9000}",
+      "http://h/#{'a' * 8191}?#{'b' * 4000}",
+    ].each do |uri|
+      req = {}
+      parser.execute(req, "GET #{uri} HTTP/1.1\r\n\r\n", 0)
+      assert parser.finished?, "expected #{uri.bytesize}-byte URI to parse"
+      assert_equal uri, req['REQUEST_URI']
+      parser.reset
+    end
+
+    # Query length 10241 bytes is rejected with or without a path slash
+    [
+      "http://h/p?#{'a' * 10_241}",
+      "http://h?#{'a' * 10_241}",
+    ].each do |uri|
+      err = assert_raises(Puma::HttpParserError, "expected #{uri.bytesize}-byte URI to fail") do
+        parser.execute({}, "GET #{uri} HTTP/1.1\r\n\r\n", 0)
+      end
+      assert_includes err.message, "HTTP element QUERY_STRING"
+      parser.reset
+    end
+  end
+
   def test_horrible_queries
     parser = Puma::HttpParser.new
 
