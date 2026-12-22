@@ -189,6 +189,17 @@ static void validate_ascii(const char *at, size_t length)
   }
 }
 
+static const char *find_byte(const char *p, const char *end, char target)
+{
+  while (p < end) {
+    if (*p == target) {
+      return p;
+    }
+    p++;
+  }
+  return NULL;
+}
+
 /*
  * Origin-form targets trigger the request_path and query_string parser
  * callbacks, which enforce MAX_REQUEST_PATH_LENGTH and MAX_QUERY_STRING_LENGTH.
@@ -196,7 +207,7 @@ static void validate_ascii(const char *at, size_t length)
  * query components against the same limits here.
  */
 #if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline, cold))
+__attribute__((noinline))
 #elif defined(_MSC_VER)
 __declspec(noinline)
 #endif
@@ -212,18 +223,16 @@ static void validate_absolute_uri_lengths(const char *at, size_t length)
   }
 
   end = at + length;
-  qmark = memchr(at, '?', length);
+  qmark = find_byte(at, end, '?');
   target_end = qmark ? qmark : end;
-  colon = memchr(at, ':', (size_t)(target_end - at));
+  colon = find_byte(at, target_end, ':');
 
   if (colon != NULL) {
     if (colon + 2 < target_end && colon[1] == '/' && colon[2] == '/') {
-      if (colon + 3 < target_end) {
-        const char *path_start = memchr(colon + 3, '/', (size_t)(target_end - (colon + 3)));
-        if (path_start != NULL) {
-          size_t path_len = (size_t)(target_end - path_start);
-          VALIDATE_MAX_LENGTH(path_len, REQUEST_PATH);
-        }
+      const char *path_start = find_byte(colon + 3, target_end, '/');
+      if (path_start != NULL) {
+        size_t path_len = (size_t)(target_end - path_start);
+        VALIDATE_MAX_LENGTH(path_len, REQUEST_PATH);
       }
     } else if (colon + 1 < target_end && colon[1] == '/') {
       size_t path_len = (size_t)(target_end - (colon + 1));
