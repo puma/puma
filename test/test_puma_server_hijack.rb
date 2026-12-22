@@ -13,9 +13,6 @@ require "rack/body_proxy"
 # Tests check both the proper passing of the socket to the app, and also calling
 # of `body.close` on the response body.  Rack spec is unclear as to whether
 # calling close is expected.
-#
-# The sleep statements may not be needed for local CI, but are needed
-# for use with GitHub Actions...
 
 class TestPumaServerHijack < PumaTest
   parallelize_me!
@@ -51,12 +48,6 @@ class TestPumaServerHijack < PumaTest
     @server = Puma::Server.new block || @app, @events, options
     @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
     @server.run
-    min_threads = options[:min_threads]
-    # below may help with intermittent failures Aug-2025
-    until @server.running >= min_threads
-      Thread.pass
-      sleep 0.01
-    end unless Puma::IS_MRI
   end
 
   # Full hijack does not return headers
@@ -201,21 +192,17 @@ class TestPumaServerHijack < PumaTest
   end
 
   def test_partial_hijack_body_closes_body
-    @available = true
     hdrs = { 'Content-Type' => 'text/plain' }
-    body = ::Rack::BodyProxy.new(HIJACK_LAMBDA) { @available = true }
-    partial_hijack_closes_body(hdrs, body)
+    partial_hijack_closes_body(hdrs, HIJACK_LAMBDA)
   end
 
   def test_partial_hijack_header_closes_body_correct_precedence
-    @available = true
     incorrect_lambda = ->(io) {
       io.syswrite 'incorrect body.call'
       io.close
     }
     hdrs = { 'Content-Type' => 'text/plain', 'rack.hijack' => HIJACK_LAMBDA}
-    body = ::Rack::BodyProxy.new(incorrect_lambda) { @available = true }
-    partial_hijack_closes_body(hdrs, body)
+    partial_hijack_closes_body(hdrs, incorrect_lambda)
   end
 
   HIJACK_LAMBDA = ->(io) {
@@ -223,27 +210,16 @@ class TestPumaServerHijack < PumaTest
     io.close
   }
 
-  def partial_hijack_closes_body(hdrs, body)
+  def partial_hijack_closes_body(hdrs, callable)
+    closed = Queue.new
     server_run do
-      if @available
-        @available = false
-        [200, hdrs, body]
-      else
-        [500, { 'Content-Type' => 'text/plain' }, ['incorrect']]
-      end
+      body = ::Rack::BodyProxy.new(callable) { closed << true }
+      [200, hdrs, body]
     end
 
-    sock1 = send_http GET_11
-    sleep (Puma::IS_WINDOWS || !Puma::IS_MRI ? 0.3 : 0.1)
-    response1 = sock1.read_response
-
-    sleep 0.01 # time for close block to be called ?
-
-    sock2 = send_http GET_11
-    sleep (Puma::IS_WINDOWS || !Puma::IS_MRI ? 0.3 : 0.1)
-    response2 = sock2.read_response
-
-    assert_operator response1, :end_with?, 'hijacked'
-    assert_operator response2, :end_with?, 'hijacked'
+    2.times do
+      assert_operator send_http_read_response(GET_11), :end_with?, 'hijacked'
+      assert Timeout.timeout(5) { closed.pop }, "Response body must be closed"
+    end
   end
 end
