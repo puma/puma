@@ -32,11 +32,7 @@ On x64, a few more jobs fill in the gaps:
 
 ## Versioning
 
-Puma follows [SemVer 2.0](https://semver.org/). Puma's public API is its HTTP serving behavior over the socket and its configuration. All of Puma's other Ruby APIs are private and may change in any release.
-
-Puma is an HTTP/1.1 server, so any deviation from the relevant RFCs is a bug, which we may fix in a patch release.
-
-PRs labeled `breaking change` are strong evidence that a major release is needed.
+See [How Puma versions releases](versioning.md) for what we consider a breaking change and when a fix can change application behavior.
 
 ## Puma release support policy
 
