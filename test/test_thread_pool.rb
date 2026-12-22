@@ -160,6 +160,22 @@ class TestThreadPool < PumaTest
     assert_equal 1, started.length
   end
 
+  def test_resize_in_before_thread_start_does_not_spawn_again_for_the_same_work
+    starts = 0
+    hook = proc do
+      starts += 1
+      @pool.update_min_max(0, 4)
+    end
+    options = { min_threads: 0, max_threads: 2, before_thread_start: [{ block: hook }] }
+    @pool = Puma::ThreadPool.new("tst", options) { }
+
+    @pool << :work
+
+    assert_equal 1, starts
+    assert_equal 1, @pool.spawned
+    assert_equal 4, @pool.max
+  end
+
   def test_thread_start_hook_with_server
     dummy_server_obj = Struct.new(:thread_pool).new
     started = Queue.new
