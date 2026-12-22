@@ -295,7 +295,7 @@ class TestIntegrationSingle < TestIntegration
     sock = connection = connect(nil, unix: true)
     read_body(connection)
 
-    sleep 1.15
+    wait_server
 
     assert sock.wait_readable(1), 'Unexpected timeout'
     assert_raises Puma.jruby? ? IOError : Errno::ECONNREFUSED, "Connection refused" do

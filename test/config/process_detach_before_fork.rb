@@ -1,4 +1,5 @@
 worker_shutdown_timeout 0
+queue_requests false
 
 before_fork do
   pid = fork do
