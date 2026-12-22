@@ -189,6 +189,49 @@ static void validate_ascii(const char *at, size_t length)
   }
 }
 
+/*
+ * Origin-form targets trigger the request_path and query_string parser
+ * callbacks, which enforce MAX_REQUEST_PATH_LENGTH and MAX_QUERY_STRING_LENGTH.
+ * Absolute-form targets only trigger request_uri, so check their path and
+ * query components against the same limits here.
+ */
+static void validate_absolute_uri_lengths(const char *at, size_t length)
+{
+  const char *end;
+  const char *qmark;
+  const char *target_end;
+  const char *colon;
+
+  if (length == 0 || at[0] == '/' || at[0] == '*') {
+    return;
+  }
+
+  end = at + length;
+  qmark = memchr(at, '?', length);
+  target_end = qmark ? qmark : end;
+
+  colon = memchr(at, ':', (size_t)(target_end - at));
+  if (colon != NULL) {
+    if (colon + 2 < target_end && colon[1] == '/' && colon[2] == '/') {
+      if (colon + 3 < target_end) {
+        const char *path_start = memchr(colon + 3, '/', (size_t)(target_end - (colon + 3)));
+        if (path_start != NULL) {
+          size_t path_len = (size_t)(target_end - path_start);
+          VALIDATE_MAX_LENGTH(path_len, REQUEST_PATH);
+        }
+      }
+    } else if (colon + 1 < target_end && colon[1] == '/') {
+      size_t path_len = (size_t)(target_end - (colon + 1));
+      VALIDATE_MAX_LENGTH(path_len, REQUEST_PATH);
+    }
+  }
+
+  if (qmark != NULL) {
+    size_t query_len = (size_t)(end - (qmark + 1));
+    VALIDATE_MAX_LENGTH(query_len, QUERY_STRING);
+  }
+}
+
 static int validate_ipv4(const char *s, size_t len)
 {
   size_t i = 0;
@@ -419,6 +462,7 @@ static void request_uri(puma_parser* hp, const char *at, size_t length)
 
   VALIDATE_MAX_LENGTH(length, REQUEST_URI);
   validate_ascii(at, length);
+  validate_absolute_uri_lengths(at, length);
 
   val = rb_str_new(at, length);
   rb_hash_aset(hp->request, global_request_uri, val);
