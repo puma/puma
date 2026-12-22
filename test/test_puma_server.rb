@@ -2777,6 +2777,15 @@ class TestPumaServer < PumaServerTestBase
     end
   end
 
+  def send_buffered_request(request)
+    @server.define_singleton_method(:new_client) do |io, listener|
+      io.ungetbyte(io.read(request.bytesize))
+      super(io, listener)
+    end
+
+    send_http request
+  end
+
   def test_zero_first_data_timeout_reads_complete_body_without_queue
     body = "a" * 256 * 1024
     request = "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
@@ -2786,13 +2795,7 @@ class TestPumaServer < PumaServerTestBase
       [204, {}, []]
     end
 
-    @server.define_singleton_method(:new_client) do |io, listener|
-      io.ungetbyte(io.read(request.bytesize))
-      super(io, listener)
-    end
-
-    socket = new_socket
-    socket << request
+    socket = send_buffered_request(request)
 
     assert_equal "HTTP/1.1 204 No Content", socket.read_response(timeout: 3).status
     assert_equal [body.bytesize], body_sizes
@@ -2807,9 +2810,10 @@ class TestPumaServer < PumaServerTestBase
     server_run(queue_requests: false, first_data_timeout: 0, shutdown_body_timeout: 0.25) { [204, {}, []] }
 
     header = "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: #{1024 * 1024 * 1024}\r\n\r\n"
-    socket = send_http header
+    chunk = "a" * 64 * 1024
+    socket = send_buffered_request(header + chunk)
     streamer = Thread.new do
-      loop { socket.write "a" * 64 * 1024 }
+      loop { socket.write chunk }
     rescue IOError, SystemCallError
     end
     wait_for_bytes_read(header.bytesize + 1)
