@@ -41,19 +41,15 @@ if ($NeedDownload) {
   switch ($RubySpec) {
     "3.0" {
       $Url = "https://github.com/oneclick/rubyinstaller2/releases/download/RubyInstaller-3.0.7-1/rubyinstaller-3.0.7-1-x64.7z"
-      $StripTop = $true
     }
     "4.0" {
       $Url = "https://github.com/oneclick/rubyinstaller2/releases/download/RubyInstaller-4.0.10-1/rubyinstaller-4.0.10-1-x64.7z"
-      $StripTop = $true
     }
     "ucrt" {
       $Url = "https://github.com/MSP-Greg/ruby-loco/releases/download/ruby-master/ruby-ucrt.7z"
-      $StripTop = $true
     }
     "mswin" {
       $Url = "https://github.com/MSP-Greg/ruby-loco/releases/download/ruby-master/ruby-mswin.7z"
-      $StripTop = $true
     }
     default { throw "Unsupported PUMA_BK_RUBY: $RubySpec" }
   }
@@ -70,7 +66,7 @@ if ($NeedDownload) {
   if ($LASTEXITCODE -ne 0) { throw "Failed to extract $TmpArchive" }
 
   $TopDirs = Get-ChildItem -Path $TmpExtract -Directory
-  if ($StripTop -and $TopDirs.Count -eq 1 -and (Test-Path (Join-Path $TopDirs[0].FullName "bin\ruby.exe"))) {
+  if ($TopDirs.Count -eq 1 -and (Test-Path (Join-Path $TopDirs[0].FullName "bin\ruby.exe"))) {
     Copy-Item -Path (Join-Path $TopDirs[0].FullName "*") -Destination $RubyDir -Recurse -Force
   } else {
     Copy-Item -Path (Join-Path $TmpExtract "*") -Destination $RubyDir -Recurse -Force
@@ -95,20 +91,23 @@ if ($RubySpec -eq "mswin") {
       [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
     }
   }
-  # Add ruby-mswin's bundled include/lib and vcpkg
-  $env:PATH = "$RubyDir\bin;$env:PATH"
-  if (Test-Path "$RubyDir\include") { $env:INCLUDE = "$RubyDir\include;$env:INCLUDE" }
-  if (Test-Path "$RubyDir\lib")     { $env:LIB     = "$RubyDir\lib;$env:LIB" }
-  if (-not (Test-Path "C:\vcpkg\installed\x64-windows\include\ffi.h")) {
-    Write-Host "--- :package: Install libffi via vcpkg for mswin"
-    & "C:\vcpkg\vcpkg.exe" install libffi:x64-windows
-    if ($LASTEXITCODE -ne 0) { throw "vcpkg install libffi failed" }
+
+  # Hosted Windows agents have no cache volumes. Avoid building libffi on every shard.
+  Write-Host "--- :package: Install prebuilt libffi for MSWIN"
+  $FfiDir = Join-Path $env:TEMP "libffi"
+  $FfiArchive = "$FfiDir.zip"
+  $FfiUrl = "https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0-x86-64bit-msvc-binaries.zip"
+  curl.exe -fsSL --retry 3 -o $FfiArchive $FfiUrl
+  if ($LASTEXITCODE -ne 0) { throw "Failed to download $FfiUrl" }
+  if ((Get-FileHash $FfiArchive -Algorithm SHA256).Hash -ne "afe0c12f7eb1b06086beab794a282601deaeab556f9ad66657e21a5d1f212425") {
+    throw "SHA256 mismatch for $FfiUrl"
   }
-  if (Test-Path "C:\vcpkg\installed\x64-windows") {
-    $env:INCLUDE = "C:\vcpkg\installed\x64-windows\include;$env:INCLUDE"
-    $env:LIB = "C:\vcpkg\installed\x64-windows\lib;$env:LIB"
-    $env:PATH = "C:\vcpkg\installed\x64-windows\bin;$env:PATH"
-  }
+  Expand-Archive $FfiArchive -DestinationPath $FfiDir -Force
+  # Fiddle's extconf.rb looks for ffi.lib or libffi.lib.
+  Move-Item "$FfiDir\libffi-8.lib" "$FfiDir\ffi.lib" -Force
+  $env:INCLUDE = "$FfiDir;$RubyDir\include;$env:INCLUDE"
+  $env:LIB = "$FfiDir;$RubyDir\lib;$env:LIB"
+  $env:PATH = "$FfiDir;$RubyDir\bin;$env:PATH"
 } else {
   Write-Host "--- :wrench: Configure MSYS2 environment"
   if ($RubySpec -eq "3.0") {
@@ -136,6 +135,7 @@ if ($RubySpec -eq "mswin") {
         $PacmanOk = $true
         break
       }
+      if ($attempt -eq 3) { break }
       Write-Host "pacman attempt $attempt failed (exit $LASTEXITCODE); retrying..."
       Start-Sleep -Seconds 5
     }
@@ -172,12 +172,8 @@ if ($RubySpec -eq "3.0") {
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "+++ :test_tube: Run test suite"
-$ParallelCount = if ($env:BUILDKITE_PARALLEL_JOB_COUNT) { [int]$env:BUILDKITE_PARALLEL_JOB_COUNT } else { 1 }
-$ParallelIdx = if ($env:BUILDKITE_PARALLEL_JOB) { [int]$env:BUILDKITE_PARALLEL_JOB } else { 0 }
-if ($ParallelCount -gt 1) {
-  $ShardFiles = ruby -e "idx = $ParallelIdx; cnt = $ParallelCount; files = Dir['test_*.rb', base: 'test'].sort; print files.each_with_index.select { |_, i| i % cnt == idx }.map(&:first).join(File::PATH_SEPARATOR)"
-  Write-Host "Running shard $($ParallelIdx + 1)/$ParallelCount"
-  ruby test/runner --verbose $ShardFiles
+if ([int]$env:BUILDKITE_PARALLEL_JOB_COUNT -gt 1) {
+  ruby .buildkite/scripts/run-shard.rb
 } else {
   ruby test/runner --verbose
 }

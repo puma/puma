@@ -1,8 +1,7 @@
-# Duel performance regression guard on Buildkite
-# Runs on dedicated Linux AMD64 Large (8 vCPU, 32 GB) for low-noise measurements.
+# Use a dedicated queue for low-noise measurements. Keep in sync with perf-schedule.yml.
 
 steps:
-  - label: ":crossed_swords: Duel perf guard"
+  - label: ":crossed_swords: Duel performance comparison"
     key: "duel"
     command: ".buildkite/scripts/run-duel.sh"
     agents:
@@ -24,6 +23,8 @@ steps:
         - "duel/**"
         - "ext/**"
         - "lib/**"
+        - "Gemfile"
+        - "puma.gemspec"
       exclude:
         - "ext/puma_http11/**/*.java"
         - "ext/puma_http11/http11_parser.java.rl"

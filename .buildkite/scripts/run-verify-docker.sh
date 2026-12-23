@@ -5,58 +5,39 @@ set -euo pipefail
 : "${PUMA_BK_IMAGE:=rubylang/ruby:4.0-noble}"
 STEP_KEY="${BUILDKITE_STEP_KEY:-verify-${PUMA_BK_VERIFY}}"
 
-mkdir -p .bk-cache
-CACHE_DIR="$(realpath .bk-cache)"
+source .buildkite/scripts/docker.sh
 
-# Prefer pre-baked image from Buildkite's Hosted Registry when available.
-RUN_IMAGE="${PUMA_BK_IMAGE}"
-if [[ -n "${BUILDKITE_HOSTED_REGISTRY_URL:-}" ]]; then
-  case "$(uname -m)" in
-    x86_64|amd64)  BK_ARCH="amd64" ;;
-    aarch64|arm64) BK_ARCH="arm64" ;;
-    *)             BK_ARCH="" ;;
-  esac
-  if [[ -n "${BK_ARCH}" ]]; then
-    PREBAKED_REF="${BUILDKITE_HOSTED_REGISTRY_URL}/puma-ci:$(echo "${PUMA_BK_IMAGE}" | tr '/:' '-')-${BK_ARCH}"
-    if docker pull -q "${PREBAKED_REF}" >/dev/null 2>&1; then
-      echo "--- :docker: Using pre-baked image ${PREBAKED_REF}"
-      RUN_IMAGE="${PREBAKED_REF}"
-    fi
-  fi
-fi
+docker_env=(
+  -e "PUMA_BK_STEP_KEY=${STEP_KEY}"
+  -e "PUMA_NO_RUBOCOP=true"
+  -e "PUMA_BK_VERIFY=${PUMA_BK_VERIFY}"
+  -e "TLA_CHECKER=${TLA_CHECKER:-tla-rs}"
+  -e "BUILDKITE_COMMIT=${BUILDKITE_COMMIT:-HEAD}"
+  -e "BUILDKITE_PULL_REQUEST_BASE_BRANCH=${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-}"
+)
 
-exec docker run --rm --init \
-  -v "${PWD}:/work" \
-  -v "${CACHE_DIR}:/bk-cache" \
-  -w /work \
-  -e "CI=true" \
-  -e "LANG=C.UTF-8" \
-  -e "LC_ALL=C.UTF-8" \
-  -e "PUMA_NO_RUBOCOP=true" \
-  -e "PUMA_TEST_DEBUG=true" \
-  -e "PUMA_BK_VERIFY=${PUMA_BK_VERIFY}" \
-  -e "PUMA_BK_STEP_KEY=${STEP_KEY}" \
-  -e "TLA_CHECKER=${TLA_CHECKER:-tla-rs}" \
-  -e "BUILDKITE_COMMIT=${BUILDKITE_COMMIT:-HEAD}" \
-  -e "BUILDKITE_PULL_REQUEST_BASE_BRANCH=${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-}" \
-  "${RUN_IMAGE}" \
-  bash -euo pipefail -c '
+run_in_docker "${docker_env[@]}" <<'BASH'
     export BUNDLE_PATH="/bk-cache/bundle/${PUMA_BK_STEP_KEY}"
     mkdir -p "${BUNDLE_PATH}"
-    export DEBIAN_FRONTEND=noninteractive
 
-    if [[ "${PUMA_BK_PREBAKED:-0}" != "1" ]]; then
-      apt-get update -qq
-      apt-get install -y -qq --no-install-recommends \
-        ca-certificates curl git build-essential pkg-config ragel libssl-dev zlib1g-dev libffi-dev libyaml-dev
-    fi
+    source .buildkite/scripts/docker.sh
+    packages=()
+    case "${PUMA_BK_VERIFY}" in
+      memcheck) packages+=(valgrind libc6-dbg) ;;
+      ragel) command -v ragel >/dev/null || packages+=(ragel) ;;
+      tla)
+        if [[ "${TLA_CHECKER}" == tlc ]]; then
+          packages+=(openjdk-21-jre-headless)
+        fi
+        ;;
+      turbo_rails) packages+=(nodejs npm libsqlite3-dev gnupg) ;;
+    esac
+    install_packages "${packages[@]}"
 
     git config --global --add safe.directory /work
 
     case "${PUMA_BK_VERIFY}" in
       memcheck)
-        echo "--- :package: Install Valgrind"
-        apt-get update -qq && apt-get install -y -qq --no-install-recommends valgrind libc6-dbg
         export PUMA_MEMCHECK=true
         bundle install --jobs=4 --retry=3
         valgrind --version
@@ -65,17 +46,14 @@ exec docker run --rm --init \
         ;;
 
       ragel)
-        if ! command -v ragel >/dev/null 2>&1; then
-          apt-get update -qq && apt-get install -y -qq --no-install-recommends ragel
-        fi
         bundle install --jobs=4 --retry=3
-        echo "+++ :gear: Check ragel generation"
+        echo "+++ :gear: Check Ragel parser generation"
         exec bundle exec rake ragel:check
         ;;
 
       flay)
         bundle install --jobs=4 --retry=3
-        echo "+++ :mag: Run flay duplication ratchet"
+        echo "+++ :mag: Run Flay duplication ratchet"
         if [[ -n "${BUILDKITE_PULL_REQUEST_BASE_BRANCH}" ]]; then
           git fetch --quiet origin "${BUILDKITE_PULL_REQUEST_BASE_BRANCH}"
           exec bundle exec .github/scripts/flay_ratchet.rb --base "origin/${BUILDKITE_PULL_REQUEST_BASE_BRANCH}"
@@ -103,7 +81,6 @@ exec docker run --rm --init \
           fi
           export PATH="${BIN_DIR}:${PATH}"
         else
-          apt-get update -qq && apt-get install -y -qq --no-install-recommends openjdk-21-jre-headless
           TLA2TOOLS_VERSION="v1.7.4"
           TLA2TOOLS_SHA256="936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
           JAR="${TLA_CACHE}/tla2tools-${TLA2TOOLS_VERSION}.jar"
@@ -139,7 +116,7 @@ exec docker run --rm --init \
         rm -rf tmp/rack-proof
         git clone --quiet https://github.com/nateberkopec/rack-proof.git tmp/rack-proof
         git -C tmp/rack-proof checkout --quiet 1dbfd26cfc2a6a07849baa99e04d9f17d62ab5be
-        echo "--- :package: Setup Lean 4 via mise"
+        echo "--- :package: Set up Lean 4 via mise"
         export MISE_DATA_DIR="/bk-cache/mise"
         export MISE_CACHE_DIR="/bk-cache/mise-cache"
         mkdir -p "${MISE_DATA_DIR}" "${MISE_CACHE_DIR}"
@@ -159,16 +136,14 @@ exec docker run --rm --init \
         ;;
 
       turbo_rails)
-        echo "--- :package: Install Node.js, Yarn, Google Chrome & SQLite for turbo-rails"
-        apt-get update -qq
-        apt-get install -y -qq --no-install-recommends nodejs npm libsqlite3-dev gnupg
+        echo "--- :package: Install Yarn and Google Chrome for turbo-rails"
         npm install -g yarn --silent
         CHROME_DEB="/bk-cache/google-chrome-stable_current_amd64.deb"
         if [[ ! -f "${CHROME_DEB}" ]]; then
           curl -fsSL --retry 3 -o "${CHROME_DEB}" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
         fi
         apt-get install -y -qq --no-install-recommends "${CHROME_DEB}"
-        cat > /usr/local/bin/chrome-no-sandbox <<'\''EOF'\''
+        cat > /usr/local/bin/chrome-no-sandbox <<'EOF'
 #!/usr/bin/env bash
 exec /usr/bin/google-chrome-stable --no-sandbox --disable-dev-shm-usage "$@"
 EOF
@@ -193,4 +168,4 @@ EOF
         exit 1
         ;;
     esac
-  '
+BASH
