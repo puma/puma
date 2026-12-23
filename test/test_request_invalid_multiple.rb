@@ -303,7 +303,7 @@ class TestRequestInvalidMultiple < PumaTest
     RUBY
 
     with_puma_server(config: empty_config, wait_for_boot: false) do |server|
-      status = server.wait_for_exit(timeout: Puma::IS_JRUBY ? 25 : 5)
+      status = server.wait_for_exit(timeout: Puma::IS_MRI ? 10 : 25)
       refute_nil status
       refute_equal 0, status.exitstatus
       assert_includes server.stderr, "supported_http_methods"

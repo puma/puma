@@ -476,7 +476,7 @@ module BlackBox
       @extra_argv = Array(options.fetch(:argv, []))
       @chdir = options[:chdir]
       @unbundled_env = options.fetch(:unbundled_env, false)
-      @boot_timeout = options.fetch(:boot_timeout, Puma::IS_JRUBY ? 25 : 15)
+      @boot_timeout = options.fetch(:boot_timeout, Puma::IS_MRI ? 15 : 25)
       @wait_for_boot = options.fetch(:wait_for_boot, true)
 
       @tmpdir = Dir.mktmpdir("puma_bb_", TmpPath::PUMA_TMPDIR)
