@@ -152,7 +152,7 @@ class TestBlackBoxEcosystem < PumaTest
       app { |_env| [200, {}, ["ok"]] }
     RUBY
 
-    with_puma_server(control: false, config: config) do |server|
+    with_puma_server(control: false, control_token: "admin-secret", config: config) do |server|
       server.wait_for_control_server(timeout: 5)
 
       # Missing and invalid tokens are rejected with 403.

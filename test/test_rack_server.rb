@@ -226,8 +226,14 @@ class TestRackServer < PumaTest
       end
 
       if Rack.release < "3.1"
-        map("/chunked1") { use Rack::Chunked; run inner }
-        map("/chunked10") { use Rack::Chunked; run inner }
+        map("/chunked1") do
+          use Rack::Chunked
+          run ->(_env) { [200, { "content-type" => "text/plain; charset=utf-8" }, [STR_1KB]] }
+        end
+        map("/chunked10") do
+          use Rack::Chunked
+          run ->(_env) { [200, { "content-type" => "text/plain; charset=utf-8" }, Array.new(10, STR_1KB)] }
+        end
       end
       map("/") { run inner }
     RUBY
@@ -253,6 +259,7 @@ class TestRackServer < PumaTest
 
   def test_version_header_and_nil_rack_input_on_empty_body
     config = <<~'RUBY'
+      require "rack"
       date_header false
       app do |env|
         [200, {}, [env["HTTP_VERSION"].to_s]]

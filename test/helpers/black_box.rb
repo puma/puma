@@ -737,7 +737,7 @@ module BlackBox
       append_control_args(cmd)
 
       if @config_source
-        config_file = File.join(@tmpdir, "puma.rb")
+        config_file = File.expand_path(File.join(@tmpdir, "puma.rb"))
         File.write(config_file, @config_source)
         cmd.push("-C", config_file)
       end
@@ -745,11 +745,11 @@ module BlackBox
       cmd.concat(@extra_argv)
 
       if @rackup_source
-        rackup_file = File.join(@tmpdir, "config.ru")
+        rackup_file = File.expand_path(File.join(@tmpdir, "config.ru"))
         File.write(rackup_file, @rackup_source)
         cmd << rackup_file
       elsif @rackup_path
-        cmd << @rackup_path
+        cmd << (@chdir ? File.expand_path(@rackup_path) : @rackup_path)
       end
 
       cmd
@@ -762,7 +762,8 @@ module BlackBox
       when :tcp
         cmd.push("-b", "tcp://#{HOST}:0")
       when :unix
-        @unix_path = File.join(@tmpdir, "puma.sock")
+        unix_file = File.join(@tmpdir, "puma.sock")
+        @unix_path = @chdir ? File.expand_path(unix_file) : unix_file
         cmd.push("-b", "unix://#{@unix_path}")
       when Array
         @bind.each { |uri| cmd.push("-b", uri) }
@@ -778,7 +779,8 @@ module BlackBox
 
       url =
         if @control == :unix
-          @control_path = File.join(@tmpdir, "control.sock")
+          control_file = File.join(@tmpdir, "control.sock")
+          @control_path = @chdir ? File.expand_path(control_file) : control_file
           "unix://#{@control_path}"
         else
           "tcp://#{HOST}:0"

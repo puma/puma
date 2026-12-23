@@ -148,6 +148,28 @@ class TestRequestInvalidMultiple < PumaTest
     end
   end
 
+  def assert_large_payload_rejected_and_closed(server, raw_request, expected_status: 400)
+    socket = server.connect
+    reset_during_io = false
+    response = nil
+
+    begin
+      socket.write(raw_request)
+      response = socket.read_response(timeout: 5)
+    rescue Errno::EPIPE, Errno::ECONNRESET, Errno::ECONNABORTED, IOError
+      # On Windows (and occasionally Unix) the peer closes the socket with
+      # unread client bytes still queued, causing a TCP RST before the client
+      # finishes writing or reading the error response.
+      reset_during_io = true
+    end
+
+    unless reset_during_io
+      assert_equal expected_status, response.status
+      assert_lowercase_wire_headers response
+    end
+    assert socket.closed_by_peer?(timeout: 3)
+  end
+
   def test_oversized_chunked_extension_and_trailer_are_rejected
     with_puma_server(config: ECHO_CONFIG) do |server|
       # Oversized chunk extension line (>4 KiB)
@@ -160,7 +182,11 @@ class TestRequestInvalidMultiple < PumaTest
       oversized_trailer =
         "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n" \
         "1\r\na\r\n0\r\nX-Big: #{'t' * (115 * 1024)}\r\n\r\n"
-      assert_rejected_and_closed(server, oversized_trailer, expected_status: 400)
+      assert_large_payload_rejected_and_closed(server, oversized_trailer, expected_status: 400)
+
+      healthy = server.request("GET /after-big-trailer HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, healthy.status
+      assert_includes healthy.body, "PATH=/after-big-trailer"
     end
   end
 
@@ -215,20 +241,7 @@ class TestRequestInvalidMultiple < PumaTest
 
       # Header block exceeding 112 KiB (MAX_HEADER) must be rejected without crashing the server.
       oversized_headers = "GET /test HTTP/1.1\r\nHost: test.com\r\n" + ("X-Big: stuff\r\n" * 10_000) + "\r\n"
-      socket = server.connect
-      write_failed = false
-      begin
-        socket.write(oversized_headers)
-      rescue Errno::EPIPE, Errno::ECONNRESET, Errno::ECONNABORTED, IOError
-        write_failed = true
-      end
-
-      unless write_failed
-        response = socket.read_response(timeout: 5)
-        assert_equal 400, response.status
-        assert_lowercase_wire_headers response
-      end
-      assert socket.closed_by_peer?(timeout: 3)
+      assert_large_payload_rejected_and_closed(server, oversized_headers, expected_status: 400)
 
       healthy = server.request("GET /after-big-headers HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
       assert_equal 200, healthy.status

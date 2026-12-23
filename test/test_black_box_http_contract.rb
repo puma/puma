@@ -4,7 +4,6 @@ require_relative "helper"
 require_relative "helpers/black_box"
 require "digest"
 require "json"
-require "base64"
 
 # Layer 1 & Layer 2 black-box end-to-end HTTP <-> Rack contract suite.
 #
@@ -21,7 +20,6 @@ class TestBlackBoxHttpContract < PumaTest
   ENV_ECHO_CONFIG = <<~'RUBY'
     require "json"
     require "digest"
-    require "base64"
     date_header false
     app do |env|
       input = env["rack.input"] ? env["rack.input"].read : ""
@@ -37,7 +35,7 @@ class TestBlackBoxHttpContract < PumaTest
       end
       snapshot["body_bytesize"] = input.bytesize
       snapshot["body_sha256"] = Digest::SHA256.hexdigest(input)
-      snapshot["body_b64"] = input.bytesize <= 256 ? Base64.strict_encode64(input) : nil
+      snapshot["body_b64"] = input.bytesize <= 256 ? [input].pack("m0") : nil
       [200, { "content-type" => "application/json" }, [JSON.generate(snapshot)]]
     end
   RUBY
@@ -233,7 +231,7 @@ class TestBlackBoxHttpContract < PumaTest
       end
 
       first = JSON.parse(socket.read_response.body)
-      assert_equal "hello worldagain", Base64.strict_decode64(first["body_b64"])
+      assert_equal "hello worldagain", first["body_b64"].unpack1("m0")
       assert_equal "16", first["CONTENT_LENGTH"]
 
       # Back-to-back chunked requests on the same persistent connection
@@ -246,7 +244,7 @@ class TestBlackBoxHttpContract < PumaTest
         )
         env = JSON.parse(socket.read_response.body)
         assert_equal "/ka-#{idx}", env["PATH_INFO"]
-        assert_equal text, Base64.strict_decode64(env["body_b64"])
+        assert_equal text, env["body_b64"].unpack1("m0")
       end
     end
   end
@@ -779,7 +777,7 @@ class TestBlackBoxHttpContract < PumaTest
         conf[:error_indexes].each do |index|
           expected = "The value #{conf[:envs][index]} for #{envs[index]} is invalid. " \
             "Using default value #{default_exp[index]} instead"
-          assert_includes server.stderr, expected
+          assert server.wait_for_stderr(expected, timeout: 5)
         end
       end
     end
