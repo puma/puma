@@ -452,4 +452,35 @@ class Http11ParserTest < TestIntegration
     assert_equal original, source.bytes
     assert_equal original, copy.bytes
   end
+
+  def test_incremental_parse_on_pipelined_shared_body
+    parser = Puma::HttpParser.new
+    req1 = {}
+    first = "GET /first HTTP/1.1\r\nHost: example.com\r\n\r\n"
+    second_part1 = "GET /after?k=v HTTP/1.1\r\nHost: example.com\r\nAccept: 9R*0x\xFF".b
+    second_part2 = "7t1uT2\r\n\r\n".b
+
+    parser.execute(req1, first + second_part1, 0)
+    assert parser.finished?
+    assert_equal "/first", req1["REQUEST_PATH"]
+
+    # On JRuby, parser.body shares the backing byte[] with a non-zero begin offset.
+    buf = parser.body.dup
+    parser.reset
+
+    req2 = {}
+    nread = parser.execute(req2, buf, 0)
+    refute parser.finished?
+    assert_equal second_part1.bytesize, nread
+
+    buf << second_part2
+    nread = parser.execute(req2, buf, nread)
+    assert parser.finished?
+    assert_equal (second_part1 + second_part2).bytesize, nread
+    assert_equal "GET", req2["REQUEST_METHOD"]
+    assert_equal "/after", req2["REQUEST_PATH"]
+    assert_equal "k=v", req2["QUERY_STRING"]
+    assert_equal "example.com", req2["HTTP_HOST"]
+    assert_equal "9R*0x\xFF7t1uT2".b, req2["HTTP_ACCEPT"].b
+  end
 end

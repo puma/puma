@@ -189,6 +189,7 @@ static final int puma_parser_error = 0;
    int field_start;
    int field_len;
    int query_start;
+   int beg;
 
    RubyHash data;
    byte[] buffer;
@@ -196,18 +197,20 @@ static final int puma_parser_error = 0;
    public void init() {
 
        
-// line 200 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
+// line 201 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
 	{
 	cs = puma_parser_start;
 	}
 
-// line 77 "ext/puma_http11/http11_parser.java.rl"
+// line 78 "ext/puma_http11/http11_parser.java.rl"
 
        body_start = 0;
        mark = 0;
        nread = 0;
        field_len = 0;
        field_start = 0;
+       query_start = 0;
+       beg = 0;
    }
 
    public int execute(Ruby runtime, Http11 http, ByteList buffer, int off) {
@@ -222,9 +225,10 @@ static final int puma_parser_error = 0;
      pe = beg + len;
      byte[] data = buffer.unsafeBytes();
      this.buffer = data;
+     this.beg = beg;
 
      
-// line 228 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
+// line 232 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
 	{
 	int _klen;
 	int _trans = 0;
@@ -306,11 +310,11 @@ case 1:
 			{
 	case 0:
 // line 16 "ext/puma_http11/http11_parser.java.rl"
-	{this.mark = p; }
+	{ this.mark = p - beg; }
 	break;
 	case 1:
 // line 18 "ext/puma_http11/http11_parser.java.rl"
-	{ this.field_start = p; }
+	{ this.field_start = p - beg; }
 	break;
 	case 2:
 // line 19 "ext/puma_http11/http11_parser.java.rl"
@@ -319,29 +323,29 @@ case 1:
 	case 3:
 // line 20 "ext/puma_http11/http11_parser.java.rl"
 	{ 
-    this.field_len = p-this.field_start;
+    this.field_len = (p - beg) - this.field_start;
   }
 	break;
 	case 4:
 // line 24 "ext/puma_http11/http11_parser.java.rl"
-	{ this.mark = p; }
+	{ this.mark = p - beg; }
 	break;
 	case 5:
 // line 25 "ext/puma_http11/http11_parser.java.rl"
 	{
-    Http11.http_field(runtime, envStrings, this, p-this.mark);
+    Http11.http_field(runtime, envStrings, this, (p - beg) - this.mark);
   }
 	break;
 	case 6:
 // line 28 "ext/puma_http11/http11_parser.java.rl"
 	{
-    Http11.request_method(runtime, envStrings, this, p-this.mark);
+    Http11.request_method(runtime, envStrings, this, (p - beg) - this.mark);
   }
 	break;
 	case 7:
 // line 31 "ext/puma_http11/http11_parser.java.rl"
 	{
-    Http11.request_uri(runtime, envStrings, this, p-this.mark);
+    Http11.request_uri(runtime, envStrings, this, (p - beg) - this.mark);
   }
 	break;
 	case 8:
@@ -350,35 +354,35 @@ case 1:
 	break;
 	case 9:
 // line 37 "ext/puma_http11/http11_parser.java.rl"
-	{this.query_start = p; }
+	{ this.query_start = p - beg; }
 	break;
 	case 10:
 // line 38 "ext/puma_http11/http11_parser.java.rl"
 	{
-    Http11.query_string(runtime, envStrings, this, p-this.query_start);
+    Http11.query_string(runtime, envStrings, this, (p - beg) - this.query_start);
   }
 	break;
 	case 11:
 // line 42 "ext/puma_http11/http11_parser.java.rl"
 	{
-    Http11.server_protocol(runtime, envStrings, this, p-this.mark);
+    Http11.server_protocol(runtime, envStrings, this, (p - beg) - this.mark);
   }
 	break;
 	case 12:
 // line 46 "ext/puma_http11/http11_parser.java.rl"
 	{
-    Http11.request_path(runtime, envStrings, this, p-this.mark);
+    Http11.request_path(runtime, envStrings, this, (p - beg) - this.mark);
   }
 	break;
 	case 13:
 // line 50 "ext/puma_http11/http11_parser.java.rl"
 	{ 
-    this.body_start = p + 1;
+    this.body_start = (p - beg) + 1;
     http.header_done(runtime, this, p + 1, pe - p - 1);
     { p += 1; _goto_targ = 5; if (true)  continue _goto;}
   }
 	break;
-// line 382 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
+// line 386 "ext/puma_http11/org/jruby/puma/Http11Parser.java"
 			}
 		}
 	}
@@ -398,10 +402,12 @@ case 5:
 	break; }
 	}
 
-// line 99 "ext/puma_http11/http11_parser.java.rl"
+// line 103 "ext/puma_http11/http11_parser.java.rl"
 
-     this.cs = cs;
-     this.nread += (p - off);
+     if (!has_error()) {
+       this.cs = cs;
+     }
+     this.nread += (p - (beg + off));
      
      assert p <= pe                  : "buffer overflow after parsing execute";
      assert this.nread <= len      : "nread longer than length";
