@@ -384,6 +384,55 @@ class TestRequestHeadersValid < TestRequestBase
     assert_equal 'Transfer-EncodingPuma TestTransfer-Encoding', @client.env['rack.input'].read
   end
 
+  def test_chunked_all_256_bytes_in_one_byte_chunks
+    expected = (0..255).map(&:chr).join.b
+    body = expected.bytes.map { |b| "1\r\n#{b.chr}\r\n".b }.join << "0\r\n\r\n"
+
+    create_client "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n".b << body
+
+    assert_equal '256', @client.env[CONTENT_LENGTH]
+    assert_equal expected, @client.env['rack.input'].read.b
+  end
+
+  def test_chunked_one_byte_runs_clean_and_framing_bytes
+    clean_large = ('A' * 1200).b
+    framing = ("1\r\n" * 40).b
+    clean_small = ('Z' * 10).b
+    expected = clean_large + framing + clean_small
+
+    body = (+"").b
+    expected.each_byte { |b| body << "1\r\n" << b << "\r\n" }
+    body << "0\r\n\r\n"
+
+    create_client "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n".b << body
+
+    assert_equal expected.bytesize.to_s, @client.env[CONTENT_LENGTH]
+    assert_equal expected, @client.env['rack.input'].read.b
+  end
+
+  def test_chunked_mixed_and_padded_small_chunks
+    body = "1\r\na\r\n2\r\nbc\r\n0003\r\ndef\r\n00001\r\ng\r\n" \
+           "1\r\nh\r\n1\r\ni\r\n400\r\n#{'X' * 1024}\r\n0\r\n\r\n"
+    expected = "abcdefghi#{'X' * 1024}"
+
+    create_client "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n#{body}"
+
+    assert_equal expected.bytesize.to_s, @client.env[CONTENT_LENGTH]
+    assert_equal expected, @client.env['rack.input'].read
+  end
+
+  def test_chunked_excess_cr_credited_across_fast_paths
+    # 1-byte run (20 bytes) + small chunks (10 bytes) credit -30 to @excess_cr
+    # so 5 extensions of 3280 bytes (total 16400 >= MAX_CHUNK_EXCESS=16384) stay under limit.
+    ext = ";a=#{'x' * 3277}"
+    body = ("1\r\nX\r\n" * 20) + ("2\r\nYY\r\n" * 5) + ("1#{ext}\r\nZ\r\n" * 5) + "0\r\n\r\n"
+
+    create_client "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n#{body}"
+
+    assert_equal '35', @client.env[CONTENT_LENGTH]
+    assert_equal "#{'X' * 20}#{'Y' * 10}#{'Z' * 5}", @client.env['rack.input'].read
+  end
+
   # if a header with an underscore exists, and is a singular key,  accept it
   def test_underscore_single
     request = "GET / HTTP/1.1\r\nHost: test.com\r\n" \
@@ -741,6 +790,29 @@ end
 
 # Tests invalid chunked requests
 class TestRequestChunkedInvalid < TestRequestBase
+
+  def test_chunked_one_byte_run_content_length_limit_beats_malformed_following_chunk
+    body = "#{"1\r\nA\r\n" * 5}BAD\r\n"
+    request = "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n#{body}"
+
+    assert_invalid(request, 'Payload Too Large', status: 413) { |client| client.http_content_length_limit = 3 }
+  end
+
+  def test_chunked_one_byte_run_terminator_checked_before_content_length_limit
+    body = "1\r\nA\r\n1\r\nB\r\n1\r\nCXX"
+    request = "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n#{body}"
+
+    assert_invalid(request, 'Chunk size mismatch') { |client| client.http_content_length_limit = 2 }
+  end
+
+  def test_chunked_excess_cr_exceeded_after_fast_path_chunks
+    ext = ";a=#{'x' * 3277}"
+    # 5 bytes from 1-byte run (-5) + 5 * (3280 - 1) = 16390 >= MAX_CHUNK_EXCESS (16384)
+    body = ("1\r\nX\r\n" * 5) + ("1#{ext}\r\nZ\r\n" * 5) + "0\r\n\r\n"
+    request = "#{GET_PREFIX}Transfer-Encoding: chunked\r\n\r\n#{body}"
+
+    assert_invalid(request, 'Maximum chunk excess detected')
+  end
 
   def test_chunked_size_bad_characters_1
     te = 'Transfer-Encoding: chunked'
