@@ -16,7 +16,6 @@ x-rubocop-paths: &rubocop_paths
     - "Gemfile"
     - "Rakefile"
     - "puma.gemspec"
-    - "test/local-ci"
     - "test/runner"
   exclude:
     - "**/*.md"
@@ -44,8 +43,6 @@ x-linux-test-paths: &linux_test_paths
     - "ext/puma_http11/http11_parser.java.rl"
     - "lib/puma/jruby_restart.rb"
     - "test/ci_freebsd.sh"
-    - "test/local-ci"
-    - "test/local_ci/**"
     - "test/rack_proof/run"
     - "test/rack_proof/expected_failures.txt"
     - "test/rack_proof/expected_failures_jruby.txt"
@@ -60,8 +57,6 @@ x-jruby-paths: &jruby_paths
     - "ext/puma_http11/extconf.rb"
     - "ext/puma_http11/http11_parser.rl"
     - "test/ci_freebsd.sh"
-    - "test/local-ci"
-    - "test/local_ci/**"
     - "test/rack_proof/run"
     - "test/rack_proof/expected_failures.txt"
     - "test/rack_proof/expected_failures_jruby.txt"
@@ -117,7 +112,9 @@ x-run-tests-if: &run_tests_if >-
   !(build.message =~ /\[(ci skip|skip ci)\]/)
 
 x-run-pr-if: &run_pr_if >-
-  build.pull_request.id != null &&
+  (build.pull_request.id != null ||
+   build.branch =~ /^bk\/preflight\// ||
+   pipeline.slug == "puma-security") &&
   build.pull_request.draft != true &&
   !(build.message =~ /\[(ci skip|skip ci)\]/)
 
@@ -479,6 +476,8 @@ steps:
             - ".buildkite/pipeline.yml"
             - ".buildkite/scripts/docker.sh"
             - ".buildkite/scripts/run-verify-docker.sh"
+            - "lib/puma/reactor.rb"
+            - "lib/puma/response.rb"
             - "lib/puma/server.rb"
             - "lib/puma/thread_pool.rb"
             - "test/tla/**"

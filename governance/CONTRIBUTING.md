@@ -127,14 +127,19 @@ Puma also has a helper file for running tests, see the comments at the top of th
 test/runner -v test_puma_server.rb
 ```
 
-#### Local CI
+#### Testing in Docker and CI preflight
 
-If you're interested in seeing if CI will pass or fail without _actually_ running CI, you can use the `local-ci` utility.
-
-`test/local-ci` runs the Linux jobs from `.github/workflows/tests.yml` in Docker, on the same Ruby builds that CI uses. It needs Ruby, git, and Docker. Your uncommitted changes are included.
+To run tests locally on Linux via Docker, use `tools/Dockerfile` and `test/runner`:
 
 ```sh
-test/local-ci                       # quick set: 3.0, newest, head, jruby, truffleruby
+docker build -f tools/Dockerfile -t puma .
+docker run --rm -it puma test/runner -v
+```
+
+Maintainers with Buildkite CLI (`bk`) access can run the full CI pipeline (`.buildkite/pipeline.yml`) against uncommitted local changes before pushing:
+
+```sh
+bk preflight -p puma/puma --watch
 ```
 
 #### File limits
