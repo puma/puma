@@ -50,6 +50,52 @@ class TestLauncher < PumaTest
     File.unlink(state_path) if state_path
   end
 
+  def test_state_permission_existing_file
+    state_path = nil
+    skip_if :windows
+
+    state_path = tmp_path('.state')
+    File.write(state_path, "---\npid: 1\n")
+    File.chmod(0o644, state_path)
+
+    conf = Puma::Configuration.new do |c|
+      c.state_path state_path
+      c.state_permission 0o600
+    end
+
+    create_launcher(conf).write_state
+
+    assert_equal 0o600, File.stat(state_path).mode & 0o777
+  ensure
+    File.unlink(state_path) if state_path && File.exist?(state_path)
+  end
+
+  def test_state_permission_octal_string
+    state_path = nil
+    skip_if :windows
+
+    state_path = tmp_path('.state')
+
+    conf = Puma::Configuration.new do |c|
+      c.state_path state_path
+      c.state_permission '0640'
+    end
+
+    create_launcher(conf).write_state
+
+    assert_equal 0o640, File.stat(state_path).mode & 0o777
+  ensure
+    File.unlink(state_path) if state_path && File.exist?(state_path)
+  end
+
+  def test_state_permission_invalid_raises
+    assert_raises(ArgumentError) do
+      Puma::Configuration.new do |c|
+        c.state_permission 600
+      end
+    end
+  end
+
   def test_state_permission_nil
     state_path = tmp_path('.state')
 

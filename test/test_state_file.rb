@@ -4,6 +4,7 @@ require_relative "helper"
 require_relative "helpers/tmp_path"
 
 require 'psych'
+require 'tmpdir'
 require 'puma/state_file'
 
 class TestStateFile < PumaTest
@@ -46,5 +47,159 @@ running_from: "/path/to/app"
     end
 
     assert_includes File.read(state_path), "control_auth_token: a1b2\n"
+  end
+
+  def test_save_applies_permission_to_new_and_existing_file
+    skip_if :windows
+
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+
+      sf.save(state_path, 0o600)
+      assert_equal 0o600, File.stat(state_path).mode & 0o777
+
+      File.chmod(0o644, state_path)
+      sf.save(state_path, 0o600)
+      assert_equal 0o600, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, 0o640)
+      assert_equal 0o640, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, 0o400)
+      assert_equal 0o400, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, 0o600)
+      assert_equal 0o600, File.stat(state_path).mode & 0o777
+    end
+  end
+
+  def test_save_applies_exact_permission_ignoring_umask
+    skip_if :windows
+
+    old_umask = File.umask(0o077)
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+
+      sf.save(state_path, 0o640)
+      assert_equal 0o640, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, 0o660)
+      assert_equal 0o660, File.stat(state_path).mode & 0o777
+    end
+  ensure
+    File.umask(old_umask) if old_umask
+  end
+
+  def test_save_without_permission_uses_default_umask
+    skip_if :windows
+
+    expected_mode = 0o666 & ~File.umask
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+
+      sf.save(state_path)
+      assert_equal expected_mode, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, 0o600)
+      assert_equal 0o600, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, nil)
+      assert_equal expected_mode, File.stat(state_path).mode & 0o777
+    end
+  end
+
+  def test_save_accepts_octal_string_permission
+    skip_if :windows
+
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+
+      sf.save(state_path, '0600')
+      assert_equal 0o600, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, '0o640')
+      assert_equal 0o640, File.stat(state_path).mode & 0o777
+
+      sf.save(state_path, '640')
+      assert_equal 0o640, File.stat(state_path).mode & 0o777
+    end
+  end
+
+  def test_save_replaces_symlink_without_modifying_target
+    skip_if :windows
+
+    Dir.mktmpdir do |dir|
+      target = File.join(dir, 'target')
+      link = File.join(dir, 'puma.state')
+      File.write(target, 'original')
+      File.chmod(0o644, target)
+      File.symlink(target, link)
+
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+      sf.save(link, 0o600)
+
+      refute File.symlink?(link)
+      assert_equal 0o600, File.stat(link).mode & 0o777
+      assert_equal 'original', File.read(target)
+      assert_equal 0o644, File.stat(target).mode & 0o777
+    end
+  end
+
+  def test_save_cleans_up_temp_file_on_error
+    Dir.mktmpdir do |dir|
+      target_dir = File.join(dir, 'puma.state')
+      Dir.mkdir(target_dir)
+
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+
+      assert_raises(SystemCallError) do
+        sf.save(target_dir, 0o600)
+      end
+
+      assert_equal ['puma.state'], Dir.children(dir)
+    end
+  end
+
+  def test_parse_permission_valid_inputs
+    assert_nil Puma::StateFile.parse_permission(nil)
+    assert_equal 0o600, Puma::StateFile.parse_permission(0o600)
+    assert_equal 0o640, Puma::StateFile.parse_permission(0640)
+    assert_equal 0, Puma::StateFile.parse_permission(0)
+    assert_equal 0o777, Puma::StateFile.parse_permission(0o777)
+    assert_equal 0o600, Puma::StateFile.parse_permission('0600')
+    assert_equal 0o640, Puma::StateFile.parse_permission('0o640')
+    assert_equal 0o640, Puma::StateFile.parse_permission('0O640')
+    assert_equal 0o640, Puma::StateFile.parse_permission('640')
+    assert_equal 0, Puma::StateFile.parse_permission('0')
+    assert_equal 0o777, Puma::StateFile.parse_permission('0777')
+  end
+
+  def test_parse_permission_rejects_invalid_inputs
+    invalid_values = [600, 640, 644, 755, -1, 0o1000, '01000', '0888', 'abc', '', '-0600', '0x600', false, :rwx, 0.6]
+
+    invalid_values.each do |value|
+      assert_raises(ArgumentError, "Expected ArgumentError for #{value.inspect}") do
+        Puma::StateFile.parse_permission(value)
+      end
+    end
+
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+
+      assert_raises(ArgumentError) { sf.save(state_path, 600) }
+      refute File.exist?(state_path)
+    end
   end
 end
