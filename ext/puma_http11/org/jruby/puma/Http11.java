@@ -115,14 +115,14 @@ public class Http11 extends RubyObject {
         validateFieldValueLength(runtime, vlen);
 
         byte[] buffer = hp.buffer;
-        int field_start = hp.field_start;
+        int field_start = hp.beg + hp.field_start;
         f = fstringForField(envStrings, buffer, field_start, field_len);
 
         if (f == null) {
             f = newHttpHeader(runtime, buffer, field_start, field_len);
         }
 
-        int mark = hp.mark;
+        int mark = hp.beg + hp.mark;
         while (vlen > 0) {
             if (!is_ows(buffer[mark + vlen - 1])) break;
             vlen--;
@@ -380,8 +380,8 @@ public class Http11 extends RubyObject {
 
     public static void request_uri(Ruby runtime, RubyString[] envStrings, Http11Parser hp, int length) {
         validateRequestURILength(runtime, length);
-        validateAscii(runtime, hp.buffer, hp.mark, length);
-        validateAbsoluteURILengths(runtime, hp.buffer, hp.mark, length);
+        validateAscii(runtime, hp.buffer, hp.beg + hp.mark, length);
+        validateAbsoluteURILengths(runtime, hp.buffer, hp.beg + hp.mark, length);
         hp.data.fastASet(envStrings[EnvKey.REQUEST_URI.ordinal()], newValueString(runtime, hp, length));
     }
 
@@ -502,11 +502,11 @@ public class Http11 extends RubyObject {
     }
 
     private static RubyString newValueString(Ruby runtime, Http11Parser hp, int length) {
-        return RubyString.newStringShared(runtime, hp.buffer, hp.mark, length);
+        return RubyString.newStringShared(runtime, hp.buffer, hp.beg + hp.mark, length);
     }
 
     private static RubyString newQueryString(Ruby runtime, Http11Parser hp, int length) {
-        return RubyString.newStringShared(runtime, hp.buffer, hp.query_start, length);
+        return RubyString.newStringShared(runtime, hp.buffer, hp.beg + hp.query_start, length);
     }
 
     private static void validateMaxHeaderLength(Ruby runtime, Http11Parser hp) {

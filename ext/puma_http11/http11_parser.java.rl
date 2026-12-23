@@ -13,42 +13,42 @@ public class Http11Parser {
 
   machine puma_parser;
 
-  action mark {this.mark = fpc; }
+  action mark { this.mark = fpc - beg; }
 
-  action start_field { this.field_start = fpc; }
+  action start_field { this.field_start = fpc - beg; }
   action snake_upcase_field { /* done lazily as needed */ }
   action write_field { 
-    this.field_len = fpc-this.field_start;
+    this.field_len = (fpc - beg) - this.field_start;
   }
 
-  action start_value { this.mark = fpc; }
+  action start_value { this.mark = fpc - beg; }
   action write_value {
-    Http11.http_field(runtime, envStrings, this, fpc-this.mark);
+    Http11.http_field(runtime, envStrings, this, (fpc - beg) - this.mark);
   }
   action request_method {
-    Http11.request_method(runtime, envStrings, this, fpc-this.mark);
+    Http11.request_method(runtime, envStrings, this, (fpc - beg) - this.mark);
   }
   action request_uri {
-    Http11.request_uri(runtime, envStrings, this, fpc-this.mark);
+    Http11.request_uri(runtime, envStrings, this, (fpc - beg) - this.mark);
   }
   
   action reject_fragment { fgoto *puma_parser_error; }
 
-  action start_query {this.query_start = fpc; }
+  action start_query { this.query_start = fpc - beg; }
   action query_string {
-    Http11.query_string(runtime, envStrings, this, fpc-this.query_start);
+    Http11.query_string(runtime, envStrings, this, (fpc - beg) - this.query_start);
   }
 
   action server_protocol {
-    Http11.server_protocol(runtime, envStrings, this, fpc-this.mark);
+    Http11.server_protocol(runtime, envStrings, this, (fpc - beg) - this.mark);
   }
 
   action request_path {
-    Http11.request_path(runtime, envStrings, this, fpc-this.mark);
+    Http11.request_path(runtime, envStrings, this, (fpc - beg) - this.mark);
   }
 
   action done { 
-    this.body_start = fpc + 1;
+    this.body_start = (fpc - beg) + 1;
     http.header_done(runtime, this, fpc + 1, pe - fpc - 1);
     fbreak;
   }
@@ -67,6 +67,7 @@ public class Http11Parser {
    int field_start;
    int field_len;
    int query_start;
+   int beg;
 
    RubyHash data;
    byte[] buffer;
@@ -80,6 +81,8 @@ public class Http11Parser {
        nread = 0;
        field_len = 0;
        field_start = 0;
+       query_start = 0;
+       beg = 0;
    }
 
    public int execute(Ruby runtime, Http11 http, ByteList buffer, int off) {
@@ -94,11 +97,14 @@ public class Http11Parser {
      pe = beg + len;
      byte[] data = buffer.unsafeBytes();
      this.buffer = data;
+     this.beg = beg;
 
      %% write exec;
 
-     this.cs = cs;
-     this.nread += (p - off);
+     if (!has_error()) {
+       this.cs = cs;
+     }
+     this.nread += (p - (beg + off));
      
      assert p <= pe                  : "buffer overflow after parsing execute";
      assert this.nread <= len      : "nread longer than length";
