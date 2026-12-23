@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'const'
+require_relative 'util'
 
 module Puma
   # The implementation of a detailed error logging.
@@ -65,7 +66,7 @@ module Puma
       string_block = ["#{Time.now}"]
       string_block << " #{text}" if text
       string_block << " (#{request_title(req)})" if request_parsed?(req)
-      string_block << ": #{error.inspect}" if error
+      string_block << ": #{Util.truncate_log_field(error.inspect)}" if error
       hex = ->(str) { str.bytes.map { |byte| "\\x%02X" % byte }.join }
       string_block.join('').force_encoding(Encoding::UTF_8).scrub(&hex).gsub(/[\p{Cc}\u2028\u2029]/, &hex)
     end
@@ -81,10 +82,10 @@ module Puma
       query_string = env[QUERY_STRING]
 
       REQUEST_FORMAT % [
-        env[REQUEST_METHOD],
-        env[REQUEST_PATH] || env[PATH_INFO],
-        query_string.nil? || query_string.empty? ? "" : "?#{query_string}",
-        env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-"
+        Util.truncate_log_field(env[REQUEST_METHOD]),
+        Util.truncate_log_field(env[REQUEST_PATH] || env[PATH_INFO]),
+        query_string.nil? || query_string.empty? ? "" : "?#{Util.truncate_log_field(query_string)}",
+        Util.truncate_log_field(env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-")
       ]
     end
 

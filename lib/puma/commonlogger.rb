@@ -64,13 +64,13 @@ module Puma
       now = Time.now
 
       msg = HIJACK_FORMAT % [
-        env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-",
-        env[REMOTE_USER] || "-",
+        Util.truncate_log_field(env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-"),
+        Util.truncate_log_field(env[REMOTE_USER] || "-"),
         now.strftime(LOG_TIME_FORMAT),
-        env[REQUEST_METHOD],
-        env[PATH_INFO],
-        env[QUERY_STRING].empty? ? "" : "?#{env[QUERY_STRING]}",
-        env[SERVER_PROTOCOL],
+        Util.truncate_log_field(env[REQUEST_METHOD]),
+        Util.truncate_log_field(env[PATH_INFO]),
+        env[QUERY_STRING].empty? ? "" : "?#{Util.truncate_log_field(env[QUERY_STRING])}",
+        Util.truncate_log_field(env[SERVER_PROTOCOL]),
         now - began_at ]
 
       write(env, msg)
@@ -81,13 +81,13 @@ module Puma
       length = extract_content_length(header)
 
       msg = FORMAT % [
-        env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-",
-        env[REMOTE_USER] || "-",
+        Util.truncate_log_field(env[HTTP_X_FORWARDED_FOR] || env[REMOTE_ADDR] || "-"),
+        Util.truncate_log_field(env[REMOTE_USER] || "-"),
         now.strftime(LOG_TIME_FORMAT),
-        env[REQUEST_METHOD],
-        env[PATH_INFO],
-        env[QUERY_STRING].empty? ? "" : "?#{env[QUERY_STRING]}",
-        env[SERVER_PROTOCOL],
+        Util.truncate_log_field(env[REQUEST_METHOD]),
+        Util.truncate_log_field(env[PATH_INFO]),
+        env[QUERY_STRING].empty? ? "" : "?#{Util.truncate_log_field(env[QUERY_STRING])}",
+        Util.truncate_log_field(env[SERVER_PROTOCOL]),
         status.to_s[0..3],
         length,
         now - began_at ]
