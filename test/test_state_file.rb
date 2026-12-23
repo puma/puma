@@ -94,23 +94,65 @@ running_from: "/path/to/app"
     File.umask(old_umask) if old_umask
   end
 
-  def test_save_without_permission_uses_default_umask
+  def test_save_without_permission_uses_normal_file_creation_permissions
     skip_if :windows
 
-    expected_mode = 0o666 & ~File.umask
+    old_umask = File.umask(0o027)
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      reference = File.join(dir, 'reference')
+      File.write(reference, '')
+
+      Puma::StateFile.new.save(state_path)
+
+      assert_equal File.stat(reference).mode & 0o777, File.stat(state_path).mode & 0o777
+    end
+  ensure
+    File.umask(old_umask) if old_umask
+  end
+
+  def test_save_without_permission_preserves_existing_mode
+    skip_if :windows
+
+    old_umask = File.umask(0o022)
     Dir.mktmpdir do |dir|
       state_path = File.join(dir, 'puma.state')
       sf = Puma::StateFile.new
-      sf.pid = Process.pid
+      sf.pid = 123
 
+      File.write(state_path, "old contents that should be truncated")
+      File.chmod(0o600, state_path)
       sf.save(state_path)
-      assert_equal expected_mode, File.stat(state_path).mode & 0o777
-
-      sf.save(state_path, 0o600)
       assert_equal 0o600, File.stat(state_path).mode & 0o777
+      assert_equal "---\npid: 123\n", File.read(state_path)
 
+      File.umask(0o077)
+      File.chmod(0o640, state_path)
       sf.save(state_path, nil)
-      assert_equal expected_mode, File.stat(state_path).mode & 0o777
+      assert_equal 0o640, File.stat(state_path).mode & 0o777
+    end
+  ensure
+    File.umask(old_umask) if old_umask
+  end
+
+  def test_save_preserves_existing_group_and_inode
+    skip_if :windows
+
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      File.write(state_path, 'old contents')
+      File.chmod(0o600, state_path)
+      before = File.stat(state_path)
+      sf = Puma::StateFile.new
+
+      [0o640, nil, 0o400, 0o600].each do |permission|
+        sf.save(state_path, permission)
+        after = File.stat(state_path)
+        assert_equal before.gid, after.gid
+        # The original inode also retains any file-specific ACL entries.
+        assert_equal before.ino, after.ino
+        assert_equal permission, after.mode & 0o777 if permission
+      end
     end
   end
 

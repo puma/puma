@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require 'tempfile'
+require 'securerandom'
 
 module Puma
 
@@ -17,7 +17,8 @@ module Puma
 
     ALLOWED_FIELDS = %w!control_url control_auth_token control_data_only pid running_from!
     OCTAL_PERMISSION_RE = /\A(?:0[oO])?[0-7]+\z/
-    private_constant :OCTAL_PERMISSION_RE
+    NOFOLLOW = defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0
+    private_constant :OCTAL_PERMISSION_RE, :NOFOLLOW
 
     def self.parse_permission(permission)
       return nil if permission.nil?
@@ -65,7 +66,11 @@ module Puma
         end
       end
 
-      write_atomically(path, contents, permission)
+      if existing_regular_file?(path)
+        write_existing(path, contents, permission)
+      else
+        write_atomically(path, contents, permission)
+      end
     end
 
     def load(path)
@@ -96,38 +101,71 @@ module Puma
 
     private
 
-    def write_atomically(path, contents, permission)
-      dir = File.dirname(path)
-      base = File.basename(path)
-      mode = permission || (0o666 & ~File.umask)
+    def existing_regular_file?(path)
+      File.lstat(path).file?
+    rescue Errno::ENOENT
+      false
+    end
 
-      tmp = Tempfile.create([".#{base}.", '.tmp'], dir)
-      tmp_path = tmp.path
-      renamed = false
+    # Replacing a regular file would discard its owner, group and ACL entries.
+    # Open without O_TRUNC so the configured mode is in force before writing.
+    def write_existing(path, contents, permission)
       begin
-        tmp.binmode
-        tmp.set_encoding('UTF-8')
-        tmp.write(contents)
+        file = File.open(path, File::WRONLY | NOFOLLOW)
+      rescue Errno::EACCES
+        raise unless permission
 
-        chmod_applied = false
-        begin
-          tmp.chmod(mode)
-          chmod_applied = true
-        rescue NotImplementedError
-          # Platforms without fchmod(2) (e.g., Windows) fall back to File.chmod after close
-        end
-
-        tmp.close
-        File.chmod(mode, tmp_path) unless chmod_applied
-        File.rename(tmp_path, path)
-        renamed = true
-      ensure
-        tmp.close unless tmp.closed?
-        unless renamed
+        # A previous state_permission may have made our own file read-only.
+        # Allow owner writes just long enough to obtain a writable descriptor.
+        File.open(path, File::RDONLY | NOFOLLOW) do |reader|
+          stat = reader.stat
+          raise unless stat.owned? && (stat.mode & 0o200).zero?
+          mode = stat.mode & 0o7777
+          set_permission(reader, mode | 0o200)
           begin
-            File.unlink(tmp_path)
-          rescue Errno::ENOENT
+            file = File.open(path, File::WRONLY | NOFOLLOW)
+          ensure
+            set_permission(reader, mode)
           end
+        end
+      end
+
+      set_permission(file, permission) if permission && (file.stat.mode & 0o7777) != permission
+      file.binmode
+      file.set_encoding('UTF-8')
+      file.truncate(0)
+      file.write(contents)
+    ensure
+      file&.close
+    end
+
+    def set_permission(file, mode)
+      file.chmod(mode)
+    rescue NotImplementedError
+      File.chmod(mode, file.path)
+    end
+
+    def write_atomically(path, contents, permission)
+      # Let the filesystem apply the umask and directory default ACL when no
+      # mode is configured. Tempfile.create always requests 0600.
+      tmp_path = File.join(File.dirname(path), ".puma-state-#{SecureRandom.hex(12)}.tmp")
+      mode = permission ? 0o600 : 0o666
+      flags = File::WRONLY | File::CREAT | File::EXCL
+      created = false
+      bytes = nil
+      File.open(tmp_path, flags, mode, binmode: true, encoding: 'UTF-8') do |file|
+        created = true
+        bytes = file.write(contents)
+        set_permission(file, permission) if permission
+      end
+      File.rename(tmp_path, path)
+      created = false
+      bytes
+    ensure
+      if created
+        begin
+          File.unlink(tmp_path)
+        rescue Errno::ENOENT
         end
       end
     end

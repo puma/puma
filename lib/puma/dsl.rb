@@ -750,7 +750,8 @@ module Puma
 
     # Use +permission+ to restrict permissions for the state file. Accepts an
     # octal Integer in `0..0o777` (e.g. `0640` or `0o640`), an octal String
-    # (e.g. `'0640'` or `'640'`), or `nil` for default umask-derived permissions.
+    # (e.g. `'0640'` or `'640'`), or `nil`. When unset or `nil`, existing files
+    # retain their permissions and new files use the filesystem defaults.
     #
     # @example
     #   state_permission 0600
