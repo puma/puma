@@ -46,7 +46,7 @@ jobs:
 
     steps:
       - name: checkout hotwired/turbo-rails
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: hotwired/turbo-rails
           ref: 37530c08780fa6f6dbb56a633de4b81169bdd174
@@ -81,7 +81,7 @@ jobs:
           cat Gemfile
 
       - name: load ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: ${{ matrix.ruby }}
           rubygems: latest
