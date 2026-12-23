@@ -2,6 +2,7 @@ require:
   - ../../cops/tests_puma.rb
   - ../../cops/lowercase_response_headers.rb
   - ../../cops/no_rescue_standard_error.rb
+  - ../../cops/linear_time_regexp.rb
   - ../../cops/no_handoff_inside_ensure.rb
 
 plugins: rubocop-performance
@@ -101,6 +102,11 @@ TestsMustUsePumaTest:
   Enabled: true
 
 Puma/LowercaseResponseHeaders:
+  Enabled: true
+  Include:
+    - 'lib/**/*.rb'
+
+Puma/LinearTimeRegexp:
   Enabled: true
   Include:
     - 'lib/**/*.rb'
