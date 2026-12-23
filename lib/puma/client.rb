@@ -79,11 +79,6 @@ module Puma
 
     TE_ERR_MSG = 'Invalid Transfer-Encoding'
 
-    # See:
-    # https://httpwg.org/specs/rfc9110.html#rfc.section.5.6.1.1
-    # https://httpwg.org/specs/rfc9112.html#rfc.section.6.1
-    STRIP_OWS = /\A[ \t]+|[ \t]+\z/
-
     # The object used for a request with no body. All requests with
     # no body share this one object since it has no state.
     EmptyBody = NullIO.new
@@ -393,7 +388,7 @@ module Puma
         raise e, "Invalid HTTP format, parsing fails. Bad query #{query}"
       elsif !@env.key? SERVER_PROTOCOL
         # protocol is bad
-        text = request_line[/[^ ]*\z/]
+        text = request_line.rpartition(' ').last
         raise HttpParserError, "Invalid HTTP format, parsing fails. Bad protocol #{text}"
       elsif !headers.empty?
         # headers are bad
@@ -548,7 +543,7 @@ module Puma
         end
         te_lwr = te.downcase
         if te.include? ','
-          te_ary = te_lwr.split(',').each { |te| te.gsub!(STRIP_OWS, "") }
+          te_ary = te_lwr.split(',').map { |te| strip_ows(te) }
           te_count = te_ary.count CHUNKED
           te_valid = te_ary[0..-2].all? { |e| ALLOWED_TRANSFER_ENCODING.include? e }
           if te_count > 1
@@ -881,6 +876,26 @@ module Puma
       @buffer = nil if @buffer.empty?
       set_ready
       true
+    end
+
+    # See:
+    # https://httpwg.org/specs/rfc9110.html#rfc.section.5.6.1.1
+    # https://httpwg.org/specs/rfc9112.html#rfc.section.6.1
+    def strip_ows(str)
+      str = rstrip_ows(str)
+      start = 0
+      start += 1 while ows?(str.getbyte(start))
+      str.byteslice(start, str.bytesize - start)
+    end
+
+    def rstrip_ows(str)
+      len = str.bytesize
+      len -= 1 while len > 0 && ows?(str.getbyte(len - 1))
+      str.byteslice(0, len)
+    end
+
+    def ows?(byte)
+      byte == 0x20 || byte == 0x09
     end
 
     def set_ready
