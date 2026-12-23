@@ -1,86 +1,67 @@
 # frozen_string_literal: true
 
 require_relative "helper"
-require_relative "helpers/integration"
+require_relative "helpers/black_box"
 
-class TestRedirectIO < TestIntegration
-  # takes longer (or same) when run parallel
+class TestRedirectIO < PumaTest
+  parallelize_me!
 
-  FILE_STR = 'puma startup'
+  include BlackBox::TestHelper
 
-  def setup
-    skip_unless_signal_exist? :HUP
-    super
-
-    # Keep the Tempfile instances alive to avoid being GC'd
-    @out_file = Tempfile.new('puma-out')
-    @err_file = Tempfile.new('puma-err')
-    @out_file_path = @out_file.path
-    @err_file_path = @err_file.path
-
-    @cli_args = ['--redirect-stdout', @out_file_path,
-      '--redirect-stderr', @err_file_path,
-      'test/rackup/hello.ru'
-    ]
-
-  end
-
-  def teardown
-    return if skipped?
-    super
-
-    paths = (skipped? ? [@out_file_path, @err_file_path] :
-      [@out_file_path, @err_file_path, @old_out_file_path, @old_err_file_path]).compact
-
-    File.unlink(*paths)
-    @out_file = nil
-    @err_file = nil
-  end
+  FILE_STR = "puma startup"
 
   def test_sighup_redirects_io_single
+    skip_unless_signal_exist? :HUP
     skip_if :jruby # Server isn't coming up in CI, TODO Fix
 
-    cli_server @cli_args.join ' '
-
-    rotate_check_logs
+    assert_sighup_reopens_logs(workers: 0)
   end
 
   def test_sighup_redirects_io_cluster
+    skip_unless_signal_exist? :HUP
     skip_unless :fork
 
-    cli_server (['-w', '1'] + @cli_args).join ' '
-
-    rotate_check_logs
+    assert_sighup_reopens_logs(workers: 1)
   end
 
   private
 
-  def log_rotate_output_files
-    # rename both files to .old
-    @old_out_file_path = "#{@out_file_path}.old"
-    @old_err_file_path = "#{@err_file_path}.old"
+  def assert_sighup_reopens_logs(workers:)
+    Dir.mktmpdir("puma_redirect_io_") do |dir|
+      out_path = File.join(dir, "puma.out.log")
+      err_path = File.join(dir, "puma.err.log")
 
-    File.rename @out_file_path, @old_out_file_path
-    File.rename @err_file_path, @old_err_file_path
+      # In cluster mode, `redirect_io` runs before worker fork, so worker boot
+      # lines go to the redirected stdout file rather than the parent pipe.
+      with_puma_server(
+        workers: workers,
+        wait_for_boot: false,
+        argv: ["--redirect-stdout", out_path, "--redirect-stderr", err_path],
+        rackup_source: "run ->(_env) { [200, {}, ['Hello World']] }\n"
+      ) do |server|
+        server.wait_for_stdout("Use Ctrl-C to stop")
+        assert_file_contains(out_path, FILE_STR)
+        assert_file_contains(out_path, "booted in") if workers > 0
+        assert_file_contains(err_path, FILE_STR)
 
-    File.new(@out_file_path, File::CREAT).close
-    File.new(@err_file_path, File::CREAT).close
+        rotate_log_files(out_path, err_path)
+        server.send_signal(:HUP)
+
+        assert_file_contains(out_path, FILE_STR)
+        assert_file_contains(err_path, FILE_STR)
+      end
+    end
   end
 
-  def rotate_check_logs
-    assert_file_contents @out_file_path
-    assert_file_contents @err_file_path
-
-    log_rotate_output_files
-
-    Process.kill :HUP, @pid
-
-    assert_file_contents @out_file_path
-    assert_file_contents @err_file_path
+  def rotate_log_files(out_path, err_path)
+    File.rename(out_path, "#{out_path}.old")
+    File.rename(err_path, "#{err_path}.old")
+    File.write(out_path, "")
+    File.write(err_path, "")
   end
 
-  def assert_file_contents(path, include = FILE_STR)
-    assert poll_until(timeout: 5) { File.read(path).include?(include) },
-      "File #{File.basename(path)} does not include #{include}"
+  def assert_file_contains(path, expected)
+    assert poll_until(timeout: 5) { File.exist?(path) && File.read(path).include?(expected) },
+      "File #{File.basename(path)} does not include #{expected.inspect}"
   end
 end

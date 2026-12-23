@@ -262,20 +262,20 @@ class TestIntegrationCluster < TestIntegration
   # been fixed in Ruby 3.3.
   def test_workers_respawn_with_process_detach
     config = 'test/config/process_detach_before_fork.rb'
+    pid_filename = tmp_path('.process_detach.pid')
 
-    worker_respawn(config) do |phase0_worker_pids|
+    worker_respawn(config, env: { 'PROCESS_DETACH_PID_FILE' => pid_filename }) do |phase0_worker_pids|
       phase0_worker_pids.each do |pid|
         Process.kill :KILL, pid
       end
       get_worker_pids 0
     end
-
+  ensure
     # `test/config/process_detach_before_fork.rb` forks and detaches a
     # process.  Since MiniTest attempts to join all threads before
     # finishing, terminate the process so that the test can end quickly
     # if it passes.
-    pid_filename = File.join(Dir.tmpdir, 'process_detach_test.pid')
-    if File.exist?(pid_filename)
+    if pid_filename && File.exist?(pid_filename)
       pid = File.read(pid_filename).chomp.to_i
       File.unlink(pid_filename)
       Process.kill :TERM, pid if pid > 0
@@ -336,20 +336,36 @@ class TestIntegrationCluster < TestIntegration
   end
 
   def test_worker_timeout
-    skip 'Thread#name not available' unless Thread.current.respond_to?(:name)
+    skip_unless_signal_exist? :STOP
+    skip_unless_signal_exist? :CONT
 
-    timeout = Puma::Configuration::DEFAULTS[:worker_check_interval] + 1
     config = <<~CONFIG
-      worker_timeout #{timeout}
-      before_worker_boot do
-        Thread.new do
-          sleep 1
-          Thread.list.find {|t| t.name == 'puma stat pld'}.kill
-        end
-      end
+      worker_check_interval 1
+      worker_timeout 2
     CONFIG
 
-    worker_timeout(timeout, 1, "failed to check in within \\\d+ seconds", config)
+    cli_server "-w #{workers} -t 1:1 test/rackup/hello.ru", config: config
+    frozen_pids = get_worker_pids(0)
+
+    frozen_pids.each { |pid| Process.kill(:STOP, pid) }
+
+    terminated_pids = []
+    re = /Terminating timed out worker \(Worker \d+ failed to check in within 2 seconds\): (\d+)/
+    Timeout.timeout(10) do
+      terminated_pids << wait_for_server_to_match(re, 1).to_i while terminated_pids.size < workers
+    end
+
+    assert_equal frozen_pids.sort, terminated_pids.sort
+
+    replacement_pids = get_worker_pids(0)
+    assert_empty frozen_pids & replacement_pids
+    assert_equal "Hello World", read_body(connect)
+  ensure
+    frozen_pids&.each do |pid|
+      Process.kill(:CONT, pid)
+    rescue Errno::ESRCH
+      nil
+    end
   end
 
   def test_idle_timeout
@@ -1281,10 +1297,10 @@ class TestIntegrationCluster < TestIntegration
     end
   end
 
-  def worker_respawn(config = 'test/config/worker_respawn.rb')
+  def worker_respawn(config = 'test/config/worker_respawn.rb', env: {})
     TCPServer.open(HOST, 0) do |gate|
       cli_server "-w #{workers} -t 1:1 -C #{config} test/rackup/request_gate.ru",
-        env: { 'GATE_PORT' => gate.addr[1].to_s }
+        env: env.merge('GATE_PORT' => gate.addr[1].to_s)
       original = get_worker_pids
 
       workers.times do

@@ -11,7 +11,9 @@
 # drift from the classifier below.
 module PumaTestCategories
   INTEGRATION_TEST_FILES = %w[
-    test_http11.rb
+    test_black_box_ecosystem.rb
+    test_black_box_http_contract.rb
+    test_black_box_streaming_and_failures.rb
     test_integration_cluster.rb
     test_integration_helpers.rb
     test_integration_pumactl.rb
@@ -19,13 +21,19 @@ module PumaTestCategories
     test_integration_ssl.rb
     test_integration_ssl_lifecycle.rb
     test_integration_ssl_session.rb
+    test_persistent.rb
     test_plugin.rb
     test_plugin_systemd.rb
     test_plugin_systemd_jruby.rb
     test_preserve_bundler_env.rb
+    test_puma_server_hijack.rb
+    test_rack_server.rb
     test_redirect_io.rb
+    test_request_invalid_multiple.rb
+    test_response_header.rb
     test_skip_sigusr2.rb
     test_skip_systemd.rb
+    test_unix_socket.rb
     test_url_map.rb
     test_web_concurrency_auto.rb
     test_worker_gem_independence.rb
@@ -46,7 +54,7 @@ module PumaTestCategories
 
   def integration_source?(path)
     source = File.read(path)
-    source.match?(/require_relative\s+["']helpers\/integration["']/) ||
+    source.match?(/require_relative\s+["']helpers\/(?:integration|black_box)["']/) ||
       source.match?(/<\s*TestIntegration\b/)
   end
 

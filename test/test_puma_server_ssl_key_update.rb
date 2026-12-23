@@ -13,8 +13,12 @@ if ::Puma::HAS_SSL
 end
 
 class TestPumaServerSSLKeyUpdate < PumaTest
+  parallelize_me!
+
   include TestPuma
   include TestPuma::PumaSocket
+
+  PEER_MUTEX = Mutex.new
 
   PEER_SOURCE = <<~C
     #include <openssl/ssl.h>
@@ -53,17 +57,20 @@ class TestPumaServerSSLKeyUpdate < PumaTest
   FIRST_DATA_TIMEOUT = 1
 
   def self.peer
-    return @peer if defined?(@peer)
+    PEER_MUTEX.synchronize do
+      return @peer if defined?(@peer)
 
-    @peer = nil
-    dir = Dir.mktmpdir
-    Minitest.after_run { FileUtils.rm_rf dir }
-    src = File.join dir, "peer.c"
-    File.write src, PEER_SOURCE
-    exe = File.join dir, "peer"
-    flags = Shellwords.split(ENV.fetch("PUMA_TEST_OPENSSL_FLAGS") { openssl_flags })
-    ok = system(RbConfig::CONFIG["CC"], src, "-o", exe, *flags, "-lssl", "-lcrypto", out: File::NULL, err: File::NULL)
-    @peer = exe if ok
+      @peer = nil
+      dir = Dir.mktmpdir
+      Minitest.after_run { FileUtils.rm_rf dir }
+      src = File.join dir, "peer.c"
+      File.write src, PEER_SOURCE
+      exe = File.join dir, "peer"
+      flags = Shellwords.split(ENV.fetch("PUMA_TEST_OPENSSL_FLAGS") { openssl_flags })
+      ok = system(RbConfig::CONFIG["CC"], src, "-o", exe, *flags, "-lssl", "-lcrypto", out: File::NULL, err: File::NULL)
+      @peer = exe if ok
+      @peer
+    end
   rescue SystemCallError
     @peer = nil
   end
@@ -123,8 +130,13 @@ class TestPumaServerSSLKeyUpdate < PumaTest
     assert_equal "ok", send_http_read_resp_body(host: HOST4, ctx: new_ctx, timeout: 10)
 
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + FIRST_DATA_TIMEOUT + 10
-    sleep 0.1 until Process.wait(@pid, Process::WNOHANG) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-    assert_equal 0, $?&.exitstatus, "connection was not closed\n#{File.read err.path}"
+    status = nil
+    loop do
+      _, status = Process.wait2(@pid, Process::WNOHANG)
+      break if status || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      sleep 0.1
+    end
+    assert_equal 0, status&.exitstatus, "connection was not closed\n#{File.read err.path}"
     @pid = nil
 
     assert_equal "ok", send_http_read_resp_body(host: HOST4, ctx: new_ctx, timeout: 10)

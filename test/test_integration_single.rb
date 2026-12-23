@@ -159,60 +159,90 @@ class TestIntegrationSingle < TestIntegration
   def test_write_to_log
     skip_unless_signal_exist? :TERM
 
-    suppress_output = '> /dev/null 2>&1'
+    Dir.mktmpdir("puma_write_to_log_") do |dir|
+      stdout_log = File.join(dir, "stdout.log")
+      pidfile = File.join(dir, "puma.pid")
+      config = <<~RUBY
+        log_requests
+        stdout_redirect #{stdout_log.inspect}
+        pidfile #{pidfile.inspect}
+      RUBY
 
-    cli_server '-C test/config/t1_conf.rb test/rackup/hello.ru'
+      cli_server "test/rackup/hello.ru", config: config
+      assert poll_until(timeout: 5) { File.exist?(stdout_log) && File.read(stdout_log).include?("puma startup") }
 
-    system "curl http://localhost:#{@bind_port}/ #{suppress_output}"
+      read_body connect
+      stop_server
 
-    stop_server
-
-    log = File.read('t1-stdout')
-
-    assert_match(%r!GET / HTTP/1\.1!, log)
-  ensure
-    File.unlink 't1-stdout' if File.file? 't1-stdout'
-    File.unlink 't1-pid'    if File.file? 't1-pid'
+      assert_match(%r!GET / HTTP/1\.1!, File.read(stdout_log))
+    end
   end
 
   def test_puma_started_log_writing
     skip_unless_signal_exist? :TERM
 
-    cli_server '-C test/config/t2_conf.rb test/rackup/hello.ru'
+    Dir.mktmpdir("puma_started_log_") do |dir|
+      stdout_log = File.join(dir, "stdout.log")
+      pidfile = File.join(dir, "puma.pid")
+      config_path = File.join(dir, "puma.rb")
+      File.write(config_path, <<~RUBY)
+        log_requests
+        stdout_redirect #{stdout_log.inspect}
+        pidfile #{pidfile.inspect}
+      RUBY
 
-    system "curl http://localhost:#{@bind_port}/ > /dev/null 2>&1"
+      cli_server "-C #{config_path} test/rackup/hello.ru"
+      assert poll_until(timeout: 5) { File.exist?(stdout_log) && File.read(stdout_log).include?("puma startup") }
 
-    out=`#{BASE} bin/pumactl -F test/config/t2_conf.rb status`
+      read_body connect
+      out, status = Open3.capture2(Gem.ruby, "-Ilib", "bin/pumactl", "-F", config_path, "status")
+      stop_server
 
-    stop_server
-
-    log = File.read('t2-stdout')
-
-    assert_match(%r!GET / HTTP/1\.1!, log)
-    assert(!File.file?("t2-pid"))
-    assert_equal("Puma is started\n", out)
-  ensure
-    File.unlink 't2-stdout' if File.file? 't2-stdout'
+      assert status.success?
+      assert_equal "Puma is started\n", out
+      assert_match(%r!GET / HTTP/1\.1!, File.read(stdout_log))
+      refute File.file?(pidfile)
+    end
   end
 
   def test_puma_started_log_writing_with_custom_logging
     skip_unless_signal_exist? :TERM
 
-    cli_server '-C test/config/t4_conf.rb test/rackup/hello.ru'
+    Dir.mktmpdir("puma_custom_log_") do |dir|
+      stdout_log = File.join(dir, "stdout.log")
+      pidfile = File.join(dir, "puma.pid")
+      config_path = File.join(dir, "puma.rb")
+      File.write(config_path, <<~RUBY)
+        stdout_redirect #{stdout_log.inspect}
+        pidfile #{pidfile.inspect}
 
-    system "curl http://localhost:#{@bind_port}/ > /dev/null 2>&1"
+        class ::TestCustomLogger
+          def initialize(output = STDOUT)
+            @output = output
+          end
 
-    out=`#{BASE} bin/pumactl -F test/config/t4_conf.rb status`
+          def write(msg)
+            @output.puts "Custom logging: " + msg
+            @output.flush
+          end
+        end
 
-    stop_server
+        log_requests
+        custom_logger ::TestCustomLogger.new(STDOUT)
+      RUBY
 
-    log = File.read('t4-stdout')
+      cli_server "-C #{config_path} test/rackup/hello.ru"
+      assert poll_until(timeout: 5) { File.exist?(stdout_log) && File.read(stdout_log).include?("puma startup") }
 
-    assert_match(%r!Custom logging: 127\.0\.0\.1.*GET / HTTP/1\.1!, log)
-    assert(!File.file?("t4-pid"))
-    assert_equal("Puma is started\n", out)
-  ensure
-    File.unlink 't4-stdout' if File.file? 't4-stdout'
+      read_body connect
+      out, status = Open3.capture2(Gem.ruby, "-Ilib", "bin/pumactl", "-F", config_path, "status")
+      stop_server
+
+      assert status.success?
+      assert_equal "Puma is started\n", out
+      assert_match(%r!Custom logging: 127\.0\.0\.1.*GET / HTTP/1\.1!, File.read(stdout_log))
+      refute File.file?(pidfile)
+    end
   end
 
   def test_application_logs_are_flushed_on_write

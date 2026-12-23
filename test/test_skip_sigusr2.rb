@@ -1,33 +1,24 @@
 # frozen_string_literal: true
 
 require_relative "helper"
-require_relative "helpers/integration"
+require_relative "helpers/black_box"
 
-require "puma/plugin"
+class TestSkipSigusr2 < PumaTest
+  parallelize_me!
 
-class TestSkipSigusr2 < TestIntegration
+  include BlackBox::TestHelper
 
-  def setup
+  def test_sigusr2_handler_not_installed
     skip_unless_signal_exist? :TERM
     skip_unless_signal_exist? :USR2
 
-    super
-  end
-
-  def teardown
-    super unless skipped?
-  end
-
-  def test_sigusr2_handler_not_installed
-    cli_server "test/rackup/hello.ru",
-               env: { 'PUMA_SKIP_SIGUSR2' => 'true' }, config: <<~CONFIG
-      app do |_|
-        [200, {}, [Signal.trap('SIGUSR2', 'IGNORE').to_s]]
-      end
-    CONFIG
-
-    assert_equal 'DEFAULT', read_body(connect)
-
-    stop_server
+    with_puma_server(
+      env: { "PUMA_SKIP_SIGUSR2" => "true" },
+      rackup_source: "run ->(_env) { [200, {}, [Signal.trap('SIGUSR2', 'IGNORE').to_s]] }\n"
+    ) do |server|
+      response = server.request("GET / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, response.status
+      assert_equal "DEFAULT", response.body
+    end
   end
 end

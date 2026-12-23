@@ -1,157 +1,115 @@
 # frozen_string_literal: true
 
 require_relative "helper"
-require_relative "helpers/tmp_path"
+require_relative "helpers/black_box"
 
+# Black-box end-to-end tests for Unix domain sockets, abstract Unix sockets,
+# and `set_remote_address` behavior over Unix listeners.
 class TestPumaUnixSocket < PumaTest
-  include TmpPath
+  parallelize_me!
 
-  App = lambda { |env| [200, {}, ["Works"]] }
-
-  def teardown
-    return if skipped?
-    @server&.stop(true)
-  end
-
-  def server_unix(type)
-    @tmp_socket_path = type == :unix ? tmp_path('.sock') : "@TestPumaUnixSocket"
-    @server = Puma::Server.new App, nil, {date_header: false}
-    @server.add_unix_listener @tmp_socket_path
-    @server.run
-  end
+  include BlackBox::TestHelper
 
   def test_server_unix
     skip_unless :unix
-    server_unix :unix
-    sock = UNIXSocket.new @tmp_socket_path
 
-    sock << "GET / HTTP/1.0\r\nHost: blah.com\r\n\r\n"
+    config = <<~RUBY
+      date_header false
+      app { |_env| [200, {}, ["Works"]] }
+    RUBY
 
-    expected = "HTTP/1.0 200 OK\r\ncontent-length: 5\r\n\r\nWorks"
+    with_puma_server(bind: :unix, config: config) do |server|
+      response = server.request("GET / HTTP/1.0\r\nHost: blah.com\r\n\r\n", unix: true)
 
-    assert_equal expected, sock.read(expected.size)
+      assert_equal "HTTP/1.0 200 OK\r\ncontent-length: 5\r\n\r\nWorks", response.raw
+      assert_lowercase_wire_headers response
+    end
   end
 
   def test_server_aunix
     skip_unless :aunix
-    server_unix :aunix
-    sock = UNIXSocket.new @tmp_socket_path.sub(/\A@/, "\0")
 
-    sock << "GET / HTTP/1.0\r\nHost: blah.com\r\n\r\n"
+    abstract_name = "@TestPumaUnixSocket-#{Process.pid}-#{SecureRandom.hex(4)}"
+    config = <<~RUBY
+      date_header false
+      app { |_env| [200, {}, ["Works"]] }
+    RUBY
 
-    expected = "HTTP/1.0 200 OK\r\ncontent-length: 5\r\n\r\nWorks"
+    with_puma_server(bind: "unix://#{abstract_name}", config: config) do |server|
+      response = server.request("GET / HTTP/1.0\r\nHost: blah.com\r\n\r\n", unix_path: abstract_name)
 
-    assert_equal expected, sock.read(expected.size)
-  end
-
-  def remote_addr_unix(options, request)
-    @tmp_socket_path = tmp_path('.sock')
-    app = lambda { |env| [200, {}, [env['REMOTE_ADDR']]] }
-    @server = Puma::Server.new app, nil, { date_header: false }.merge(options)
-    @server.add_unix_listener @tmp_socket_path
-    @server.run
-    sock = UNIXSocket.new @tmp_socket_path
-    sock << request
-    sock.read.split("\r\n\r\n", 2).last
-  ensure
-    sock&.close
-    @server&.stop(true)
-    @server = nil
+      assert_equal "HTTP/1.0 200 OK\r\ncontent-length: 5\r\n\r\nWorks", response.raw
+      assert_lowercase_wire_headers response
+    end
   end
 
   def test_unix_remote_address_default_socket
     skip_unless :unix
-    addr = remote_addr_unix({}, "GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n")
-    assert_equal '127.0.0.1', addr
+
+    config = <<~RUBY
+      date_header false
+      app { |env| [200, {}, [env["REMOTE_ADDR"]]] }
+    RUBY
+
+    with_puma_server(bind: :unix, config: config) do |server|
+      response = server.request("GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n", unix: true)
+
+      assert_equal "127.0.0.1", response.body
+    end
   end
 
   def test_unix_remote_address_header
     skip_unless :unix
-    opts = { remote_address: :header, remote_address_header: 'HTTP_X_FORWARDED_FOR' }
 
-    addr = remote_addr_unix(opts, "GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n")
-    assert_equal '203.0.113.9', addr
+    config = <<~RUBY
+      date_header false
+      set_remote_address header: "X-Forwarded-For"
+      app { |env| [200, {}, [env["REMOTE_ADDR"]]] }
+    RUBY
 
-    addr = remote_addr_unix(opts, "GET / HTTP/1.0\r\n\r\n")
-    assert_equal '127.0.0.1', addr
+    with_puma_server(bind: :unix, config: config) do |server|
+      with_header = server.request("GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n", unix: true)
+      assert_equal "203.0.113.9", with_header.body
+
+      without_header = server.request("GET / HTTP/1.0\r\n\r\n", unix: true)
+      assert_equal "127.0.0.1", without_header.body
+    end
   end
 
   def test_unix_remote_address_proxy_protocol
     skip_unless :unix
-    opts = { remote_address: :proxy_protocol, remote_address_proxy_protocol: :v1 }
 
-    addr = remote_addr_unix(opts, "PROXY TCP4 198.51.100.7 192.0.2.1 1000 80\r\nGET / HTTP/1.0\r\n\r\n")
-    assert_equal '198.51.100.7', addr
+    config = <<~RUBY
+      date_header false
+      set_remote_address proxy_protocol: :v1
+      app { |env| [200, {}, [env["REMOTE_ADDR"]]] }
+    RUBY
 
-    addr = remote_addr_unix(opts, "GET / HTTP/1.0\r\n\r\n")
-    assert_equal '127.0.0.1', addr
+    with_puma_server(bind: :unix, config: config) do |server|
+      proxied = server.request(
+        "PROXY TCP4 198.51.100.7 192.0.2.1 1000 80\r\nGET / HTTP/1.0\r\n\r\n",
+        unix: true
+      )
+      assert_equal "198.51.100.7", proxied.body
+
+      direct = server.request("GET / HTTP/1.0\r\n\r\n", unix: true)
+      assert_equal "127.0.0.1", direct.body
+    end
   end
 
   def test_unix_remote_address_value
     skip_unless :unix
-    opts = { remote_address: :value, remote_address_value: '10.9.9.9' }
 
-    addr = remote_addr_unix(opts, "GET / HTTP/1.0\r\n\r\n")
-    assert_equal '10.9.9.9', addr
-  end
+    config = <<~RUBY
+      date_header false
+      set_remote_address "10.9.9.9"
+      app { |env| [200, {}, [env["REMOTE_ADDR"]]] }
+    RUBY
 
-  def test_unix_inherited_listener_remote_address
-    skip_unless :unix
-    skip_if :jruby, suffix: ' - for_fd on UNIXServer raises ClassCastException'
-    @tmp_socket_path = tmp_path('.sock')
-    unix_server = UNIXServer.new(@tmp_socket_path)
-    app = lambda { |env| [200, {}, [env['REMOTE_ADDR']]] }
-    @server = Puma::Server.new app, nil, {
-      date_header: false,
-      remote_address: :header,
-      remote_address_header: 'HTTP_X_FORWARDED_FOR'
-    }
-    @server.binder.inherit_unix_listener(@tmp_socket_path, unix_server.fileno)
-    unix_server.autoclose = false
-    @server.run
+    with_puma_server(bind: :unix, config: config) do |server|
+      response = server.request("GET / HTTP/1.0\r\n\r\n", unix: true)
 
-    sock = UNIXSocket.new @tmp_socket_path
-    sock << "GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n"
-    assert_equal '203.0.113.9', sock.read.split("\r\n\r\n", 2).last
-    sock.close
-
-    sock = UNIXSocket.new @tmp_socket_path
-    sock << "GET / HTTP/1.0\r\n\r\n"
-    assert_equal '127.0.0.1', sock.read.split("\r\n\r\n", 2).last
-  ensure
-    sock&.close
-    @server&.stop(true)
-    @server = nil
-  end
-
-  def test_unix_inherited_tcp_server_wrapper_remote_address
-    skip_unless :unix
-    skip_if :jruby, suffix: ' - for_fd on UNIXServer raises ClassCastException'
-    @tmp_socket_path = tmp_path('.sock')
-    unix_server = UNIXServer.new(@tmp_socket_path)
-    tcp_wrapped = TCPServer.for_fd(unix_server.fileno)
-    unix_server.autoclose = false
-
-    app = lambda { |env| [200, {}, [env['REMOTE_ADDR']]] }
-    @server = Puma::Server.new app, nil, {
-      date_header: false,
-      remote_address: :header,
-      remote_address_header: 'HTTP_X_FORWARDED_FOR'
-    }
-    @server.binder.inherit_unix_listener(@tmp_socket_path, tcp_wrapped)
-    @server.run
-
-    sock = UNIXSocket.new @tmp_socket_path
-    sock << "GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n"
-    assert_equal '203.0.113.9', sock.read.split("\r\n\r\n", 2).last
-    sock.close
-
-    sock = UNIXSocket.new @tmp_socket_path
-    sock << "GET / HTTP/1.0\r\n\r\n"
-    assert_equal '127.0.0.1', sock.read.split("\r\n\r\n", 2).last
-  ensure
-    sock&.close
-    @server&.stop(true)
-    @server = nil
+      assert_equal "10.9.9.9", response.body
+    end
   end
 end

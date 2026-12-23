@@ -734,3 +734,5 @@ class TestIntegration < PumaTest
   end
 
 end
+
+PumaTestParallelism.enable_io_oversubscription! if defined?(PumaTestParallelism)

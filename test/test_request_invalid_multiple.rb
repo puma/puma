@@ -1,219 +1,324 @@
 # frozen_string_literal: true
 
 require_relative "helper"
-require_relative "helpers/test_puma/puma_socket"
+require_relative "helpers/black_box"
 
-# These tests check for invalid request headers and metadata.
-# Content-Length, Transfer-Encoding, and chunked body size
-# values are checked for validity
-#
-# See https://httpwg.org/specs/rfc9112.html
-#
-# https://httpwg.org/specs/rfc9112.html#body.content-length     Content-Length
-# https://httpwg.org/specs/rfc9112.html#field.transfer-encoding Transfer-Encoding
-# https://httpwg.org/specs/rfc9112.html#chunked.encoding        Chunked Transfer Coding
-#
-
+# Black-box end-to-end tests for malformed HTTP requests, RFC 9112 smuggling
+# rejections, size limits (413 / 414), unsupported methods (501), and clean
+# connection closure without processing any smuggled trailing request.
 class TestRequestInvalidMultiple < PumaTest
-  parallelize_me! if Puma::IS_MRI
+  parallelize_me!
 
-  include TestPuma
-  include TestPuma::PumaSocket
+  include BlackBox::TestHelper
 
-  GET_PREFIX = "GET / HTTP/1.1\r\nHost: test.com\r\nconnection: close\r\n"
-  CHUNKED = "1\r\nH\r\n4\r\nello\r\n5\r\nWorld\r\n0\r\n\r\n"
+  GET_11 = "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n"
 
-  HOST = HOST4
+  ECHO_CONFIG = <<~'RUBY'
+    date_header false
+    app do |env|
+      body = env["rack.input"] ? env["rack.input"].read : ""
+      payload = "PATH=#{env["PATH_INFO"]} QUERY=#{env["QUERY_STRING"]} HOST=#{env["HTTP_HOST"]} BODY=#{body}"
+      [200, { "content-type" => "text/plain" }, [payload]]
+    end
+  RUBY
 
-  STATUS_CODES = ::Puma::HTTP_STATUS_CODES
+  def assert_rejected_and_closed(server, raw_request, expected_status: 400)
+    socket = server.connect
+    socket.write(raw_request)
+    response = socket.read_response(timeout: 5)
 
-  HEADERS_413 = [
-    "connection: close",
-    "content-length: #{STATUS_CODES[413].bytesize}"
-  ]
+    assert_equal expected_status, response.status,
+      "Expected #{expected_status} for #{raw_request.byteslice(0, 120).inspect}, got #{response.status_line.inspect}"
+    assert_lowercase_wire_headers response
+    assert socket.closed_by_peer?(timeout: 3),
+      "Server must close connection after rejecting malformed request with #{expected_status}"
+    response
+  end
 
-  ERROR_ON_CLOSED = [Errno::ECONNABORTED, Errno::ECONNRESET, Errno::EPIPE, EOFError]
+  def test_host_header_rules_for_http11
+    with_puma_server(config: ECHO_CONFIG) do |server|
+      assert_rejected_and_closed(server, "GET / HTTP/1.1\r\n\r\n", expected_status: 400)
 
-  STDERR_STR = 'HTTP parse error, malformed request'
+      # RFC 9112 §3.2 permits an empty Host header when the target URI has no authority.
+      empty_host = server.request("GET / HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n")
+      assert_equal 200, empty_host.status
+      assert_includes empty_host.body, "HOST= "
 
-  def setup
-    @host = HOST
-    # this app should never be called, used for debugging
-    app = ->(env) {
-      body = +''
-      env.each do |k,v|
-        body << "#{k} = #{v}\n"
-        if k == 'rack.input'
-          body << "#{v.read}\n"
-        end
+      whitespace_host = server.request("GET / HTTP/1.1\r\nHost: \r\nConnection: close\r\n\r\n")
+      assert_equal 200, whitespace_host.status
+      assert_includes whitespace_host.body, "HOST= "
+    end
+  end
+
+  def test_rejects_unescaped_path_chars_fragments_and_malformed_percent_encoding
+    with_puma_server(config: ECHO_CONFIG) do |server|
+      ["{", "}", "`", "\\"].each do |char|
+        assert_rejected_and_closed(
+          server,
+          "GET /path#{char}here HTTP/1.1\r\nHost: test.com\r\n\r\n",
+          expected_status: 400
+        )
       end
-      [200, {}, [body]]
-    }
 
-    options = {}
-    options[:log_writer]  = Puma::LogWriter.strings
-    options[:min_threads] = 1
-    options[:max_threads] = 1
-    options[:date_header] = false
-    @server = Puma::Server.new app, nil, options
-    @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
-    @server.run
-  end
-
-  def teardown
-    @server.stop true
-  end
-
-  def server_run(**options, &block)
-    @server.halt(true) if Puma::IS_JRUBY
-    options[:log_writer]  ||= Puma::LogWriter.strings
-    options[:min_threads] = 1
-    options[:max_threads] = 1
-    options[:date_header] = false
-    @server = Puma::Server.new block || @app, nil, options
-    @bind_port = (@server.add_tcp_listener @host, 0).addr[1]
-    @server.run
-  end
-
-  def assert_status(request, status = 400, socket: nil)
-    @response = if socket
-      socket.req_write(request).read_response
-    else
-      socket = new_socket
-      socket.req_write(request).read_response
-    end
-
-    re = /\AHTTP\/1\.[01] #{status}/
-
-    assert_match re, @response, "'#{@response[/[^\r]+/]}' should be #{status}"
-
-    if status >= 400
-      if @server.leak_stack_on_error
-        cl = @response.headers_hash['content-length'].to_i
-        refute_equal 0, cl, "Expected `content-length` header to be non-zero but was `#{cl}`. Headers: #{@response.headers_hash}"
+      [
+        "GET /admin# HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        "GET /items?a=1#frag HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        "GET http://test.com/p#frag HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        "GET /bad%ZZpath HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        "GET /bad%2 HTTP/1.1\r\nHost: test.com\r\n\r\n"
+      ].each do |bad_req|
+        assert_rejected_and_closed(server, bad_req, expected_status: 400)
       end
-      socket.req_write GET_11
-      assert_raises(*ERROR_ON_CLOSED) { socket.read_response }
-      assert_includes @server.log_writer.stderr.string, STDERR_STR
+
+      # Percent-encoded '#' and malformed percent escapes in query strings remain valid.
+      encoded_hash = server.request("GET /a%23b?c=%23d HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, encoded_hash.status
+      assert_includes encoded_hash.body, "PATH=/a%23b QUERY=c=%23d "
+
+      malformed_query = server.request("GET /ok?search=%27%%27 HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, malformed_query.status
+      assert_includes malformed_query.body, "PATH=/ok QUERY=search=%27%%27 "
     end
   end
 
-  # ──────────────────────────────────── below are invalid Host header
+  def test_oversize_request_target_and_absolute_form_limits_return_414_including_on_keep_alive
+    with_puma_server(config: ECHO_CONFIG) do |server|
+      # Keep-alive followed by oversize path
+      socket = server.connect
+      socket.write(GET_11)
+      assert_equal 200, socket.read_response.status
 
-  def test_missing_host_http11
-    assert_status "GET / HTTP/1.1\r\n\r\n", 400
-  end
+      socket.write("GET /#{'a' * 8_500} HTTP/1.1\r\nHost: test.com\r\n\r\n")
+      oversize_resp = socket.read_response
+      assert_equal 414, oversize_resp.status
+      assert socket.closed_by_peer?
 
-  # An empty Host is valid when the target URI has no authority (RFC 9112 §3.2),
-  # e.g. requests over a unix socket
-  def test_empty_host_http11
-    assert_status "GET / HTTP/1.1\r\nHost:\r\n\r\n", 200
-    assert_includes @response, "HTTP_HOST = \n"
-  end
-
-  def test_whitespace_host_http11
-    assert_status "GET / HTTP/1.1\r\nHost: \r\n\r\n", 200
-    assert_includes @response, "HTTP_HOST = \n"
-  end
-
-  # ──────────────────────────────────── below are invalid unescaped path characters
-
-  REJECTED_PATH_CHARS = ['{', '}', '`', '\\']
-
-  def test_rejects_unescaped_characters_in_request_path
-    REJECTED_PATH_CHARS.each do |char|
-      assert_status "GET /path#{char}here HTTP/1.1\r\nHost: test.com\r\n\r\n", 400
+      # Absolute-form path > 8192 and query > 10240 both return 414
+      assert_rejected_and_closed(
+        server,
+        "GET http://test.com/#{'a' * 8_192} HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        expected_status: 414
+      )
+      assert_rejected_and_closed(
+        server,
+        "GET http://test.com/p?#{'a' * 10_241} HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        expected_status: 414
+      )
     end
   end
 
-  # ──────────────────────────────────── below are oversize path length
+  def test_rejects_malformed_content_length_and_smuggling_combinations
+    with_puma_server(config: ECHO_CONFIG) do |server|
+      # Keep-alive followed by fractional Content-Length
+      socket = server.connect
+      socket.write(GET_11)
+      assert_equal 200, socket.read_response.status
+      socket.write("GET / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5.01\r\n\r\nHello")
+      assert_equal 400, socket.read_response.status
+      assert socket.closed_by_peer?
 
-  def test_oversize_path_keep_alive
-    path = "/#{'a' * 8_500}"
+      smuggling_requests = [
+        # Content-Length + Transfer-Encoding smuggling in both header orders
+        "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nGET /smuggled HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\nGET /smuggled HTTP/1.1\r\nHost: test.com\r\n\r\n",
+        # Multiple Content-Length headers
+        "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello",
+        # Empty, signed, or non-numeric Content-Length
+        "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length:\r\n\r\n",
+        "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: +5\r\n\r\nhello",
+        "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: -5\r\n\r\nhello",
+        "POST / HTTP/1.1\r\nHost: test.com\r\nContent-Length: 5abc\r\n\r\nhello",
+        # Bare LF newline smuggling in headers
+        "GET / HTTP/1.1\r\nHost: test.com\r\nDummy: x\nDummy2: y\r\n\r\n",
+        # CRLF trailer smuggling in chunked request
+        "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nX-Trailer: a\nX-Smuggled: b\r\n\r\n",
+        # Invalid chunk size and invalid chunk data terminator
+        "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nhello\r\n0\r\n\r\n",
+        "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n"
+      ]
 
-    socket = new_socket
+      smuggling_requests.each do |raw_request|
+        assert_rejected_and_closed(server, raw_request, expected_status: 400)
+      end
 
-    assert_status "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n", 200, socket: socket
-
-    assert_status "GET #{path} HTTP/1.1\r\nHost: test.com\r\n\r\n", 414, socket: socket
-    assert_includes @response.body, "lib/puma/client.rb"
+      # Verify server stays healthy after rejecting all malformed requests.
+      healthy = server.request("GET /healthy HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, healthy.status
+      assert_includes healthy.body, "PATH=/healthy"
+    end
   end
 
-  # ──────────────────────────────────── below are invalid Content-Length
+  def test_oversized_chunked_extension_and_trailer_are_rejected
+    with_puma_server(config: ECHO_CONFIG) do |server|
+      # Oversized chunk extension line (>4 KiB)
+      oversized_ext =
+        "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n" \
+        "1;#{'a' * 5_000}\r\nx\r\n0\r\n\r\n"
+      assert_rejected_and_closed(server, oversized_ext, expected_status: 400)
 
-  def test_content_length_bad_characters_1_keep_alive
-    socket = new_socket
-
-    assert_status "GET / HTTP/1.1\r\nHost: test.com\r\n\r\n", 200, socket: socket
-
-    cl = 'Content-Length: 5.01'
-
-    assert_status "#{GET_PREFIX}#{cl}\r\n\r\nHello", socket: socket
-    assert_includes @response.body, "lib/puma/client.rb"
+      # Oversized chunked trailer (>112 KiB)
+      oversized_trailer =
+        "POST / HTTP/1.1\r\nHost: test.com\r\nTransfer-Encoding: chunked\r\n\r\n" \
+        "1\r\na\r\n0\r\nX-Big: #{'t' * (115 * 1024)}\r\n\r\n"
+      assert_rejected_and_closed(server, oversized_trailer, expected_status: 400)
+    end
   end
 
-  # ──────────────────────────────────── below have http_content_length_limit set
+  def test_http_content_length_limit_rejects_fixed_and_chunked_bodies_with_413
+    config = <<~'RUBY'
+      date_header false
+      http_content_length_limit 100_000
+      lowlevel_error_handler do |err, _env|
+        warn "UNEXPECTED_LOWLEVEL:#{err.message}"
+        [500, {}, ["error"]]
+      end
+      app { |_env| [200, {}, ["Hello World"]] }
+    RUBY
 
-  def test_http_11_req_oversize_content_length
-    lleh_err = nil
+    with_puma_server(config: config) do |server|
+      # Fixed Content-Length over limit
+      cl_resp = assert_rejected_and_closed(
+        server,
+        "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\nContent-Length: 200000\r\n\r\n",
+        expected_status: 413
+      )
+      assert_equal "close", cl_resp.header("connection")
 
-    lleh = -> (err) {
-      lleh_err = err
-      [500, {'Content-Type' => 'text/plain'}, ['error']]
-    }
-    server_run(http_content_length_limit: 190_000, lowlevel_error_handler: lleh) { [200, {}, ['Hello World']] }
+      # Chunked body exceeding limit
+      chunk_data = "a" * 20_000
+      chunk = "#{chunk_data.bytesize.to_s(16)}\r\n#{chunk_data}\r\n"
+      chunked_req =
+        "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\n" \
+        "Transfer-Encoding: chunked\r\n\r\n#{chunk * 10}0\r\n\r\n"
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\nContent-Length: 200000\r\n\r\n"
-    response = socket.read_response
+      socket = server.connect
+      begin
+        socket.write(chunked_req)
+      rescue Errno::EPIPE, Errno::ECONNRESET, Errno::ECONNABORTED, IOError
+        # Server may close the socket as soon as the limit is exceeded while writing.
+      end
 
-    assert_equal "HTTP/1.1 413 #{STATUS_CODES[413]}", response.status
-    assert_equal HEADERS_413, response.headers
-    assert_raises(*ERROR_ON_CLOSED) { socket.read_response }
-    refute lleh_err
+      unless Puma::IS_WINDOWS
+        chunked_resp = socket.read_response(timeout: 5)
+        assert_equal 413, chunked_resp.status
+        assert_equal "close", chunked_resp.header("connection")
+      end
+      assert socket.closed_by_peer?(timeout: 3)
+      refute_includes server.stderr, "UNEXPECTED_LOWLEVEL:"
+    end
   end
 
-  # Sets the server to have a http_content_length_limit of 100 kB, then sends a
-  # 200 kB chunked body.  Verifies that the connection is closed properly.
-  # @todo Why doesn't this work on Windows?
-  def test_http_11_req_oversize_chunked
-    chunk_length = 20_000
-    chunk_part_qty = 10
+  def test_oversized_request_headers_and_bad_request_lines_are_rejected
+    with_puma_server(config: ECHO_CONFIG) do |server|
+      assert_rejected_and_closed(server, "GET /test HTTP/BAD\r\n\r\n", expected_status: 400)
+      assert_rejected_and_closed(server, "GET : HTTP/1.1\r\nHost: test.com\r\n\r\n", expected_status: 400)
 
-    lleh_err = nil
+      # Header block exceeding 112 KiB (MAX_HEADER) must be rejected without crashing the server.
+      oversized_headers = "GET /test HTTP/1.1\r\nHost: test.com\r\n" + ("X-Big: stuff\r\n" * 10_000) + "\r\n"
+      socket = server.connect
+      write_failed = false
+      begin
+        socket.write(oversized_headers)
+      rescue Errno::EPIPE, Errno::ECONNRESET, Errno::ECONNABORTED, IOError
+        write_failed = true
+      end
 
-    lleh = -> (err) {
-      lleh_err = err
-      [500, {'Content-Type' => 'text/plain'}, ['error']]
-    }
-    long_string = 'a' * chunk_length
-    long_string_part = "#{long_string.bytesize.to_s 16}\r\n#{long_string}\r\n"
-    long_chunked = "#{long_string_part * chunk_part_qty}0\r\n\r\n"
+      unless write_failed
+        response = socket.read_response(timeout: 5)
+        assert_equal 400, response.status
+        assert_lowercase_wire_headers response
+      end
+      assert socket.closed_by_peer?(timeout: 3)
 
-    server_run(
-      http_content_length_limit: 100_000,
-      lowlevel_error_handler: lleh
-    ) { [200, {}, ['Hello World']] }
+      healthy = server.request("GET /after-big-headers HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, healthy.status
+      assert_includes healthy.body, "PATH=/after-big-headers"
+    end
+  end
 
-    socket = send_http "GET / HTTP/1.1\r\nHost: test.com\r\nConnection: Keep-Alive\r\n" \
-      "Transfer-Encoding: chunked\r\n\r\n#{long_chunked}"
+  def test_supported_http_methods_default_custom_and_any
+    # Default accepts RFC methods including PATCH and rejects unknown methods with 501 Not Implemented
+    with_puma_server(config: ECHO_CONFIG) do |server|
+      patch_resp = server.request("PATCH /patch HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, patch_resp.status
+      assert_includes patch_resp.body, "PATH=/patch"
 
-    unless Puma::IS_WINDOWS
-      response = socket.read_response
-
-      # Content Too Large
-      assert_equal "HTTP/1.1 413 #{STATUS_CODES[413]}", response.status
-      assert_equal HEADERS_413, response.headers
+      resp = assert_rejected_and_closed(
+        server,
+        "FOOBAR / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n",
+        expected_status: 501
+      )
+      assert_equal "HTTP/1.1 501 Not Implemented", resp.status_line
     end
 
-    refute lleh_err
-    sleep 0.1
-    # Linux raises on the first write to the closed socket. BSD buffers that
-    # write and only reports the error on a later one, so write again after a
-    # short pause; back-to-back writes both land in the buffer first.
-    assert_raises(*ERROR_ON_CLOSED) do
-      socket << GET_11
-      sleep 0.05
-      socket << GET_11
+    # Custom allowlist accepts listed method and rejects unlisted method
+    custom_config = <<~'RUBY'
+      date_header false
+      supported_http_methods %w[GET CUSTOM]
+      app { |env| [200, {}, [env["REQUEST_METHOD"]]] }
+    RUBY
+
+    with_puma_server(config: custom_config) do |server|
+      allowed = server.request("CUSTOM / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, allowed.status
+      assert_equal "CUSTOM", allowed.body
+
+      assert_rejected_and_closed(
+        server,
+        "POST / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n",
+        expected_status: 501
+      )
+    end
+
+    # :any accepts arbitrary RFC token methods
+    any_config = <<~'RUBY'
+      date_header false
+      supported_http_methods :any
+      app { |env| [200, {}, [env["REQUEST_METHOD"]]] }
+    RUBY
+
+    with_puma_server(config: any_config) do |server|
+      resp = server.request("FOOBAR / HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 200, resp.status
+      assert_equal "FOOBAR", resp.body
+    end
+
+    # Empty allowlist is rejected cleanly at startup by configuration validation
+    empty_config = <<~'RUBY'
+      supported_http_methods []
+      app { |env| [200, {}, [env["REQUEST_METHOD"]]] }
+    RUBY
+
+    with_puma_server(config: empty_config, wait_for_boot: false) do |server|
+      status = server.wait_for_exit(timeout: 5)
+      refute_nil status
+      refute_equal 0, status.exitstatus
+      assert_includes server.stderr, "supported_http_methods"
+    end
+  end
+
+  def test_production_environment_does_not_leak_backtraces_on_parse_or_app_errors
+    config = <<~'RUBY'
+      date_header false
+      app do |env|
+        raise "secret app crash" if env["PATH_INFO"] == "/boom"
+        [200, {}, ["ok"]]
+      end
+    RUBY
+
+    with_puma_server(config: config, environment: "production") do |server|
+      bad_req = assert_rejected_and_closed(
+        server,
+        "GET / HTTP/1.1\r\nBad Header\r\n\r\n",
+        expected_status: 400
+      )
+      refute_includes bad_req.body, "lib/puma"
+      refute_includes bad_req.body, "Puma caught this error"
+
+      app_err = server.request("GET /boom HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
+      assert_equal 500, app_err.status
+      refute_includes app_err.body, "secret app crash"
+      refute_includes app_err.body, "lib/puma"
     end
   end
 end

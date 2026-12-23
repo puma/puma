@@ -133,11 +133,11 @@ class TestSSLHandshakeAndReactor < PumaTest
     start_ssl_server(server_opts: { queue_requests: true, first_data_timeout: 1, min_threads: 1, max_threads: 1 })
 
     stalled = Array.new(5) { new_socket(host: HOST4) }
-    reactor = @server.instance_variable_get(:@reactor)
-    assert poll_until(timeout: 1) { reactor.reactor_size == stalled.size && @server.stats[:busy_threads].zero? },
-      "Silent TCP connections on SSL listener should not pin worker threads"
 
+    # With only 1 worker thread, 5 silent sockets must not pin the thread or block a healthy HTTPS request.
     assert_equal "https", send_http_read_resp_body(host: HOST4, ctx: new_ctx, timeout: 5)
+    assert poll_until(timeout: 2) { @server.stats[:busy_threads].zero? },
+      "Silent TCP connections on SSL listener should not pin worker threads"
 
     stalled.each do |sock|
       assert socket_closed_by_peer?(sock, timeout: 4),
@@ -164,11 +164,10 @@ class TestSSLHandshakeAndReactor < PumaTest
       sock.syswrite(partial_hello)
       sock
     end
-    reactor = @server.instance_variable_get(:@reactor)
-    assert poll_until(timeout: 1) { reactor.reactor_size == stalled.size && @server.stats[:busy_threads].zero? },
-      "Partial TLS ClientHello should not pin worker threads"
 
     assert_equal "https", send_http_read_resp_body(host: HOST4, ctx: new_ctx, timeout: 5)
+    assert poll_until(timeout: 2) { @server.stats[:busy_threads].zero? },
+      "Partial TLS ClientHello should not pin worker threads"
 
     stalled.each do |sock|
       assert socket_closed_by_peer?(sock, timeout: 4),

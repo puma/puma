@@ -18,6 +18,7 @@ if Process.respond_to?(:getrlimit)
   end
 end
 
+require "etc"
 require "securerandom"
 
 require_relative "minitest/verbose"
@@ -395,5 +396,36 @@ class PumaTest < Minitest::Test # rubocop:disable Puma/TestsMustUsePumaTest
 
     # Remove keys that were added via del_env
     del_env.transform_keys(&:to_s).each { |k, _| ENV.delete(k) }
+  end
+end
+
+# Configures Minitest's parallel thread pool for I/O- and subprocess-bound
+# integration tests. Unit-only runs stay at Etc.nprocessors; loading either
+# `helpers/integration` or `helpers/black_box` scales the pool by
+# IO_OVERSUBSCRIBE_FACTOR (capped at IO_MAX_THREADS, never below core count)
+# unless MT_CPU / N is explicitly set or the runtime shouldn't oversubscribe.
+module PumaTestParallelism
+  IO_OVERSUBSCRIBE_FACTOR = 2
+  IO_MAX_THREADS = 16
+
+  module_function
+
+  def io_thread_count(cpus: Etc.nprocessors, env: ENV, jruby: Puma::IS_JRUBY)
+    return nil if env["MT_CPU"] || env["N"]
+    return nil if env["PUMA_MEMCHECK"] || jruby
+
+    scaled = [(cpus * IO_OVERSUBSCRIBE_FACTOR).ceil, IO_MAX_THREADS].min
+    [scaled, cpus].max
+  end
+
+  def enable_io_oversubscription!
+    target = io_thread_count
+    return nil unless target && target > 1
+
+    current = Minitest.parallel_executor&.size || 1
+    return current if current >= target
+
+    Minitest.parallel_executor = Minitest::Parallel::Executor.new(target)
+    target
   end
 end

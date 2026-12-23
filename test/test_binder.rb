@@ -1334,11 +1334,12 @@ end unless ::Puma::IS_JRUBY
 
 class TestBinderServerContract < PumaTest
   parallelize_me!
-
+  include TmpPath
   include SSLHelper if ::Puma::HAS_SSL
 
   def teardown
     @server&.stop(true)
+    super
   end
 
   def test_server_binder_parse_tcp_serves_request_and_rack_env
@@ -1438,5 +1439,65 @@ class TestBinderServerContract < PumaTest
     assert_equal "https", received_env["HTTPS"]
     assert_equal "https", received_env["rack.url_scheme"]
     assert_equal log_writer.stderr, received_env["rack.errors"]
+  end
+
+  def test_unix_inherited_listener_remote_address
+    skip_unless :unix
+    skip_if :jruby, suffix: " - for_fd on UNIXServer raises ClassCastException"
+
+    sock_path = tmp_path(".sock")
+    unix_server = UNIXServer.new(sock_path)
+    app = ->(env) { [200, {}, [env["REMOTE_ADDR"]]] }
+    @server = Puma::Server.new(app, nil, {
+      date_header: false,
+      remote_address: :header,
+      remote_address_header: "HTTP_X_FORWARDED_FOR"
+    })
+    @server.binder.inherit_unix_listener(sock_path, unix_server.fileno)
+    unix_server.autoclose = false
+    @server.run
+
+    with_header = UNIXSocket.open(sock_path) do |sock|
+      sock << "GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n"
+      sock.read.split("\r\n\r\n", 2).last
+    end
+    assert_equal "203.0.113.9", with_header
+
+    without_header = UNIXSocket.open(sock_path) do |sock|
+      sock << "GET / HTTP/1.0\r\n\r\n"
+      sock.read.split("\r\n\r\n", 2).last
+    end
+    assert_equal "127.0.0.1", without_header
+  end
+
+  def test_unix_inherited_tcp_server_wrapper_remote_address
+    skip_unless :unix
+    skip_if :jruby, suffix: " - for_fd on UNIXServer raises ClassCastException"
+
+    sock_path = tmp_path(".sock")
+    unix_server = UNIXServer.new(sock_path)
+    tcp_wrapped = TCPServer.for_fd(unix_server.fileno)
+    unix_server.autoclose = false
+
+    app = ->(env) { [200, {}, [env["REMOTE_ADDR"]]] }
+    @server = Puma::Server.new(app, nil, {
+      date_header: false,
+      remote_address: :header,
+      remote_address_header: "HTTP_X_FORWARDED_FOR"
+    })
+    @server.binder.inherit_unix_listener(sock_path, tcp_wrapped)
+    @server.run
+
+    with_header = UNIXSocket.open(sock_path) do |sock|
+      sock << "GET / HTTP/1.0\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n"
+      sock.read.split("\r\n\r\n", 2).last
+    end
+    assert_equal "203.0.113.9", with_header
+
+    without_header = UNIXSocket.open(sock_path) do |sock|
+      sock << "GET / HTTP/1.0\r\n\r\n"
+      sock.read.split("\r\n\r\n", 2).last
+    end
+    assert_equal "127.0.0.1", without_header
   end
 end
