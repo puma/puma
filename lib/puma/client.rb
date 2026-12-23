@@ -79,11 +79,6 @@ module Puma
 
     TE_ERR_MSG = 'Invalid Transfer-Encoding'
 
-    # See:
-    # https://httpwg.org/specs/rfc9110.html#rfc.section.5.6.1.1
-    # https://httpwg.org/specs/rfc9112.html#rfc.section.6.1
-    STRIP_OWS = /\A[ \t]+|[ \t]+\z/
-
     # The object used for a request with no body. All requests with
     # no body share this one object since it has no state.
     EmptyBody = NullIO.new
@@ -566,7 +561,7 @@ module Puma
         end
         te_lwr = te.downcase
         if te.include? ','
-          te_ary = te_lwr.split(',').each { |e| e.gsub!(STRIP_OWS, "") }
+          te_ary = te_lwr.split(',').map { |e| strip_ows(e) }
           te_ary.reject!(&:empty?)
         else
           te_ary = te_lwr.empty? ? [] : [te_lwr]
@@ -857,7 +852,7 @@ module Puma
 
           header = line.b.byteslice(0, line.bytesize - CHUNK_VALID_ENDING_SIZE)
           if semi = header.index(';')
-            chunk_hex = header.byteslice(0, semi).sub(/[ \t]+\z/, '')
+            chunk_hex = rstrip_ows(header.byteslice(0, semi))
             chunk_ext = header.byteslice(semi, header.bytesize - semi)
             unless CHUNK_EXT_VALID.match?(chunk_ext)
               raise HttpParserError, "Invalid chunk extension"
@@ -1001,7 +996,27 @@ module Puma
       return false unless expect && @env[SERVER_PROTOCOL] != HTTP_10
       return true if expect.casecmp?(CONTINUE)
 
-      expect.split(',').any? { |e| e.gsub(STRIP_OWS, '').casecmp?(CONTINUE) }
+      expect.split(',').any? { |e| strip_ows(e).casecmp?(CONTINUE) }
+    end
+
+    # See:
+    # https://httpwg.org/specs/rfc9110.html#rfc.section.5.6.1.1
+    # https://httpwg.org/specs/rfc9112.html#rfc.section.6.1
+    def strip_ows(str)
+      str = rstrip_ows(str)
+      start = 0
+      start += 1 while ows?(str.getbyte(start))
+      str.byteslice(start, str.bytesize - start)
+    end
+
+    def rstrip_ows(str)
+      len = str.bytesize
+      len -= 1 while len > 0 && ows?(str.getbyte(len - 1))
+      str.byteslice(0, len)
+    end
+
+    def ows?(byte)
+      byte == 0x20 || byte == 0x09
     end
 
     def reject_continue(response)
