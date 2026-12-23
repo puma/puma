@@ -748,14 +748,17 @@ module Puma
       @options[:state] = path.to_s
     end
 
-    # Use +permission+ to restrict permissions for the state file. By convention,
-    # +permission+ is an octal number (e.g. `0640` or `0o640`).
+    # Use +permission+ to restrict permissions for the state file. Accepts an
+    # octal Integer in `0..0o777` (e.g. `0640` or `0o640`), an octal String
+    # (e.g. `'0640'` or `'640'`), or `nil`. When unset or `nil`, existing files
+    # retain their permissions and new files use the filesystem defaults.
     #
     # @example
     #   state_permission 0600
     #
     def state_permission(permission)
-      @options[:state_permission] = permission
+      require_relative 'state_file'
+      @options[:state_permission] = StateFile.parse_permission(permission)
     end
 
     # How many worker processes to run. Typically this is set to the number of
