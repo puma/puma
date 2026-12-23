@@ -254,6 +254,14 @@ class TestAppStatus < PumaTest
     assert_equal :stop, @server.status
   end
 
+  def test_bearer_header_with_long_run_of_blanks
+    @app = Puma::App::Status.new(@server, token: 'abcdef')
+
+    start = Process.clock_gettime Process::CLOCK_MONOTONIC
+    assert_equal 403, lint('/stats', 'HTTP_AUTHORIZATION' => "Bearer#{' ' * 40_000}\n").first
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - start, :<, 1
+  end
+
   def test_non_bearer_authorization_ignored
     @app = Puma::App::Status.new(@server, token: "admin", data_token: "readonly")
 

@@ -971,6 +971,48 @@ class TestRequestTransferEncodingInvalid < TestRequestBase
   end
 end
 
+class TestRequestLongRuns < TestRequestBase
+
+  RUN = 40_000
+
+  def create_client(request)
+    io = StringIO.new request
+    io.define_singleton_method(:to_io) { self }
+    io.define_singleton_method :peeraddr, PEER_ADDR
+    @client = Puma::Client.new io, {}
+    @client.supported_http_methods = HTTP_METHODS
+    @client.try_to_finish
+  end
+
+  def assert_quick
+    start = Process.clock_gettime Process::CLOCK_MONOTONIC
+    yield
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - start, :<, 1
+  end
+
+  def test_blanks_inside_transfer_encoding_element
+    te = "x#{' ' * RUN}x,chunked"
+    assert_quick do
+      assert_invalid "#{GET_PREFIX}Transfer-Encoding: #{te}\r\n\r\n",
+        "Invalid Transfer-Encoding, invalid syntax: '#{te}'", status: 400
+    end
+  end
+
+  def test_blanks_inside_expect_element
+    assert_quick do
+      create_client "#{GET_PREFIX}Expect: x#{' ' * RUN}x\r\n\r\n"
+    end
+    assert @client.ready
+  end
+
+  def test_long_token_before_bad_protocol
+    assert_quick do
+      assert_invalid "GET / HTTP/1.1#{'a' * RUN} b\r\nHost: test.com\r\n\r\n",
+        "Invalid HTTP format, parsing fails. Bad protocol b"
+    end
+  end
+end
+
 # Tests RFC 9110/9112 compliance checks
 class TestRequestCompliance < TestRequestBase
 
