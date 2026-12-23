@@ -25,8 +25,8 @@ jobs:
     name: RuboCop linting
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: 3.1
           bundler-cache: true # `bundle install` and cache
@@ -86,7 +86,7 @@ jobs:
 
     steps:
       - name: repo checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Compile Puma without SSL support
         if: matrix.no-ssl == ' no SSL'
@@ -98,7 +98,7 @@ jobs:
         run: echo 'PUMA_CI_RACK=${{ matrix.rack-v }}' >> $GITHUB_ENV
 
       - name: load ruby
-        uses: ruby/setup-ruby-pkgs@v1
+        uses: ruby/setup-ruby-pkgs@2233d39c1315c667a2970436418b520a6300124e # v1
         with:
           # see https://github.com/ruby/setup-ruby/blob/master/action.yml for info
           ruby-version: ${{ matrix.ruby }}
@@ -164,10 +164,10 @@ jobs:
 
     steps:
       - name: repo checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: load ruby, ragel
-        uses: ruby/setup-ruby-pkgs@v1
+        uses: ruby/setup-ruby-pkgs@2233d39c1315c667a2970436418b520a6300124e # v1
         with:
           # see https://github.com/ruby/setup-ruby/blob/master/action.yml for info
           ruby-version: ${{ matrix.ruby }}
