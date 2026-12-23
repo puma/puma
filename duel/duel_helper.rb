@@ -115,15 +115,29 @@ def read_request(server, request)
   client
 end
 
+# Reads and parses this request through a fresh Puma::Client, continuing
+# past EAGER_READ_LIMIT reads (as the reactor does for large chunked
+# bodies), and returns the client.
+def finish_request(server, request)
+  client = puma_client(server, request)
+  until client.try_to_finish
+    raise "the request didn't finish" unless client.to_io.wait_readable(0)
+  end
+
+  client
+end
+
 # The bytes of an HTTP/1.1 request with these headers and body. With
 # chunks, the body is sent chunked, in chunks of that many bytes.
-def http_request(method = "GET", target = "/", headers: {}, body: nil, chunks: nil)
+def http_request(method = "GET", target = "/", headers: {}, body: nil, chunks: nil, chunk_ext: nil, trailers: nil)
   head = +"#{method} #{target} HTTP/1.1\r\n"
   headers.each { |name, value| head << "#{name}: #{value}\r\n" }
   if body && chunks
     head << "Transfer-Encoding: chunked\r\n\r\n"
-    slices(body.b, chunks).each { |chunk| head << "#{chunk.bytesize.to_s(16)}\r\n#{chunk}\r\n" }
-    head << "0\r\n\r\n"
+    slices(body.b, chunks).each { |chunk| head << "#{chunk.bytesize.to_s(16)}#{chunk_ext}\r\n#{chunk}\r\n" }
+    head << "0\r\n"
+    trailers&.each { |name, value| head << "#{name}: #{value}\r\n" }
+    head << "\r\n"
   elsif body
     head << "Content-Length: #{body.bytesize}\r\n\r\n" << body.b
   else
