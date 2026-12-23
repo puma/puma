@@ -1,8 +1,7 @@
-# Scheduled / forced Duel perf guard (daily 04:00 UTC vs last release)
-# Runs unconditionally without if_changed.
+# Run daily at 04:00 UTC against the last release or on demand, regardless of changed files.
 
 steps:
-  - label: ":crossed_swords: Duel perf guard"
+  - label: ":crossed_swords: Duel performance comparison"
     key: "duel"
     command: ".buildkite/scripts/run-duel.sh"
     agents:

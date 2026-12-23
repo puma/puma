@@ -1,26 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# On PR builds, only run when the PR carries the `perf` label (unless forced via API/UI).
 PR_NUM="${PR_NUMBER:-}"
 if [[ -z "${PR_NUM}" && "${BUILDKITE_PULL_REQUEST:-false}" != "false" ]]; then
   PR_NUM="${BUILDKITE_PULL_REQUEST}"
-fi
-
-if [[ "${BUILDKITE_PULL_REQUEST:-false}" != "false" && "${BUILDKITE_SOURCE:-}" != "ui" && "${BUILDKITE_SOURCE:-}" != "api" ]]; then
-  has_perf=false
-  if [[ ",${BUILDKITE_PULL_REQUEST_LABELS:-}," == *",perf,"* ]]; then
-    has_perf=true
-  elif [[ -n "${PR_NUM}" ]]; then
-    if curl -fsSL "https://api.github.com/repos/puma/puma/issues/${PR_NUM}/labels" \
-      | python3 -c 'import json,sys; sys.exit(0 if any(l["name"]=="perf" for l in json.load(sys.stdin)) else 1)' 2>/dev/null; then
-      has_perf=true
-    fi
-  fi
-  if [[ "${has_perf}" != "true" ]]; then
-    echo "PR #${PR_NUM} does not have the 'perf' label; skipping A/B macrobenchmark."
-    exit 0
-  fi
 fi
 
 mkdir -p .bk-cache ab-macro-comment

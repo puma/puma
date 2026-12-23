@@ -1,5 +1,4 @@
-# Scheduled weekly memcheck (Mondays 06:00 UTC)
-# Runs unconditionally without if_changed to catch upstream Ruby/OpenSSL changes.
+# Run Mondays at 06:00 UTC regardless of changed files to catch upstream Ruby or OpenSSL changes.
 
 steps:
   - label: ":microscope: Memcheck (Valgrind)"
