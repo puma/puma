@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[ $# -gt 1 ] || { echo "usage: GEM_HOST_API_KEY=... push-gems TAG GEM..." >&2; exit 1; }
+local_tag=false
+if [ "${1:-}" = "--local-tag" ]; then local_tag=true; shift; fi
+[ $# -gt 1 ] || { echo "usage: GEM_HOST_API_KEY=... push-gems [--local-tag] TAG GEM..." >&2; exit 1; }
 tag=$1; shift
 [ -n "${GEM_HOST_API_KEY:-}" ] || { echo "GEM_HOST_API_KEY is not set" >&2; exit 1; }
 
-remote=$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)
-[ -n "$remote" ] && [ "$remote" = "$(git rev-parse "refs/tags/$tag")" ] ||
-  { echo "$tag is missing on origin or differs from the local tag" >&2; exit 1; }
+if ! $local_tag; then
+  remote=$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)
+  [ -n "$remote" ] && [ "$remote" = "$(git rev-parse "refs/tags/$tag")" ] ||
+    { echo "$tag is missing on origin or differs from the local tag" >&2; exit 1; }
+fi
 git tag -v "$tag" >/dev/null 2>&1 || { echo "$tag is not a signed tag with a valid signature" >&2; exit 1; }
 "$(dirname "$0")/check-gems" "$tag" "$@"
 

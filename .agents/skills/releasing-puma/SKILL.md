@@ -61,12 +61,12 @@ Done when the verify step passes for every series.
 
 ## Security releases
 
-The maintainer can publish an advisory only after its fix is on `main`. Plan this with the release, not after it. Each PR below needs a **go**.
+Follow *Security releases* in RELEASING.md in place of the PR and Publish steps above. Local CI on the release branch is the test matrix, and the `build-gems` run is the build that ships. Each of these needs a **go**: the gem push, the push of the stable branch and tag, and each PR to `main`.
 
-1. After the gems are pushed, push each fix commit to `puma/puma` as branch `ghsa-<id>`. Open one PR per fix into `main`, starting "This PR puts the fix for [GHSA-…](link) on `main`" and naming the releases that have it.
-2. Squash-merge each with its fix commit's message, so `Reported-by:` trailers survive.
-3. If `VERSION` on `main` is in the released series, merge the **Patch releases** version-bump PR from RELEASING.md after the fixes.
-4. Tell the maintainer the advisories are ready to publish.
+1. After the gem push, the maintainer pushes the stable branch and tag. When RubyGems lists both gems with your SHA256s, tell the maintainer the advisories are ready to publish.
+2. Push each fix commit to `puma/puma` as branch `ghsa-<id>`. Open one PR per fix into `main`, starting "This PR puts the fix for [GHSA-…](link) on `main`" and naming the releases that have it.
+3. Squash-merge each with its fix commit's message, so `Reported-by:` trailers survive.
+4. If `VERSION` on `main` is in the released series, merge the **Patch releases** version-bump PR from RELEASING.md after the fixes.
 
 ## Gotchas
 
