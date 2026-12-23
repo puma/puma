@@ -48,6 +48,7 @@ x-linux-test-paths: &linux_test_paths
     - "test/local_ci/**"
     - "test/rack_proof/run"
     - "test/rack_proof/expected_failures.txt"
+    - "test/rack_proof/expected_failures_jruby.txt"
     - "test/tla/**"
 
 x-jruby-paths: &jruby_paths
@@ -63,6 +64,7 @@ x-jruby-paths: &jruby_paths
     - "test/local_ci/**"
     - "test/rack_proof/run"
     - "test/rack_proof/expected_failures.txt"
+    - "test/rack_proof/expected_failures_jruby.txt"
     - "test/tla/**"
 
 x-linux-arm64-paths: &linux_arm64_paths
@@ -500,7 +502,7 @@ steps:
         <<: *verify_step
         if: *run_tests_if
         if_changed:
-          include:
+          include: &rack_proof_include
             - ".buildkite/pipeline.yml"
             - ".buildkite/scripts/docker.sh"
             - ".buildkite/scripts/run-verify-docker.sh"
@@ -517,6 +519,30 @@ steps:
         env:
           PUMA_BK_VERIFY: "rack_proof"
           PUMA_BK_IMAGE: "rubylang/ruby:4.0-noble"
+
+      - label: ":classical_building: rack-proof (JRuby, Lean 4)"
+        key: "verify-rack-proof-jruby"
+        <<: *verify_step
+        agents:
+          queue: "linux-amd64"
+        timeout_in_minutes: 25
+        if: *run_tests_if
+        if_changed:
+          include: *rack_proof_include
+          exclude:
+            - "**/*.md"
+            - "ext/puma_http11/*.c"
+            - "ext/puma_http11/*.h"
+            - "ext/puma_http11/extconf.rb"
+            - "ext/puma_http11/http11_parser.rl"
+            - "lib/puma/control_cli.rb"
+            - "lib/puma/jruby_restart.rb"
+            - "lib/puma/plugin/systemd.rb"
+            - "lib/puma/sd_notify.rb"
+        env:
+          PUMA_BK_VERIFY: "rack_proof"
+          PUMA_BK_IMAGE: "jruby:10-jdk21"
+          PUMA_BK_RUBY: "jruby"
 
   - group: ":link: Downstream tests"
     key: "downstream"

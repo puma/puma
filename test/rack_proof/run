@@ -26,6 +26,14 @@ if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
   exit "$status"
 fi
 
+if [ -n "${RACK_PROOF_BASELINE:-}" ]; then
+  baseline="$RACK_PROOF_BASELINE"
+elif [ "$(ruby -e 'print RUBY_ENGINE')" = "jruby" ]; then
+  baseline=test/rack_proof/expected_failures_jruby.txt
+else
+  baseline=test/rack_proof/expected_failures.txt
+fi
+
 ruby test/rack_proof/check_ratchet.rb \
   --results "$results" \
-  --baseline test/rack_proof/expected_failures.txt
+  --baseline "$baseline"

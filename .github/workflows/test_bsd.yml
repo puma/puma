@@ -20,6 +20,7 @@ on:
       - "!test/local_ci/**"
       - "!test/rack_proof/run"
       - "!test/rack_proof/expected_failures.txt"
+      - "!test/rack_proof/expected_failures_jruby.txt"
       - "!test/tla/**"
       - "!**/*.md"
   pull_request:

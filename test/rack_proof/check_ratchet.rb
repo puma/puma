@@ -16,19 +16,26 @@ require 'optparse'
 module RackProofRatchet
   MAX_SCENARIOS_PER_REQ = 8
 
-  HEADER = <<~TEXT
-    # Expected rack-proof violated requirements for Puma (MRI).
-    #
-    # This file is a one-way compliance ratchet enforced by test/rack_proof/run.
-    # - If a PR violates a new requirement not listed here, CI fails.
-    # - If a PR fixes all scenarios for a requirement listed here, CI fails until
-    #   you remove its line from this file.
-    # - Recommendations (non-mandatory SHOULD/MAY) are not listed here.
-    #
-    # Format: one requirement ID per line, sorted alphabetically. Comments start with '#'.
-    # To regenerate after intentionally bumping the pinned rack-proof commit:
-    #   ruby test/rack_proof/check_ratchet.rb --results results.json --baseline test/rack_proof/expected_failures.txt --update
-  TEXT
+  def baseline_header(baseline_path = 'test/rack_proof/expected_failures.txt')
+    runtime = baseline_path.to_s.include?('jruby') ? 'JRuby' : 'MRI'
+    <<~TEXT
+      # Expected rack-proof violated requirements for Puma (#{runtime}).
+      #
+      # This file is a one-way compliance ratchet enforced by test/rack_proof/run.
+      # - If a PR violates a new requirement not listed here, CI fails.
+      # - If a PR fixes all scenarios for a requirement listed here, CI fails until
+      #   you remove its line from this file.
+      # - Recommendations (non-mandatory SHOULD/MAY) are not listed here.
+      #
+      # Format: one requirement ID per line, sorted alphabetically. Comments start with '#'.
+      # To regenerate after intentionally bumping the pinned rack-proof commit:
+      #   ruby test/rack_proof/check_ratchet.rb --results results.json --baseline #{baseline_path} --update
+    TEXT
+  end
+
+  module_function :baseline_header
+
+  HEADER = baseline_header
 
   Result = Struct.new(:counts, :summary, :regressions, :stale, :actual_requirements, keyword_init: true) do
     def ok?
@@ -73,14 +80,14 @@ module RackProofRatchet
     by_req.sort.to_h
   end
 
-  def format_baseline(report)
+  def format_baseline(report, baseline_path: 'test/rack_proof/expected_failures.txt')
     violations = extract_violations(report)
     entries = violations.map do |req, info|
       note = [info['category'], info['source']].compact.reject(&:empty?).join(' | ')
       note.empty? ? req : "#{req} # #{note}"
     end
 
-    "#{[HEADER.chomp, '', *entries].join("\n")}\n"
+    "#{[baseline_header(baseline_path).chomp, '', *entries].join("\n")}\n"
   end
 
   def evaluate(report, expected_ids)
@@ -166,7 +173,7 @@ module RackProofRatchet
 
     if options[:update]
       violations = extract_violations(report)
-      File.write(options[:baseline], format_baseline(report))
+      File.write(options[:baseline], format_baseline(report, baseline_path: options[:baseline]))
       stdout.puts "Updated #{options[:baseline]} with #{violations.size} violated requirements."
       return 0
     end
@@ -176,7 +183,8 @@ module RackProofRatchet
     stdout.puts text
 
     if (summary_path = ENV['GITHUB_STEP_SUMMARY']) && !summary_path.empty?
-      File.write(summary_path, "## Rack Proof Compliance Ratchet\n\n```\n#{text.chomp}\n```\n", mode: 'a')
+      runtime = options[:baseline].to_s.include?('jruby') ? 'JRuby' : 'MRI'
+      File.write(summary_path, "## Rack Proof Compliance Ratchet (#{runtime})\n\n```\n#{text.chomp}\n```\n", mode: 'a')
     end
 
     result.ok? ? 0 : 1
