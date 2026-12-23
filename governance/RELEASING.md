@@ -23,6 +23,17 @@ Scripts live in `.agents/skills/releasing-puma/scripts/` on `main`. Run them fro
 1. Verify that `https://rubygems.org/api/v1/versions/puma.json` lists both platforms with your SHA256s, and that the GitHub release assets match them.
 1. **Patch releases:** if `VERSION` on `main` is in the released series, open a PR to `main` that sets it to the new version.
 
+## Security releases
+
+A release that carries fixes for unpublished advisories makes them public when its commits reach `puma/puma`. Finish review and testing in the advisory's private fork, with no public PR. Then publish each series in this order, so that the gems are on RubyGems before the source is public:
+
+1. Sign the tag on the tip of `release-vX.Y.Z` and check it: `git tag -s vX.Y.Z -m "Release vX.Y.Z" <tip>`, `git tag -v vX.Y.Z`. Keep it local.
+1. `build-gems vX.Y.Z` builds both gems from that commit.
+1. `GEM_HOST_API_KEY=<key> push-gems --local-tag vX.Y.Z tmp/release/build-<sha>/pkg/*.gem` pushes the gems while the tag is only local. It still refuses unless the tag is signed and every gem matches it.
+1. Fast-forward the stable branch to the tagged commit and push the tag: `git push origin <tip>:X-Y-stable vX.Y.Z`. The tagged commit is the one that was tested and built; there is no merge commit. The `build-gems` workflow runs on the tag push; its `SHA256SUMS` must equal yours.
+1. Verify RubyGems as in [Publish](#publish), then publish the advisories.
+1. Finish with the `release` workflow and the `VERSION` PR from [Publish](#publish), and open one PR per fix into `main`.
+
 ## The "Namer"
 
 We usually let the leader of `git shortlog -s -n --no-merges <LAST_VERSION>..HEAD` name the release.
