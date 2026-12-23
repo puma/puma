@@ -438,14 +438,9 @@ class TestPumaServer < PumaTest
       "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ngood\r\n3\r\nbye\r\n0\r\n\r\n"
     )
 
-    sleep 0.05 # let both requests be processed?
-
-    data = socket.sysread 1_024
-
-    assert_equal(
-      "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello" \
-      "HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\ngoodbye", data
-    )
+    expected = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello" \
+      "HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\ngoodbye"
+    assert_equal expected, Timeout.timeout(5) { socket.read(expected.bytesize) }
 
     socket << "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nH\r\n4\r\nello\r\n0\r\n\r\n"
 
