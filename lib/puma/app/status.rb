@@ -113,13 +113,19 @@ module Puma
         auth = env['HTTP_AUTHORIZATION']
         return nil unless auth.is_a?(String)
 
-        if (match = /\ABearer[ \t]+([^\r\n]*)\z/i.match(auth))
-          return match[1]
+        if auth.byteslice(0, 6).b.casecmp?('Bearer') && ows?(auth.getbyte(6)) && !auth.include?("\r") && !auth.include?("\n")
+          start = 7
+          start += 1 while ows?(auth.getbyte(start))
+          return auth.byteslice(start, auth.bytesize - start)
         end
 
         return '' if auth.match?(/(?:\A|,\s*)Bearer(?:\s|\z)/i)
 
         nil
+      end
+
+      def ows?(byte)
+        byte == 0x20 || byte == 0x09
       end
 
       def token_matches?(env, expected, bearer)
