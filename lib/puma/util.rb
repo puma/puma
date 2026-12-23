@@ -4,10 +4,18 @@ require 'uri/common'
 
 module Puma
   module Util
+    LOG_FIELD_LIMIT = 1024
+
     module_function
 
     def pipe
       IO.pipe
+    end
+
+    def truncate_log_field(field)
+      return field unless field.is_a?(String) && field.bytesize > LOG_FIELD_LIMIT
+
+      "#{field.byteslice(0, LOG_FIELD_LIMIT)}..."
     end
 
     # Escapes and unescapes a URI escaped string with
