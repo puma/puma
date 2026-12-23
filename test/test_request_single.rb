@@ -766,6 +766,41 @@ class TestRequestPeerip < TestRequestBase
   end
 end
 
+class TestRequestLongRuns < TestRequestBase
+
+  RUN = 40_000
+
+  def create_client(request)
+    io = StringIO.new request
+    io.define_singleton_method(:to_io) { self }
+    io.define_singleton_method :peeraddr, PEER_ADDR
+    @client = Puma::Client.new io, {}
+    @client.supported_http_methods = HTTP_METHODS
+    @client.try_to_finish
+  end
+
+  def assert_quick
+    start = Process.clock_gettime Process::CLOCK_MONOTONIC
+    yield
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - start, :<, 1
+  end
+
+  def test_blanks_inside_transfer_encoding_element
+    assert_quick do
+      assert_raises(Puma::HttpParserError501) do
+        create_client "#{GET_PREFIX}Transfer-Encoding: x#{' ' * RUN}x,chunked\r\n\r\n"
+      end
+    end
+  end
+
+  def test_long_token_before_bad_protocol
+    assert_quick do
+      assert_invalid "GET / HTTP/1.1#{'a' * RUN} b\r\nHost: test.com\r\n\r\n",
+        "Invalid HTTP format, parsing fails. Bad protocol b"
+    end
+  end
+end
+
 # Tests that the interim and error responses written while a request is being
 # read never block. When a request arrives in more than one read, it is parsed
 # by the reactor, which serves many connections with one thread, so a client
