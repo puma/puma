@@ -128,4 +128,17 @@ class TestRackProofRatchet < PumaTest
       end
     end
   end
+
+  def test_format_baseline_uses_jruby_header_for_jruby_baseline
+    report = sample_report([
+      sample_failure(scenario: "http/a", input_hex: "aa", requirements: %w[HTTP-A])
+    ])
+
+    content = RackProofRatchet.format_baseline(
+      report,
+      baseline_path: "test/rack_proof/expected_failures_jruby.txt"
+    )
+    assert_includes content, "Expected rack-proof violated requirements for Puma (JRuby)."
+    assert_includes content, "--baseline test/rack_proof/expected_failures_jruby.txt --update"
+  end
 end

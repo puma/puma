@@ -15,8 +15,6 @@ on:
       - 'Gemfile'
       - 'Rakefile'
       - 'puma.gemspec'
-      - '!ext/puma_http11/**/*.java'
-      - '!ext/puma_http11/http11_parser.java.rl'
       - '!lib/puma/control_cli.rb'
       - '!lib/puma/jruby_restart.rb'
       - '!lib/puma/plugin/systemd.rb'
@@ -36,13 +34,21 @@ permissions:
 
 jobs:
   rack-proof:
-    name: ubuntu-latest Ruby 4.0 rack-proof
+    name: ubuntu-latest ${{ matrix.name }} rack-proof
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     if: |
       github.event.pull_request.draft != true
       && !(   contains(github.event.pull_request.title, '[ci skip]')
            || contains(github.event.pull_request.title, '[skip ci]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ruby 4.0
+            ruby: '4.0'
+          - name: JRuby
+            ruby: jruby
 
     steps:
       - name: Checkout Puma
@@ -74,7 +80,7 @@ jobs:
       - name: Setup Ruby
         uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
-          ruby-version: '4.0'
+          ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
       - name: Compile Puma
