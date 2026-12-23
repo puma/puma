@@ -29,15 +29,13 @@ module Puma
 
     # Stolen from Mongrel, with some small modifications:
     # Parses a query string by breaking it up at the '&'
-    # and ';' characters.  You can also use this to parse
-    # cookies by changing the characters used in the second
-    # parameter (which defaults to '&;').
-    def parse_query(qs, d = nil, &unescaper)
+    # and ';' characters.
+    def parse_query(qs, &unescaper)
       unescaper ||= method(:unescape)
 
       params = {}
 
-      (qs || '').split(d ? /[#{d}] */n : DEFAULT_SEP).each do |p|
+      (qs || '').split(DEFAULT_SEP).each do |p|
         next if p.empty?
         k, v = p.split('=', 2).map(&unescaper)
 
