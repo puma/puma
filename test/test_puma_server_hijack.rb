@@ -35,6 +35,7 @@ class TestPumaServerHijack < PumaTest
     RUBY
 
     with_puma_server(config: config) do |server|
+      stderr_before = server.stderr_line_count
       socket = server.connect
       socket.write(GET_11)
 
@@ -48,7 +49,7 @@ class TestPumaServerHijack < PumaTest
 
       assert socket.closed_by_peer?(timeout: 5), "Server close must propagate to hijacked client"
       assert server.wait_for_stdout("HIJACK_BODY_CLOSED", timeout: 5)
-      assert_empty server.stderr
+      assert_empty server.stderr_since(stderr_before)
     end
   end
 

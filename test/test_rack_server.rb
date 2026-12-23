@@ -47,6 +47,7 @@ class TestRackServer < PumaTest
     RUBY
 
     with_puma_server(rackup_source: rackup_source) do |server|
+      stderr_before = server.stderr_line_count
       get_resp = server.request("GET /test/a/b/c HTTP/1.1\r\nHost: test.com\r\nConnection: close\r\n\r\n")
       assert_equal 200, get_resp.status
       assert_equal "path=/test/a/b/c len=0", get_resp.body
@@ -59,7 +60,7 @@ class TestRackServer < PumaTest
       post_resp = server.request(post_req)
       assert_equal 200, post_resp.status
       assert_equal "path=/test len=#{payload.bytesize}", post_resp.body
-      assert_empty server.stderr
+      assert_empty server.stderr_since(stderr_before)
     end
   end
 

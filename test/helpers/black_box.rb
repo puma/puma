@@ -591,6 +591,14 @@ module BlackBox
       @stdout_collector ? @stdout_collector.lines.size : 0
     end
 
+    def stderr_line_count
+      @stderr_collector ? @stderr_collector.lines.size : 0
+    end
+
+    def stderr_since(line_count)
+      @stderr_collector ? @stderr_collector.lines.drop(line_count).join : ""
+    end
+
     def connect(port: nil, unix: false, unix_path: nil, ssl_context: nil)
       raw_socket =
         if unix || unix_path
@@ -726,7 +734,9 @@ module BlackBox
 
     def build_command
       puma_bin = ENV.fetch("PUMA_E2E_BIN", PUMA_BIN)
-      cmd = [Gem.ruby, "-I#{LIB_DIR}", puma_bin]
+      cmd = [Gem.ruby]
+      cmd << "--dev" if Puma::IS_JRUBY
+      cmd.push("-I#{LIB_DIR}", puma_bin)
       cmd.concat(ENV["PUMA_E2E_EXTRA_ARGS"].split) if ENV["PUMA_E2E_EXTRA_ARGS"] && !ENV["PUMA_E2E_EXTRA_ARGS"].empty?
 
       cmd.push("-e", @environment) if @environment

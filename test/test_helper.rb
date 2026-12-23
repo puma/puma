@@ -17,16 +17,16 @@ class TestHelper < PumaTest
   end
 
   def test_io_parallel_oversubscription_thread_count
-    assert_equal 2, PumaTestParallelism.io_thread_count(cpus: 1, env: {}, jruby: false)
-    assert_equal 4, PumaTestParallelism.io_thread_count(cpus: 2, env: {}, jruby: false)
-    assert_equal 8, PumaTestParallelism.io_thread_count(cpus: 4, env: {}, jruby: false)
-    assert_equal 16, PumaTestParallelism.io_thread_count(cpus: 8, env: {}, jruby: false)
-    assert_equal 16, PumaTestParallelism.io_thread_count(cpus: 12, env: {}, jruby: false)
-    assert_equal 24, PumaTestParallelism.io_thread_count(cpus: 24, env: {}, jruby: false)
+    assert_equal 2, PumaTestParallelism.io_thread_count(cpus: 1, env: {}, mri: true)
+    assert_equal 4, PumaTestParallelism.io_thread_count(cpus: 2, env: {}, mri: true)
+    assert_equal 8, PumaTestParallelism.io_thread_count(cpus: 4, env: {}, mri: true)
+    assert_equal 16, PumaTestParallelism.io_thread_count(cpus: 8, env: {}, mri: true)
+    assert_equal 16, PumaTestParallelism.io_thread_count(cpus: 12, env: {}, mri: true)
+    assert_equal 24, PumaTestParallelism.io_thread_count(cpus: 24, env: {}, mri: true)
 
-    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: { "MT_CPU" => "2" }, jruby: false)
-    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: { "N" => "1" }, jruby: false)
-    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: { "PUMA_MEMCHECK" => "true" }, jruby: false)
-    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: {}, jruby: true)
+    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: { "MT_CPU" => "2" }, mri: true)
+    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: { "N" => "1" }, mri: true)
+    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: { "PUMA_MEMCHECK" => "true" }, mri: true)
+    assert_nil PumaTestParallelism.io_thread_count(cpus: 4, env: {}, mri: false)
   end
 end

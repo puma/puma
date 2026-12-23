@@ -410,9 +410,9 @@ module PumaTestParallelism
 
   module_function
 
-  def io_thread_count(cpus: Etc.nprocessors, env: ENV, jruby: Puma::IS_JRUBY)
+  def io_thread_count(cpus: Etc.nprocessors, env: ENV, mri: Puma::IS_MRI)
     return nil if env["MT_CPU"] || env["N"]
-    return nil if env["PUMA_MEMCHECK"] || jruby
+    return nil if env["PUMA_MEMCHECK"] || !mri
 
     scaled = [(cpus * IO_OVERSUBSCRIBE_FACTOR).ceil, IO_MAX_THREADS].min
     [scaled, cpus].max
