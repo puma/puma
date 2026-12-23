@@ -39,9 +39,15 @@ run_in_docker() {
     fi
   fi
 
+  local gitmirror=()
+  if [[ -d /gitmirror ]]; then
+    gitmirror=(-v /gitmirror:/gitmirror:ro)
+  fi
+
   echo "--- :docker: Run ${image}"
   mkdir -p .bk-cache
   exec docker run --rm --init \
+    "${gitmirror[@]}" \
     -v "${PWD}:/work" \
     -v "$(realpath .bk-cache):/bk-cache" \
     -w /work \

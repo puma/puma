@@ -11,7 +11,7 @@ sha=$(git -C "$root" rev-parse --verify "$1^{commit}")
 src=$root/tmp/release/build-$sha
 
 rm -rf "$src"
-git clone -q --no-checkout "$root" "$src"
+git clone -q --no-local --no-checkout "$root" "$src"
 git -C "$src" checkout -q --detach "$sha"
 touch "$src/ext/puma_http11/http11_parser.c" "$src/ext/puma_http11/org/jruby/puma/Http11Parser.java"
 

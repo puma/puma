@@ -7,13 +7,25 @@ STEP_KEY="${BUILDKITE_STEP_KEY:-verify-${PUMA_BK_VERIFY}}"
 
 source .buildkite/scripts/docker.sh
 
+FLAY_BASE="${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-}"
+if [[ "${PUMA_BK_VERIFY}" == "flay" ]]; then
+  if [[ -z "${FLAY_BASE}" && "${BUILDKITE_BRANCH:-}" != "main" ]]; then
+    FLAY_BASE="main"
+  fi
+  if [[ -n "${FLAY_BASE}" ]]; then
+    git fetch --quiet origin "${FLAY_BASE}"
+  fi
+fi
+
 docker_env=(
   -e "PUMA_BK_STEP_KEY=${STEP_KEY}"
   -e "PUMA_NO_RUBOCOP=true"
   -e "PUMA_BK_VERIFY=${PUMA_BK_VERIFY}"
   -e "TLA_CHECKER=${TLA_CHECKER:-tla-rs}"
+  -e "BUILDKITE_BRANCH=${BUILDKITE_BRANCH:-}"
   -e "BUILDKITE_COMMIT=${BUILDKITE_COMMIT:-HEAD}"
   -e "BUILDKITE_PULL_REQUEST_BASE_BRANCH=${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-}"
+  -e "FLAY_BASE=${FLAY_BASE}"
 )
 
 run_in_docker "${docker_env[@]}" <<'BASH'
@@ -54,9 +66,8 @@ run_in_docker "${docker_env[@]}" <<'BASH'
       flay)
         bundle install --jobs=4 --retry=3
         echo "+++ :mag: Run Flay duplication ratchet"
-        if [[ -n "${BUILDKITE_PULL_REQUEST_BASE_BRANCH}" ]]; then
-          git fetch --quiet origin "${BUILDKITE_PULL_REQUEST_BASE_BRANCH}"
-          exec bundle exec .github/scripts/flay_ratchet.rb --base "origin/${BUILDKITE_PULL_REQUEST_BASE_BRANCH}"
+        if [[ -n "${FLAY_BASE}" ]]; then
+          exec bundle exec .github/scripts/flay_ratchet.rb --base "origin/${FLAY_BASE}"
         else
           exec bundle exec .github/scripts/flay_ratchet.rb
         fi
@@ -95,10 +106,14 @@ run_in_docker "${docker_env[@]}" <<'BASH'
         ;;
 
       rack_conform)
+        echo "--- :hammer: Compile Puma native extension"
+        rm -rf tmp/ext-build
+        mkdir -p tmp/ext-build
+        (cd tmp/ext-build && ruby /work/ext/puma_http11/extconf.rb && make -j"$(nproc)" && cp puma_http11.so /work/lib/puma/)
         rm -rf tmp/rack-conform
         git clone --quiet https://github.com/socketry/rack-conform.git tmp/rack-conform
         git -C tmp/rack-conform checkout --quiet f7b96a7d7fa40566775dd530a19b7b49bcdef1ac
-        ruby .github/scripts/patch_downstream.rb rack-conform tmp/rack-conform --puma-repo puma/puma --puma-ref "${BUILDKITE_COMMIT}"
+        ruby .github/scripts/patch_downstream.rb rack-conform tmp/rack-conform --puma-path /work
         export BUNDLE_GEMFILE=gems/puma-head-rack-v3.rb
         export RACK_CONFORM_SERVER=puma
         export RACK_CONFORM_ENDPOINT=http://localhost:9292
@@ -149,10 +164,14 @@ exec /usr/bin/google-chrome-stable --no-sandbox --disable-dev-shm-usage "$@"
 EOF
         chmod +x /usr/local/bin/chrome-no-sandbox
         export BROWSER_PATH=/usr/local/bin/chrome-no-sandbox
+        echo "--- :hammer: Compile Puma native extension"
+        rm -rf tmp/ext-build
+        mkdir -p tmp/ext-build
+        (cd tmp/ext-build && ruby /work/ext/puma_http11/extconf.rb && make -j"$(nproc)" && cp puma_http11.so /work/lib/puma/)
         rm -rf tmp/turbo-rails
         git clone --quiet https://github.com/hotwired/turbo-rails.git tmp/turbo-rails
         git -C tmp/turbo-rails checkout --quiet 37530c08780fa6f6dbb56a633de4b81169bdd174
-        ruby .github/scripts/patch_downstream.rb turbo-rails tmp/turbo-rails --puma-repo puma/puma --puma-ref "${BUILDKITE_COMMIT}"
+        ruby .github/scripts/patch_downstream.rb turbo-rails tmp/turbo-rails --puma-path /work
         export FERRUM_PROCESS_TIMEOUT=60
         export FERRUM_DEFAULT_TIMEOUT=60
         export RAILS_VERSION="8.1"
