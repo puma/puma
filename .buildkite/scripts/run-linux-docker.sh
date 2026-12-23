@@ -178,10 +178,7 @@ exec docker run --rm --init \
 
     echo "+++ :test_tube: Run test suite"
     if [[ "${BUILDKITE_PARALLEL_JOB_COUNT:-1}" -gt 1 ]]; then
-      SHARD_FILES="$(ruby -e "idx = Integer(ENV.fetch(%q(BUILDKITE_PARALLEL_JOB))); cnt = Integer(ENV.fetch(%q(BUILDKITE_PARALLEL_JOB_COUNT))); files = Dir[%q(test_*.rb), base: %q(test)].sort; print files.each_with_index.select { |_, i| i % cnt == idx }.map(&:first).join(File::PATH_SEPARATOR)")"
-      echo "Running shard $((BUILDKITE_PARALLEL_JOB + 1))/${BUILDKITE_PARALLEL_JOB_COUNT}"
-      exec test/runner --verbose "${SHARD_FILES}"
-    else
-      exec test/runner --verbose
+      exec ruby .buildkite/scripts/run-shard.rb
     fi
+    exec test/runner --verbose
   '
