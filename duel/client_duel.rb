@@ -64,15 +64,54 @@ duel "client: read a POST with a 96 KB body" do
   read_request(@server, @request)
 end
 
-# A chunked body is decoded into a Tempfile, whose creation (a file
-# opened and unlinked) is most of the time and too unsteady to judge, so
-# this is judged on its counts alone.
-duel "client: read a chunked POST of 16 KB", judge: :counted do
+duel "client: read a chunked POST of 16 KB" do
   once do
     @server = puma_server
     @request = http_request("POST", "/upload", headers: api_headers, body: text_of(16 * 1024), chunks: 1024)
   end
-  read_request(@server, @request).tempfile_close
+  read_request(@server, @request)
+end
+
+duel "client: read a chunked POST in 1-byte chunks" do
+  once do
+    @server = puma_server
+    @request = http_request("POST", "/upload", headers: api_headers, body: "x" * (4 * 1024), chunks: 1)
+  end
+  read_request(@server, @request)
+end
+
+duel "client: read a chunked POST in 8-byte chunks" do
+  once do
+    @server = puma_server
+    @request = http_request("POST", "/upload", headers: api_headers, body: text_of(8 * 1024), chunks: 8)
+  end
+  read_request(@server, @request)
+end
+
+duel "client: read a chunked POST with extensions and trailers" do
+  once do
+    @server = puma_server
+    @request = http_request(
+      "POST", "/upload",
+      headers: api_headers,
+      body: text_of(16 * 1024),
+      chunks: 1024,
+      chunk_ext: ';ext=val;note="quoted"',
+      trailers: { "X-Checksum" => "5d41402abc4b2a76b9719d911017c592", "X-Trailer" => "ok" }
+    )
+  end
+  read_request(@server, @request)
+end
+
+# A chunked body larger than MAX_BODY (112 KB) spills from StringIO into
+# a Tempfile, whose creation (a file opened and unlinked) is most of the
+# time and too unsteady to judge, so this is judged on its counts alone.
+duel "client: read a chunked POST of 128 KB into a Tempfile", judge: :counted do
+  once do
+    @server = puma_server
+    @request = http_request("POST", "/upload", headers: api_headers, body: text_of(128 * 1024), chunks: 4096)
+  end
+  finish_request(@server, @request).tempfile_close
 end
 
 duel "client: read two pipelined requests" do
