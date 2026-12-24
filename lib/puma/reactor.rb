@@ -18,8 +18,23 @@ module Puma
 
     # @!attribute [rw] reactor_max
     #   Maximum number of clients in the selector.  Reset with calls to `Server.stats`.
+    #   @deprecated Use `Puma.stats` / `Server#stats[:open_connections]` instead. Will be removed in Puma v9.
     attr_accessor :reactor_max
-    attr_reader :reactor_size
+
+    # @deprecated Use `Puma.stats` / `Server#stats[:open_connections]` instead. Will be removed in Puma v9.
+    def reactor_size
+      unless defined?(@reactor_size_warned)
+        @reactor_size_warned = true
+        warn "Puma: `Puma::Reactor#reactor_size` is deprecated and will be removed in Puma v9. " \
+             "Use `Puma.stats` / `Server#stats[:open_connections]` instead."
+      end
+      @reactor_size
+    end
+
+    # @api private
+    def size
+      @reactor_size
+    end
 
     # Create a new Reactor to monitor IO objects added by #add.
     # The provided block will be invoked when an IO has data available to read,

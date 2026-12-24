@@ -87,7 +87,8 @@ When Puma runs in single mode, these stats are available at the top level. When 
   and is not used for any internal decisions, unlike `busy_threads`, which is usually a more useful stat.
 * max_threads: the maximum number of threads Puma is configured to spool per worker
 * requests_count: the number of requests this worker has served since starting
-* reactor_max: the maximum observed number of requests held in Puma's "reactor" which is used for asynchronously buffering request bodies. This stat is reset on every call, so it's the maximum value observed since the last stat call.
+* open_connections: the current number of open client connections held by this worker (clients buffered or waiting in keep-alive plus connections actively being processed or queued in the thread pool).
+* reactor_max: *(deprecated, will be removed in Puma v9 — use `open_connections`)* the maximum observed number of requests held in Puma's "reactor" which is used for asynchronously buffering request bodies. This stat is reset on every call, so it's the maximum value observed since the last stat call.
 * backlog_max: the maximum number of requests that have been fully buffered by the reactor and placed in a ready queue, but have not yet been picked up by a server thread. This stat is reset on every call, so it's the maximum value observed since the last stat call.
 
 ### cluster mode
@@ -171,4 +172,11 @@ Here are two example stats hashes produced by `Puma.stats`:
 
 ## Monitoring
 
-* [puma-status](https://github.com/ylecuyer/puma-status) — Monitor CPU/Mem/Load of running puma instances from the CLI
+* [puma-status](https://github.com/ylecuyer/puma-status) — Monitor CPU/Mem/Load of running puma instances from the CLI
+
+### External idle monitors
+
+External monitors (such as Kubernetes sidecars or systemd timers) can combine read-only `/stats` polling (using `data_only: true` or `data_token:` on `activate_control_app`) with `/stop` or `SIGTERM` to shut down idle instances:
+
+* Poll `/stats` and track `requests_count`, `busy_threads`, and `open_connections` (in cluster mode, inspect each worker's `last_status`).
+* When `requests_count` has not changed across your idle window and `busy_threads == 0` (and optionally `open_connections == 0`), trigger a graceful shutdown via `GET /stop` (using the admin control token) or `SIGTERM`.

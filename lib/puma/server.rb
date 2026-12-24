@@ -822,6 +822,7 @@ module Puma
       :max_threads,
       :requests_count,
       :reactor_max,
+      :open_connections,
     ].freeze
 
     # Returns a hash of stats about the running server for reporting purposes.
@@ -830,9 +831,10 @@ module Puma
     # @return [Hash] hash containing stat info from `Server` and `ThreadPool`
     def stats
       stats = @thread_pool&.stats || {}
-      stats[:max_threads]    = @max_threads
-      stats[:requests_count] = @requests_count
-      stats[:reactor_max] = @reactor.reactor_max if @reactor
+      stats[:max_threads]      = @max_threads
+      stats[:requests_count]   = @requests_count
+      stats[:reactor_max]      = @reactor.reactor_max if @reactor
+      stats[:open_connections] = (@reactor ? @reactor.size : 0) + (stats[:busy_threads] || 0)
       reset_max
       stats
     end
