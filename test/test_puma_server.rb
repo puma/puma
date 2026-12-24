@@ -3740,7 +3740,7 @@ class TestPumaServer < PumaServerTestBase
   end
 
   def test_stats_ok_before_run
-    assert_equal({max_threads: @server.max_threads, requests_count: 0}, @server.stats)
+    assert_equal({max_threads: @server.max_threads, requests_count: 0, open_connections: 0}, @server.stats)
   end
 
   def test_update_thread_pool_min_max
