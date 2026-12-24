@@ -175,6 +175,10 @@ module Puma
         @stat_thread ||= Thread.new(@worker_write) do |io|
           Puma.set_thread_name "stat pld"
           base_payload = "#{PIPE_PING}#{Process.pid}"
+          stat_interval = @options[:worker_check_interval]
+          if (idle = @options[:idle_timeout]) && idle > 0
+            stat_interval = [stat_interval, [idle / 4.0, 0.05].max].min
+          end
 
           while true
             begin
@@ -194,7 +198,7 @@ module Puma
             rescue SystemCallError, IOError
               break
             end
-            sleep @options[:worker_check_interval]
+            sleep stat_interval
           end
         end
       end

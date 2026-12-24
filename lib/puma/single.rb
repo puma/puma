@@ -19,6 +19,11 @@ module Puma
       }.merge(@server&.stats || {}).merge(super)
     end
 
+    # @api private
+    def idle_stats
+      @server&.idle_stats || {}
+    end
+
     def restart
       @server&.begin_restart
     end

@@ -121,6 +121,12 @@ module Puma
       @runner.stats
     end
 
+    # Non-resetting stats snapshot for the built-in idle_timeout plugin.
+    # @api private
+    def idle_stats
+      @runner.idle_stats
+    end
+
     # Write a state file that can be used by pumactl to control
     # the server
     def write_state

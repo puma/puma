@@ -53,6 +53,8 @@ module Puma
 
     attr_accessor :app
     attr_accessor :binder
+    # @api private
+    attr_writer :idle_timeout_managed
 
     # Create a server for the rack app +app+.
     #
@@ -143,6 +145,7 @@ module Puma
       @precheck_closing = true
 
       @requests_count = 0
+      @idle_timeout_managed = false
     end
 
     def inherit_binder(bind)
@@ -285,6 +288,11 @@ module Puma
       @check, @notify = Puma::Util.pipe unless @notify
 
       @events.fire :state, :running
+
+      if @options[:idle_timeout] && @options[:idle_timeout] > 0 && !@idle_timeout_managed
+        require_relative 'plugin/idle_timeout'
+        Plugins.find("idle_timeout").new.start_thread(self)
+      end
 
       if background
         @thread = Thread.new do
@@ -837,6 +845,15 @@ module Puma
       stats[:open_connections] = (@reactor ? @reactor.size : 0) + (stats[:busy_threads] || 0)
       reset_max
       stats
+    end
+
+    # Non-resetting stats snapshot for the built-in idle_timeout plugin.
+    # @api private
+    def idle_stats
+      {
+        requests_count: @requests_count,
+        busy_threads: @thread_pool&.busy_threads || 0,
+      }
     end
 
     def reset_max
