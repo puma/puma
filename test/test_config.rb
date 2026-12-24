@@ -1560,4 +1560,18 @@ class TestConfigFileWithFakeEnv < PumaTest
       assert_equal ["tcp://127.0.0.1:9292"], conf.options[:binds]
     end
   end
+
+  def test_set_remote_address_proxy_protocol_emits_deprecation_warning
+    _, err = capture_io do
+      conf = Puma::Configuration.new do |c|
+        c.set_remote_address proxy_protocol: :v1
+      end
+      conf.clamp
+      assert_equal :proxy_protocol, conf.options[:remote_address]
+      assert_equal :v1, conf.options[:remote_address_proxy_protocol]
+    end
+
+    assert_match(/`set_remote_address proxy_protocol: :v1` is deprecated and will be removed in Puma v9/, err)
+    assert_match(/proxy_protocol=v1/, err)
+  end
 end

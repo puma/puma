@@ -379,6 +379,9 @@ module Puma
         queue_requests = @queue_requests
         drain = options[:drain_on_shutdown] ? 0 : nil
 
+        proxy_protocols = @binder.proxy_protocols
+        has_listener_proxy_protocol = !proxy_protocols.empty?
+
         addr_send_name, addr_value = case options[:remote_address]
         when :value
           [:peerip=, options[:remote_address_value]]
@@ -458,7 +461,11 @@ module Puma
                 drain += 1 if shutting_down?
 
                 client = new_client(io, sock)
-                client.send(addr_send_name, addr_value) if addr_value
+                if has_listener_proxy_protocol && (proto = proxy_protocols[sock])
+                  client.expect_proxy_proto = proto
+                elsif addr_value
+                  client.send(addr_send_name, addr_value)
+                end
                 pool << client
               end
             end

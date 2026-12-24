@@ -1530,6 +1530,8 @@ module Puma
           @options[:remote_address] = :header
           @options[:remote_address_header] = "HTTP_" + hdr.upcase.tr("-", "_")
         elsif protocol_version = val[:proxy_protocol]
+          warn "Puma: `set_remote_address proxy_protocol: :v1` is deprecated and will be removed in Puma v9. " \
+               "Configure PROXY protocol per listener via `bind`, e.g. `bind \"tcp://0.0.0.0:3000?proxy_protocol=v1\"`."
           @options[:remote_address] = :proxy_protocol
           protocol_version = protocol_version.downcase.to_sym
           unless [:v1].include?(protocol_version)
