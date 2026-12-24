@@ -67,6 +67,8 @@ module Puma
           exit 1
         end
 
+        warn_unsupported_rack if index == 0 && !@options[:preload_app]
+
         restart_server = Queue.new << true << false
 
         fork_worker = @options[:fork_worker] && index == 0

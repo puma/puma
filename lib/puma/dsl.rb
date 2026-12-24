@@ -1527,6 +1527,9 @@ module Puma
         @options[:remote_address_value] = val
       when Hash
         if hdr = val[:header]
+          warn "Puma: `set_remote_address header:` is deprecated and will be removed in Puma v9. " \
+               "Use `Rack::Request#ip` or `ActionDispatch::RemoteIp` for X-Forwarded-For / Forwarded, " \
+               "or a `Rack::Config` middleware for single-value headers like X-Real-IP."
           @options[:remote_address] = :header
           @options[:remote_address_header] = "HTTP_" + hdr.upcase.tr("-", "_")
         elsif protocol_version = val[:proxy_protocol]

@@ -54,6 +54,7 @@ module Puma
       log "Use Ctrl-C to stop"
 
       warn_ruby_mn_threads
+      warn_unsupported_rack
 
       redirect_io
 

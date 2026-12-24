@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'securerandom'
+require_relative 'detect'
 
 module Puma
 
@@ -71,6 +72,8 @@ module Puma
       else
         write_atomically(path, contents, permission)
       end
+
+      warn_permissive_mode(path) if permission.nil?
     end
 
     def load(path)
@@ -100,6 +103,21 @@ module Puma
     end
 
     private
+
+    def warn_permissive_mode(path)
+      return if Puma.windows?
+
+      mode = File.stat(path).mode & 0o777
+      return if (mode & 0o077).zero?
+
+      warn format(
+        "Puma: state file %s has permissions %04o (group- or world-readable/writable). " \
+        "In Puma v9, state files will default to 0600 unless `state_permission` is configured.",
+        path, mode
+      )
+    rescue SystemCallError
+      # Ignore if the file was removed concurrently
+    end
 
     def existing_regular_file?(path)
       File.lstat(path).file?
