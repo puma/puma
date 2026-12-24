@@ -78,6 +78,11 @@ module Puma
       diff = @options[:workers] - @workers.size
       return if diff < 1 || @promoted_mold
 
+      if @options[:mold_worker] && !preload? && @mold.nil?
+        spawn_initial_mold
+        return
+      end
+
       master = Process.pid
       if @options[:fork_worker]
         @fork_writer << "-1\n"
@@ -214,7 +219,7 @@ module Puma
       end
     end
 
-    def worker(index, master)
+    def worker(index, master, mold: false)
       @workers = []
 
       @master_read.close
@@ -231,7 +236,8 @@ module Puma
                               master: master,
                               launcher: @launcher,
                               pipes: pipes,
-                              app: (app if preload?)
+                              app: (app if preload?),
+                              mold: mold
       new_worker.run
     end
 
@@ -538,7 +544,7 @@ module Puma
                     @events.fire(:ping!, w0)
                   end
 
-                  if !booted && @workers.none? {|worker| worker.last_status.empty?}
+                  if !booted && !@workers.empty? && @workers.none? {|worker| worker.last_status.empty?}
                     @events.fire_after_booted!
                     debug_loaded_extensions("Loaded Extensions - master:") if @log_writer.debug?
                     booted = true
@@ -663,15 +669,30 @@ module Puma
 
     # Returns true once workers can be restarted. With `mold_worker`, a refork
     # first promotes a new mold and waits for it, while a phased restart
-    # retires all molds so workers are forked from the master.
+    # spawns a fresh initial mold when `preload_app!` is disabled (or retires
+    # molds when preloading).
     def prepare_phased_restart
       return true unless @options[:mold_worker]
 
       if @pending_phased_restart != :refork
-        retire_molds
-        @mold_ready = false
-        @mold_threshold_index = 0
-        true
+        if preload?
+          retire_molds
+          @mold_ready = false
+          @mold_threshold_index = 0
+          true
+        elsif @mold_ready
+          @mold_ready = false
+          @mold_threshold_index = 0
+          true
+        else
+          unless @promoted_mold
+            dir = @launcher.restart_dir
+            log "+ Changing to #{dir}"
+            Dir.chdir dir
+            spawn_initial_mold
+          end
+          false
+        end
       elsif @mold_ready
         @mold_ready = false
         true
@@ -679,6 +700,16 @@ module Puma
         promote_mold unless @promoted_mold
         false
       end
+    end
+
+    def spawn_initial_mold
+      return if @promoted_mold
+
+      master = Process.pid
+      log "- Spawning initial mold"
+      pid = fork { worker(0, master, mold: true) }
+      @promoted_mold = WorkerHandle.new(0, pid, @phase, @options)
+      @promoted_mold.mark_as_mold!
     end
 
     def promote_mold
@@ -695,11 +726,12 @@ module Puma
     def activate_mold(mold)
       return unless mold == @promoted_mold
 
+      mold.boot! unless mold.booted?
       log "- Mold (PID: #{mold.pid}) ready"
       @promoted_mold = nil
       retire_molds
       @mold = mold
-      @mold_ready = true
+      @mold_ready = true if @pending_phased_restart
     end
 
     # A promoted mold has forked no workers, so it is stopped now. An active

@@ -62,6 +62,10 @@ module Puma
         @mold
       end
 
+      def mark_as_mold!
+        @mold = true
+      end
+
       def mold!
         @mold = true
         Process.kill "URG", @pid

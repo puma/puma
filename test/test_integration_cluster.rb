@@ -721,6 +721,35 @@ class TestIntegrationCluster < TestIntegration
     assert poll_until(timeout: 2) { bad_exit_pids([mold_pid]).empty? }, "mold #{mold_pid} did not exit"
   end
 
+  def test_mold_worker_initial_mold_loads_app_once_at_boot_and_phased_restart
+    loads_file = tmp_path(".loads")
+    rackup_file = tmp_path(".ru")
+    File.write rackup_file, <<~RUBY
+      loader_pid = Process.pid
+      File.open(#{loads_file.inspect}, "a") { |f| f.puts loader_pid }
+      run ->(_env) { [200, {}, [loader_pid.to_s]] }
+    RUBY
+
+    cli_server "-w 2 #{rackup_file}", config: <<~CONFIG
+      preload_app! false
+      mold_worker 1_000_000
+    CONFIG
+
+    get_worker_pids 0, 2
+
+    boot_loads = File.readlines(loads_file, chomp: true)
+    assert_equal 1, boot_loads.size, "expected app to be loaded once in initial mold, got #{boot_loads.inspect}"
+    assert_equal boot_loads.first, read_body(connect)
+
+    Process.kill :USR1, @pid
+    get_worker_pids 1, 2
+
+    restart_loads = File.readlines(loads_file, chomp: true)
+    assert_equal 2, restart_loads.size, "expected app to be loaded once more on phased restart, got #{restart_loads.inspect}"
+    refute_equal boot_loads.first, restart_loads.last
+    assert_equal restart_loads.last, read_body(connect)
+  end
+
   def test_fork_worker_spawn
     cli_server '', config: <<~CONFIG
       workers 1

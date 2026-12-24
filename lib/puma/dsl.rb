@@ -1025,8 +1025,9 @@ module Puma
     #
     # @version 5.0.0
     #
+    # @deprecated Use {#after_mold_promotion} instead. Will be removed in Puma v9.
     def before_refork(key = nil, &block)
-      Puma.deprecate_method_change :on_refork, __callee__, __method__
+      Puma.deprecate_method_change __callee__, __callee__, :after_mold_promotion
 
       process_hook :before_refork, key, block, cluster_only: true
     end
@@ -1050,7 +1051,10 @@ module Puma
     #     puts 'After refork...'
     #   end
     #
+    # @deprecated Use {#before_worker_boot} instead. Will be removed in Puma v9.
     def after_refork(key = nil, &block)
+      Puma.deprecate_method_change :after_refork, __callee__, :before_worker_boot
+
       process_hook :after_refork, key, block
     end
 
@@ -1567,7 +1571,10 @@ module Puma
     # @example
     #   fork_worker
     #
+    # @deprecated Use {#mold_worker} instead. Will be removed in Puma v9.
     def fork_worker(after_requests=1000)
+      warn "Puma: `fork_worker` (`-f` / `--fork-worker`) is deprecated and will be removed in Puma v9. " \
+           "Use `mold_worker` (`--mold-worker`) instead."
       @options[:fork_worker] = Integer(after_requests)
     end
 

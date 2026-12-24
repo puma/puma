@@ -14,7 +14,7 @@ module Puma
     class Worker < Puma::Runner # :nodoc:
       attr_reader :index, :master
 
-      def initialize(index:, master:, launcher:, pipes:, app: nil)
+      def initialize(index:, master:, launcher:, pipes:, app: nil, mold: false)
         super(launcher)
 
         @index = index
@@ -24,6 +24,7 @@ module Puma
         @fork_pipe = pipes[:fork_pipe]
         @wakeup = pipes[:wakeup]
         @app = app
+        @initial_mold = mold
         @server = nil
         @hook_data = {}
         @worker_pids = []
@@ -52,6 +53,20 @@ module Puma
           elsif File.exist?("gems.rb")
             log "+ Gemfile in context: #{File.expand_path("gems.rb")}"
           end
+        end
+
+        if @initial_mold
+          begin
+            app
+          rescue Exception => e # rubocop:disable Lint/RescueException -- Must log any mold boot failure (including ScriptError/LoadError) before exiting
+            log "! Unable to start mold"
+            log e
+            log e.backtrace.join("\n    ")
+            exit 1
+          end
+
+          run_mold
+          return
         end
 
         # Invoke any worker boot hooks so they can get
@@ -165,13 +180,17 @@ module Puma
             begin
               payload = base_payload.dup
 
-              hsh = @server.stats
-              hsh.each do |k, v|
-                payload << %Q! "#{k}":#{v || 0},!
+              hsh = @server&.stats || {}
+              if hsh.empty?
+                io << "#{payload} {}\n"
+              else
+                hsh.each do |k, v|
+                  payload << %Q! "#{k}":#{v || 0},!
+                end
+                # sub call properly adds 'closing' string
+                io << payload.sub(/,\z/, " }\n")
               end
-              # sub call properly adds 'closing' string
-              io << payload.sub(/,\z/, " }\n")
-              @server.reset_max
+              @server&.reset_max
             rescue SystemCallError, IOError
               break
             end
