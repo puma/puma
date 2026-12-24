@@ -49,6 +49,7 @@ module Puma
       @config_file = nil
       @config = nil
       @command = nil
+      @cli_environment = nil
       @environment = env['APP_ENV'] || env['RACK_ENV'] || env['RAILS_ENV']
       @env = env
 
@@ -96,6 +97,7 @@ module Puma
 
         o.on "-e", "--environment ENVIRONMENT",
           "The environment to run the Rack app on (default development)" do |arg|
+          @cli_environment = arg
           @environment = arg
         end
 
@@ -146,7 +148,7 @@ module Puma
             user_config.state_path @state if @state
             user_config.quiet if @quiet
             user_config.pidfile @pidfile if @pidfile
-            user_config.environment @environment if @environment
+            user_config.environment @cli_environment if @cli_environment
             file_config.load @config_file
           end
           Puma.cli_config = @config if defined?(Puma.cli_config)
@@ -356,7 +358,7 @@ module Puma
       run_args += ["--control-url", @control_url] if @control_url
       run_args += ["--control-token", @control_auth_token] if @control_auth_token
       run_args += ["-C", @config_file] if @config_file
-      run_args += ["-e", @environment] if @environment
+      run_args += ["-e", @cli_environment] if @cli_environment
 
       log_writer = Puma::LogWriter.new(@stdout, @stderr)
 
@@ -373,7 +375,7 @@ module Puma
           argv: run_args
         ).run
       else
-        cli = Puma::CLI.new run_args, log_writer
+        cli = Puma::CLI.new run_args, log_writer, env: @env
         cli.run
       end
     end

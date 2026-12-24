@@ -173,6 +173,50 @@ class TestPumaControlCli < PumaTest
     end
   end
 
+  def test_config_file_environment_overrides_env_vars
+    Dir.mktmpdir do |dir|
+      cfg = File.join(dir, "puma.rb")
+      File.write(cfg, %(environment "production"\n))
+
+      %w[APP_ENV RACK_ENV RAILS_ENV].each do |var|
+        env = { var => "development" }
+        control_cli = Puma::ControlCLI.new(["-F", cfg, "start"], StringIO.new, StringIO.new, env: env)
+        assert_equal "production", control_cli.instance_variable_get(:@config).options[:environment],
+          "config file environment should override #{var}"
+      end
+
+      env = { "RAILS_ENV" => "development" }
+      control_cli = Puma::ControlCLI.new(["-F", cfg, "-e", "staging", "start"], StringIO.new, StringIO.new, env: env)
+      assert_equal "staging", control_cli.instance_variable_get(:@config).options[:environment]
+
+      no_env_cfg = File.join(dir, "no_env_puma.rb")
+      File.write(no_env_cfg, "port 0\n")
+      control_cli = Puma::ControlCLI.new(["-F", no_env_cfg, "start"], StringIO.new, StringIO.new, env: { "RAILS_ENV" => "staging" })
+      assert_equal "staging", control_cli.instance_variable_get(:@config).options[:environment]
+    end
+  end
+
+  def test_start_run_args_only_includes_explicit_environment
+    Dir.mktmpdir do |dir|
+      cfg = File.join(dir, "puma.rb")
+      File.write(cfg, %(environment "production"\n))
+
+      env = { "RAILS_ENV" => "development" }
+      captured_argv = nil
+      fake_launcher = Object.new
+      fake_launcher.define_singleton_method(:run) { nil }
+
+      Puma::Launcher.stub(:new, ->(_config, argv:, **_kwargs) { captured_argv = argv; fake_launcher }) do
+        Puma::ControlCLI.new(["-F", cfg, "start"], StringIO.new, StringIO.new, env: env).run
+        refute_includes captured_argv, "-e"
+
+        Puma::ControlCLI.new(["-F", cfg, "-e", "staging", "start"], StringIO.new, StringIO.new, env: env).run
+        assert_includes captured_argv, "-e"
+        assert_equal "staging", captured_argv[captured_argv.index("-e") + 1]
+      end
+    end
+  end
+
   def test_control_no_token
     opts = [
       "--config-file", "test/config/control_no_token.rb",
