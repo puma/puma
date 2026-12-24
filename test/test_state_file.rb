@@ -244,4 +244,30 @@ running_from: "/path/to/app"
       refute File.exist?(state_path)
     end
   end
+
+  def test_save_warns_when_permission_unset_and_file_is_group_or_world_readable
+    skip_if :windows
+
+    old_umask = File.umask(0o022)
+    Dir.mktmpdir do |dir|
+      state_path = File.join(dir, 'puma.state')
+      sf = Puma::StateFile.new
+      sf.pid = Process.pid
+
+      _, err = capture_io { sf.save(state_path) }
+      assert_match(/has permissions 0644/, err)
+      assert_match(/default to 0600/, err)
+
+      # Explicit state_permission does not warn even if group/world readable
+      _, err_explicit = capture_io { sf.save(state_path, 0o644) }
+      assert_empty err_explicit
+
+      # Unset permission with restrictive existing mode (0600) does not warn
+      File.chmod(0o600, state_path)
+      _, err_restrictive = capture_io { sf.save(state_path) }
+      assert_empty err_restrictive
+    end
+  ensure
+    File.umask(old_umask) if old_umask
+  end
 end

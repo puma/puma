@@ -129,6 +129,16 @@ module Puma
       log "! Consider disabling this environment variable: https://github.com/puma/puma/issues/3720"
     end
 
+    def warn_unsupported_rack
+      return if @unsupported_rack_warned
+      return unless Object.const_defined?(:Rack) && ::Rack.respond_to?(:release)
+      return unless Gem::Version.new(::Rack.release) < Gem::Version.new('3.1.0')
+
+      @unsupported_rack_warned = true
+      warn "Puma: Rack #{::Rack.release} is deprecated and will not be supported in Puma v9. " \
+           "Please upgrade to Rack >= 3.1."
+    end
+
     def redirected_io?
       @options[:redirect_stdout] || @options[:redirect_stderr]
     end

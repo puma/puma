@@ -1574,4 +1574,26 @@ class TestConfigFileWithFakeEnv < PumaTest
     assert_match(/`set_remote_address proxy_protocol: :v1` is deprecated and will be removed in Puma v9/, err)
     assert_match(/proxy_protocol=v1/, err)
   end
+
+  def test_set_remote_address_header_emits_deprecation_warning
+    _, err = capture_io do
+      conf = Puma::Configuration.new do |c|
+        c.set_remote_address header: "X-Real-IP"
+      end
+      conf.clamp
+      assert_equal :header, conf.options[:remote_address]
+      assert_equal "HTTP_X_REAL_IP", conf.options[:remote_address_header]
+    end
+
+    assert_match(/`set_remote_address header:` is deprecated and will be removed in Puma v9/, err)
+    assert_match(/Rack::Request#ip/, err)
+
+    _, err_socket = capture_io do
+      conf = Puma::Configuration.new do |c|
+        c.set_remote_address :socket
+      end
+      conf.clamp
+    end
+    assert_empty err_socket
+  end
 end

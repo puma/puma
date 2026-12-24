@@ -384,6 +384,33 @@ class TestLauncher < PumaTest
     File.unlink(sock_path) if sock_path && File.exist?(sock_path)
   end
 
+  def test_warn_unsupported_rack
+    require 'rack'
+    launcher = create_launcher
+    runner = Puma::Single.new(launcher)
+
+    ::Rack.stub(:release, '2.2.9') do
+      _, err = capture_io { runner.warn_unsupported_rack }
+      assert_match(/Rack 2\.2\.9 is deprecated and will not be supported in Puma v9/, err)
+
+      # Only warns once per runner instance
+      _, err_again = capture_io { runner.warn_unsupported_rack }
+      assert_empty err_again
+    end
+
+    runner_30 = Puma::Single.new(launcher)
+    ::Rack.stub(:release, '3.0.11') do
+      _, err = capture_io { runner_30.warn_unsupported_rack }
+      assert_match(/Rack 3\.0\.11 is deprecated and will not be supported in Puma v9/, err)
+    end
+
+    runner_31 = Puma::Single.new(launcher)
+    ::Rack.stub(:release, '3.1.0') do
+      _, err = capture_io { runner_31.warn_unsupported_rack }
+      assert_empty err
+    end
+  end
+
   private
 
   def create_launcher(config = Puma::Configuration.new, lw = Puma::LogWriter.strings, **kw)
