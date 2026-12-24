@@ -45,30 +45,6 @@ if !Puma.jruby?
     CLEAN.include "tmp"
   end
 else
-  nio4r = Gem.loaded_specs.fetch("nio4r").full_gem_path
-  Rake::JavaExtensionTask.new("nio4r_ext") do |ext|
-    ext.ext_dir = File.join(nio4r, "ext/nio4r")
-    ext.lib_dir = File.join(nio4r, "lib")
-    ext.release = '8'
-  end
-
-  task "compile:nio4r_ext:java" do
-    next unless ENV["CI"]
-
-    require "json"
-    releases = `curl -fsSL --max-time 10 https://rubygems.org/api/v1/versions/nio4r.json`
-    next unless $?.success?
-
-    JSON.parse(releases).each do |release|
-      next unless release["platform"] == "java" && !release["prerelease"]
-      next unless Gem::Version.new(release["number"]) > Gem::Version.new("2.7.5")
-
-      abort "nio4r #{release['number']}-java is available. Remove the JRuby pin in Gemfile and the nio4r build steps in Rakefile (Puma #4457)."
-    end
-  rescue JSON::ParserError
-    warn "Could not parse nio4r releases from RubyGems. Skipping the pin check."
-  end
-
   # Java (JRuby)
   # ::Rake::JavaExtensionTask.source_files supplies the list of files to
   # compile.  At present, it only works with a glob prefixed with @ext_dir.
@@ -106,7 +82,7 @@ require_relative "test/categories"
 
 # tests require extension be compiled, but depend on the platform
 if Puma.jruby?
-  test_prereq = [:java, "compile:nio4r_ext"]
+  test_prereq = :java
 else
   task :compile_for_test do
     original_makeflags = ENV["MAKEFLAGS"]
