@@ -306,11 +306,23 @@ class TestReactor < PumaTest
       add c
       c.peer.write "x"
       wait_for_wakes(c)
-      wait_until("deregistered", timeout: WAIT) { @reactor.reactor_size == 0 }
+      wait_until("deregistered", timeout: WAIT) { @reactor.size == 0 }
     end
 
     assert_empty err
     refute accessed_after_handoff
-    assert_equal 0, @reactor.reactor_size
+    assert_equal 0, @reactor.size
+  end
+
+  def test_reactor_size_emits_deprecation_warning_once
+    _, err = capture_io do
+      assert_equal 0, @reactor.reactor_size
+    end
+    assert_match(/`Puma::Reactor#reactor_size` is deprecated and will be removed in Puma v9/, err)
+
+    _, err_again = capture_io do
+      assert_equal 0, @reactor.reactor_size
+    end
+    assert_empty err_again
   end
 end

@@ -774,6 +774,16 @@
     },
     {
       "file": "lib/puma/reactor.rb",
+      "method": "Reactor#reactor_size",
+      "reason": "deprecated reader for @reactor_size statistic only"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
+      "method": "Reactor#size",
+      "reason": "reader for @reactor_size statistic only"
+    },
+    {
+      "file": "lib/puma/reactor.rb",
       "method": "Reactor#initialize",
       "reason": "initializes empty selector, input queue, and timeout maps, as Init does"
     },

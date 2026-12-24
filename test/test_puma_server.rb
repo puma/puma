@@ -4298,4 +4298,39 @@ class TestPumaServer < PumaServerTestBase
     inner_client&.close
     inner_server&.close unless inner_server&.closed?
   end
+
+  def test_stats_open_connections
+    in_flight = Queue.new
+    release = Queue.new
+
+    server_run do |env|
+      if env["PATH_INFO"] == "/slow"
+        in_flight << true
+        release.pop
+      end
+      [200, {}, ["ok"]]
+    end
+
+    assert_equal 0, @server.stats[:open_connections]
+
+    # Active in-flight request counts toward open_connections
+    slow_sock = send_http "GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    in_flight.pop
+    assert_equal 1, @server.stats[:open_connections]
+
+    release << true
+    slow_sock.read_response
+
+    # Keep-alive connection sitting in the reactor still counts toward open_connections
+    wait_until("keep-alive connection enters reactor", timeout: 5) do
+      @server.stats[:busy_threads] == 0 && @server.stats[:open_connections] == 1
+    end
+    assert_equal 1, @server.stats[:open_connections]
+
+    slow_sock.close
+    wait_until("closed connection leaves reactor", timeout: 5) do
+      @server.stats[:open_connections] == 0
+    end
+    assert_equal 0, @server.stats[:open_connections]
+  end
 end

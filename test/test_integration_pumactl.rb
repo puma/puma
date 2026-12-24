@@ -269,8 +269,9 @@ class TestIntegrationPumactl < TestIntegration
       'busy_threads'   => 0,
       'backlog_max' => 0,
       'max_threads'    => max_threads,
-      'requests_count' => 0,
-      'reactor_max'    => 0,
+      'requests_count'   => 0,
+      'reactor_max'      => 0,
+      'open_connections' => 0,
     }
 
     pids = []
