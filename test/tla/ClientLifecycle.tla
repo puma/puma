@@ -18,7 +18,7 @@ EXTENDS Naturals, FiniteSets, Sequences
  * non-atomic post-handoff actions (such as process_client's `ensure`
  * running `client.io_buffer.reset` after `@thread_pool << client` or
  * `@reactor.add client`, and Reactor#wakeup! calling `@selector.deregister`
- * after `@block.call(client)`).
+ * before `@block.call(client)`).
  *
  * Feature flags (elements of Features):
  *   "KeepAliveRequeue" - keep-alive pipelined requeue via @thread_pool << client
@@ -383,51 +383,64 @@ ReactorPopInput ==
                  requeueViolations, doubleClose, useAfterClose,
                  deregisterAfterClose, pushAfterShutdown>>
 
-\* Reactor#wakeup!: @block.call(c) -> Server#reactor_wakeup -> hand_to_thread_pool(c)
-ReactorWakeupToPool(c) ==
+\* Reactor#wakeup!: `@selector.deregister client.to_io` and `delete_timeout(client)`
+\* Runs BEFORE `@block.call(client)` hands `client` to ThreadPool.
+ReactorDeregister(c) ==
   /\ UseReactor
   /\ reactorPC = "loop"
   /\ c \in reactorReg
-  /\ IF poolShutdown
-       THEN \* hand_to_thread_pool rescues RuntimeError and calls close_client_safely(c)
-            /\ pushAfterShutdown' = TRUE
-            /\ doubleClose' = (doubleClose \/ clientState[c] = "closed")
-            /\ clientState' = [clientState EXCEPT ![c] = "closed"]
-            /\ rhandedToPool' = FALSE
-            /\ UNCHANGED poolQueue
-       ELSE /\ poolQueue' = Append(poolQueue, c)
-            /\ rhandedToPool' = TRUE
-            /\ UNCHANGED <<pushAfterShutdown, doubleClose, clientState>>
-  /\ reactorPC' = "waking_deregister"
+  /\ deregisterAfterClose' =
+       (deregisterAfterClose \/ clientState[c] = "closed")
+  /\ reactorReg' = reactorReg \ {c}
+  /\ reactorPC' = "waking_callback"
   /\ rclient' = c
+  /\ UNCHANGED <<acceptPC, queueRequests, poolShutdown, poolQueue,
+                 reactorInputClosed, reactorInput, rhandedToPool,
+                 wpc, wclient, wclose, clientState, bufferState,
+                 requeueViolations, doubleClose, useAfterClose,
+                 pushAfterShutdown>>
+
+\* Reactor#wakeup!: @block.call(c) -> Server#reactor_wakeup -> hand_to_thread_pool(c)
+ReactorWakeupToPool ==
+  /\ UseReactor
+  /\ reactorPC = "waking_callback"
+  /\ LET c == rclient
+     IN IF poolShutdown
+          THEN \* hand_to_thread_pool rescues RuntimeError and calls close_client_safely(c)
+               /\ pushAfterShutdown' = TRUE
+               /\ doubleClose' = (doubleClose \/ clientState[c] = "closed")
+               /\ clientState' = [clientState EXCEPT ![c] = "closed"]
+               /\ UNCHANGED poolQueue
+          ELSE /\ poolQueue' = Append(poolQueue, c)
+               /\ UNCHANGED <<pushAfterShutdown, doubleClose, clientState>>
+  /\ reactorPC' = "loop"
+  /\ rclient' = 0
+  /\ rhandedToPool' = FALSE
   /\ UNCHANGED <<acceptPC, queueRequests, poolShutdown,
                  reactorInputClosed, reactorInput, reactorReg,
                  wpc, wclient, wclose, bufferState, requeueViolations,
                  useAfterClose, deregisterAfterClose>>
 
 \* Reactor#wakeup!: @block.call(c) -> timeout! / EOFError -> close_client_safely(c)
-ReactorWakeupClose(c) ==
+ReactorWakeupClose ==
   /\ UseReactor
-  /\ reactorPC = "loop"
-  /\ c \in reactorReg
-  /\ doubleClose' = (doubleClose \/ clientState[c] = "closed")
-  /\ clientState' = [clientState EXCEPT ![c] = "closed"]
-  /\ reactorPC' = "waking_deregister"
-  /\ rclient' = c
+  /\ reactorPC = "waking_callback"
+  /\ doubleClose' = (doubleClose \/ clientState[rclient] = "closed")
+  /\ clientState' = [clientState EXCEPT ![rclient] = "closed"]
+  /\ reactorPC' = "loop"
+  /\ rclient' = 0
   /\ rhandedToPool' = FALSE
   /\ UNCHANGED <<acceptPC, queueRequests, poolShutdown, poolQueue,
                  reactorInputClosed, reactorInput, reactorReg,
                  wpc, wclient, wclose, bufferState, requeueViolations,
                  useAfterClose, deregisterAfterClose, pushAfterShutdown>>
 
-\* Reactor#wakeup!: `@selector.deregister client.to_io` and `@timeouts.delete(client)`
-\* Runs AFTER `@block.call(client)` already handed `client` to ThreadPool!
-ReactorDeregister ==
+\* Reactor#wakeup!: @block.call(c) returns false -> register(c) (only when not shutting down)
+ReactorWakeupReregister ==
   /\ UseReactor
-  /\ reactorPC = "waking_deregister"
-  /\ deregisterAfterClose' =
-       (deregisterAfterClose \/ (rhandedToPool /\ clientState[rclient] = "closed"))
-  /\ reactorReg' = reactorReg \ {rclient}
+  /\ reactorPC = "waking_callback"
+  /\ queueRequests
+  /\ reactorReg' = reactorReg \cup {rclient}
   /\ reactorPC' = "loop"
   /\ rclient' = 0
   /\ rhandedToPool' = FALSE
@@ -435,7 +448,7 @@ ReactorDeregister ==
                  reactorInputClosed, reactorInput,
                  wpc, wclient, wclose, clientState, bufferState,
                  requeueViolations, doubleClose, useAfterClose,
-                 pushAfterShutdown>>
+                 deregisterAfterClose, pushAfterShutdown>>
 
 \* Reactor#select_loop: exit `until @input.closed? && @input.empty?`
 ReactorEnterShutdownDrain ==
@@ -514,11 +527,12 @@ Next ==
        \/ WorkerEnsureReset(w)
   \/ ReactorPopInput
   \/ \E c \in Clients :
-       \/ ReactorWakeupToPool(c)
-       \/ ReactorWakeupClose(c)
+       \/ ReactorDeregister(c)
        \/ ReactorShutdownDrainToPool(c)
        \/ ReactorShutdownDrainClose(c)
-  \/ ReactorDeregister
+  \/ ReactorWakeupToPool
+  \/ ReactorWakeupClose
+  \/ ReactorWakeupReregister
   \/ ReactorEnterShutdownDrain
   \/ ReactorFinishShutdown
 
@@ -533,7 +547,7 @@ Fairness ==
        /\ WF_vars(WorkerKeepAliveClose(w))
        /\ WF_vars(WorkerEnsureReset(w))
   /\ WF_vars(ReactorPopInput)
-  /\ WF_vars(ReactorDeregister)
+  /\ WF_vars(ReactorWakeupClose)
   /\ WF_vars(ReactorEnterShutdownDrain)
   /\ \A c \in Clients : WF_vars(ReactorShutdownDrainClose(c))
   /\ WF_vars(ReactorFinishShutdown)
@@ -563,14 +577,12 @@ NoDeregisterAfterWorkerClose ==
 NoPushAfterPoolShutdown ==
   ~pushAfterShutdown
 
-\* Every open client has a unique logical owner (ignoring the transient
-\* reactorReg entry during waking_deregister, which is tracked separately by
-\* NoDeregisterAfterWorkerClose).
+\* Every open client has a unique logical owner.
 UniqueClientOwner ==
   \A c \in Clients :
     LET inPool == CountInSeq(poolQueue, c)
         inReactorIn == CountInSeq(reactorInput, c)
-        inReactorReg == IF c \in reactorReg /\ ~(reactorPC = "waking_deregister" /\ rclient = c)
+        inReactorReg == IF c \in reactorReg \/ (reactorPC = "waking_callback" /\ rclient = c)
                           THEN 1 ELSE 0
         workers == Cardinality(OwnersOf(c))
     IN /\ (clientState[c] = "open" => inPool + inReactorIn + inReactorReg + workers = 1)
