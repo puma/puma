@@ -1,6 +1,1 @@
-{
-  "client_reactor_deregister": {
-    "property": "NoDeregisterAfterWorkerClose",
-    "note": "Reactor#wakeup! calls @selector.deregister(client.to_io) after @block.call(client) hands client to ThreadPool, allowing a worker to close client.to_io concurrently"
-  }
-}
+{}

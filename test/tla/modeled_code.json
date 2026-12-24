@@ -615,7 +615,7 @@
         "client_shutdown_liveness"
       ],
       "abstractions": "Models draining @input, waking registered clients, shutdown drain of remaining clients, and closing the selector; timeout sorting and nio4r readiness events are abstracted as nondeterministic wakeups.",
-      "sha256": "adcd336b79521e02"
+      "sha256": "566ab728b551a701"
     },
     {
       "file": "lib/puma/reactor.rb",
@@ -639,9 +639,10 @@
       "method": "Reactor#wakeup!",
       "spec": "ClientLifecycle.tla",
       "tla": [
+        "ReactorDeregister",
         "ReactorWakeupToPool",
         "ReactorWakeupClose",
-        "ReactorDeregister"
+        "ReactorWakeupReregister"
       ],
       "properties": [
         "NoDeregisterAfterWorkerClose",
@@ -652,8 +653,8 @@
         "client_reactor_deregister",
         "client_ownership_shutdown"
       ],
-      "abstractions": "Models the two-step sequence of calling @block.call(client) followed by @selector.deregister(client.to_io) and timeout deletion.",
-      "sha256": "8b78de96a453e543"
+      "abstractions": "Models the two-step sequence of calling @selector.deregister(client.to_io) and delete_timeout(client) before @block.call(client), re-registering if the block returns false.",
+      "sha256": "d645cd19c7afc361"
     }
   ],
   "complete_files": [

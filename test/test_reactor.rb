@@ -290,4 +290,27 @@ class TestReactor < PumaTest
 
     assert_includes err, "boom"
   end
+
+  def test_wakeup_deregisters_before_invoking_block
+    accessed_after_handoff = false
+    c = client(60) do |cl|
+      cl.to_io.close
+      cl.define_singleton_method(:to_io) do
+        accessed_after_handoff = true
+        super()
+      end
+      true
+    end
+
+    _, err = capture_subprocess_io do
+      add c
+      c.peer.write "x"
+      wait_for_wakes(c)
+      wait_until("deregistered", timeout: WAIT) { @reactor.reactor_size == 0 }
+    end
+
+    assert_empty err
+    refute accessed_after_handoff
+    assert_equal 0, @reactor.reactor_size
+  end
 end

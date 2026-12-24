@@ -112,7 +112,7 @@ module Puma
           end
 
           @selector.select(timeout) do |monitor|
-            monitor.interests = interests(monitor.value) unless wakeup!(monitor.value)
+            wakeup!(monitor.value)
           end
 
           # Wakeup all objects that timed out.
@@ -228,28 +228,25 @@ module Puma
     end
 
     # 'Wake up' a monitored object by calling the provided block.
-    # Stop monitoring the object if the block returns `true`.
+    # Deregister before invoking the block so the reactor never touches
+    # `client.to_io` after ownership is transferred to the thread pool.
+    # Re-register the object if the block returns `false` or raises.
     def wakeup!(client)
+      @selector.deregister client.to_io
+      @reactor_size -= 1
+      delete_timeout(client)
+
       if @block.call client
-        @selector.deregister client.to_io
-        @reactor_size -= 1
-        if @timeouts.delete(client)
-          @earliest = nil if @earliest.equal?(client)
-          @last_timeout_at = 0.0 if @timeouts.empty?
-        elsif @early_timeouts.delete(client)
-          @early_earliest = nil if @early_earliest.equal?(client)
-          @early_last_timeout_at = 0.0 if @early_timeouts.empty?
-        end
         true
       else
-        queued_at = @timeouts[client] || @early_timeouts[client]
-        if queued_at && client.timeout_at < queued_at
-          delete_timeout(client)
-          insert_timeout(client)
-          sort_early_timeouts! if @needs_early_sort
-        end
+        register(client) if client.io_ok?
+        sort_early_timeouts! if @needs_early_sort
         false
       end
+    rescue StandardError # rubocop:disable Puma/NoRescueStandardError -- Re-register client before bubbling wake block error to select_loop
+      register(client) if client.io_ok?
+      sort_early_timeouts! if @needs_early_sort
+      raise
     end
 
     # Timeouts are ordered by the timeout each client had when it was queued.
