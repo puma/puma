@@ -51,10 +51,11 @@ module Puma
 
       @envs = {}
       @unix_listeners = {}
+      @proxy_protocols = {}.compare_by_identity
       @ios = []
     end
 
-    attr_reader :ios
+    attr_reader :ios, :proxy_protocols
 
     # @version 5.0.0
     attr_reader :activated_sockets, :envs, :inherited_fds, :listeners, :proto_env, :unix_paths
@@ -130,15 +131,22 @@ module Puma
       activated_sockets.keys.each do |proto, addr, port|
         if port
           tcp_url = "#{proto}://#{addr}:#{port}"
+          tcp_url_prefix = "#{tcp_url}?"
           ssl_url = "ssl://#{addr}:#{port}"
           ssl_url_prefix = "#{ssl_url}?"
 
-          existing = binds.find { |bind| bind == tcp_url || bind == ssl_url || bind.start_with?(ssl_url_prefix) }
+          existing = binds.find do |bind|
+            bind == tcp_url || bind.start_with?(tcp_url_prefix) ||
+              bind == ssl_url || bind.start_with?(ssl_url_prefix)
+          end
 
           activated_binds << (existing || tcp_url)
         else
           # TODO: can there be a SSL bind without a port?
-          activated_binds << "#{proto}://#{addr}"
+          unix_url = "#{proto}://#{addr}"
+          unix_url_prefix = "#{unix_url}?"
+          existing = binds.find { |bind| bind == unix_url || bind.start_with?(unix_url_prefix) }
+          activated_binds << (existing || unix_url)
         end
       end
 
@@ -165,6 +173,10 @@ module Puma
       log_writer ||= @log_writer
       binds.each do |str|
         uri = URI.parse str
+        params = Util.parse_query uri.query
+        proxy_protocol = parse_proxy_protocol(params)
+        ios_start = @ios.length
+
         case uri.scheme
         when "tcp"
           if fd = @inherited_fds.delete(str)
@@ -175,7 +187,6 @@ module Puma
             log_writer.log "* Activated #{str}"
           else
             ios_len = @ios.length
-            params = Util.parse_query uri.query
 
             low_latency = params.key?('low_latency') && params['low_latency'] != 'false'
             backlog = params.fetch('backlog', 1024).to_i
@@ -212,7 +223,6 @@ module Puma
             backlog = 1024
 
             if uri.query
-              params = Util.parse_query uri.query
               if u = params['umask']
                 # Use Integer() to respect the 0 prefix as octal
                 umask = Integer(u)
@@ -237,8 +247,6 @@ module Puma
           cert_key = %w[cert key]
 
           raise "Puma compiled without SSL support" unless HAS_SSL
-
-          params = Util.parse_query uri.query
 
           # If key and certs are not defined and localhost gem is required.
           # localhost gem will be used for self signed
@@ -277,6 +285,10 @@ module Puma
           @listeners << [str, io] if io
         else
           log_writer.error "Invalid URI: #{str}"
+        end
+
+        if proxy_protocol
+          @ios[ios_start..].each { |listener_io| @proxy_protocols[listener_io] = proxy_protocol }
         end
       end
 
@@ -547,6 +559,17 @@ module Puma
     # @version 5.0.0
     def socket_activation_fd(int)
       int + 3 # 3 is the magic number you add to follow the SA protocol
+    end
+
+    def parse_proxy_protocol(params)
+      val = params['proxy_protocol']
+      return nil if val.nil? || val.empty?
+
+      version = val.downcase.to_sym
+      unless [:v1].include?(version)
+        raise "Invalid value for proxy_protocol - #{version.inspect}"
+      end
+      version
     end
   end
 end

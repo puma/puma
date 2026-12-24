@@ -1439,4 +1439,61 @@ class TestBinderServerContract < PumaTest
     assert_equal "https", received_env["rack.url_scheme"]
     assert_equal log_writer.stderr, received_env["rack.errors"]
   end
+
+  def test_bind_proxy_protocol_v1_tcp
+    conf = Puma::Configuration.new.tap(&:clamp)
+    binder = Puma::Binder.new(Puma::LogWriter.strings, conf.options)
+    binder.parse ["tcp://127.0.0.1:0?proxy_protocol=v1", "tcp://127.0.0.1:0"]
+    assert_equal :v1, binder.proxy_protocols[binder.ios[0]]
+    assert_nil binder.proxy_protocols[binder.ios[1]]
+  ensure
+    binder&.close
+  end
+
+  def test_bind_proxy_protocol_invalid
+    conf = Puma::Configuration.new.tap(&:clamp)
+    binder = Puma::Binder.new(Puma::LogWriter.strings, conf.options)
+    err = assert_raises(RuntimeError) do
+      binder.parse ["tcp://127.0.0.1:0?proxy_protocol=v2"]
+    end
+    assert_match(/Invalid value for proxy_protocol/, err.message)
+  ensure
+    binder&.close
+  end
+
+  def test_bind_proxy_protocol_v1_per_listener_server
+    log_writer = Puma::LogWriter.strings
+    conf = Puma::Configuration.new(max_threads: 2, workers: 0, log_writer: log_writer)
+    conf.clamp
+    app = ->(env) { [200, {}, [env["REMOTE_ADDR"]]] }
+
+    @server = Puma::Server.new(app, nil, conf.options)
+    @server.binder.parse ["tcp://127.0.0.1:0?proxy_protocol=v1", "tcp://127.0.0.1:0"], log_writer
+    @server.run
+
+    proxy_port, plain_port = @server.connected_ports
+
+    # Listener with proxy_protocol=v1 parses PROXY v1 header
+    resp_proxy = TCPSocket.open("127.0.0.1", proxy_port) do |s|
+      s << "PROXY TCP4 1.2.3.4 5.6.7.8 10000 80\r\nGET / HTTP/1.0\r\n\r\n"
+      s.read
+    end
+    assert_match(/\AHTTP\/1\.0 200 OK/, resp_proxy)
+    assert_equal "1.2.3.4", resp_proxy.split("\r\n\r\n", 2).last
+
+    # Listener with proxy_protocol=v1 is permissive by default (falls back to plain HTTP)
+    resp_fallback = TCPSocket.open("127.0.0.1", proxy_port) do |s|
+      s << "GET / HTTP/1.0\r\n\r\n"
+      s.read
+    end
+    assert_match(/\AHTTP\/1\.0 200 OK/, resp_fallback)
+    assert_equal "127.0.0.1", resp_fallback.split("\r\n\r\n", 2).last
+
+    # Listener without proxy_protocol does not parse PROXY v1 header
+    resp_plain = TCPSocket.open("127.0.0.1", plain_port) do |s|
+      s << "PROXY TCP4 1.2.3.4 5.6.7.8 10000 80\r\nGET / HTTP/1.0\r\n\r\n"
+      s.read
+    end
+    assert_match(/\AHTTP\/1\.[01] 400 Bad Request/, resp_plain)
+  end
 end
