@@ -305,6 +305,27 @@ module Puma
       }.merge(super)
     end
 
+    # Non-resetting snapshot of cluster activity for the built-in idle_timeout plugin.
+    # @api private
+    def idle_stats
+      workers = @workers.dup
+      old_worker_count = workers.count { |w| w.phase != @phase }
+      worker_status = workers.map do |w|
+        {
+          pid: w.pid,
+          booted: w.booted?,
+          last_checkin_monotonic: w.last_checkin_monotonic,
+          last_status: w.last_status,
+        }
+      end
+      {
+        workers: workers.size,
+        booted_workers: worker_status.count { |w| w[:booted] },
+        old_workers: old_worker_count,
+        worker_status: worker_status,
+      }
+    end
+
     def preload?
       @options[:preload_app]
     end

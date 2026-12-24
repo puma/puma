@@ -137,4 +137,85 @@ class TestPluginIdleTimeout < PumaTest
       t&.join(1)
     end
   end
+
+  def test_cluster_mode_waits_for_fresh_checkins_before_stopping
+    boot_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    stats = {
+      workers: 2,
+      booted_workers: 2,
+      old_workers: 0,
+      worker_status: [
+        { pid: 101, booted: true, last_checkin_monotonic: boot_time, last_status: { requests_count: 0, busy_threads: 0 } },
+        { pid: 102, booted: true, last_checkin_monotonic: boot_time, last_status: { requests_count: 0, busy_threads: 0 } },
+      ],
+    }
+    launcher = FakeLauncher.new(options: { idle_timeout: 0.2 }, stats_proc: -> { stats })
+
+    t = run_plugin(launcher)
+    begin
+      sleep 0.35
+      refute launcher.stopped, "should not stop while worker checkins are older than the idle deadline"
+
+      # Fresh checkin reports activity on worker 101 -> timer resets
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      stats[:worker_status][0][:last_checkin_monotonic] = now
+      stats[:worker_status][0][:last_status] = { requests_count: 1, busy_threads: 0 }
+      stats[:worker_status][1][:last_checkin_monotonic] = now
+      sleep 0.1
+      refute launcher.stopped, "should reset timer when fresh checkin reports new requests"
+
+      # After timeout elapses, fresh idle checkins from all workers allow shutdown
+      sleep 0.25
+      fresh = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      stats[:worker_status][0][:last_checkin_monotonic] = fresh
+      stats[:worker_status][1][:last_checkin_monotonic] = fresh
+
+      assert t.join(2), "idle_timeout plugin did not stop once all workers had fresh idle checkins"
+      assert launcher.stopped
+    ensure
+      launcher.events.fire_after_stopped!
+      t&.join(1)
+    end
+  end
+
+  def test_single_mode_does_not_reset_backlog_max
+    require "net/http"
+    require "socket"
+    require "puma/launcher"
+
+    sock = TCPServer.new("127.0.0.1", 0)
+    port = sock.addr[1]
+    sock.close
+
+    conf = Puma::Configuration.new(idle_timeout: 4, binds: ["tcp://127.0.0.1:#{port}"], threads: [1, 1]) do |c|
+      c.app { |_| sleep 0.15; [200, {}, ["ok"]] }
+    end
+    launcher = Puma::Launcher.new(conf, log_writer: Puma::LogWriter.strings)
+    t = Thread.new { launcher.run }
+    begin
+      sleep 0.2
+      reqs = Array.new(3) { Thread.new { Net::HTTP.get(URI("http://127.0.0.1:#{port}/")) } }
+      reqs.each(&:join)
+
+      # Wait past idle_timeout plugin poll_interval (1.0s) but well under idle_timeout (4s)
+      sleep 1.2
+      stats = launcher.stats
+      assert_equal 3, stats[:requests_count]
+      assert_operator stats[:backlog_max], :>=, 1, "idle_timeout plugin should not reset backlog_max"
+    ensure
+      launcher.stop
+      t.join(5)
+    end
+  end
+
+  def test_standalone_puma_server_stops_after_idle_timeout
+    server = Puma::Server.new(->(_) { [200, {}, ["ok"]] }, nil, idle_timeout: 0.25, log_writer: Puma::LogWriter.strings)
+    server.add_tcp_listener("127.0.0.1", 0)
+    begin
+      t = server.run
+      assert t.join(2), "standalone Puma::Server with idle_timeout did not stop"
+    ensure
+      server.stop(true)
+    end
+  end
 end

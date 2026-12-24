@@ -375,6 +375,28 @@ class TestIntegrationCluster < TestIntegration
     end
   end
 
+  def test_idle_timeout_with_default_worker_check_interval
+    cli_server "-w 2 test/rackup/hello.ru", config: <<~CONFIG
+      idle_timeout 1
+    CONFIG
+
+    get_worker_pids(0, 2)
+
+    18.times do
+      connection = connect
+      assert_equal "Hello World", read_body(connection)
+      connection.close
+      sleep 0.1
+    end
+
+    assert wait_for_server_to_include '- All workers reached idle timeout'
+    wait_server
+
+    assert_raises Errno::ECONNREFUSED, "Connection refused" do
+      connect
+    end
+  end
+
   def test_idle_timeout_while_requests_running
     cli_server "-w 2 -t 1:1 test/rackup/sleep.ru", config: <<~CONFIG
       idle_timeout 1

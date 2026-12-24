@@ -2,37 +2,66 @@
 
 require_relative '../plugin'
 
-# Built-in plugin implementing `idle_timeout` over `launcher.stats` + `launcher.stop`.
-# Enabled automatically when `idle_timeout` is configured in the DSL or CLI.
+# Built-in plugin implementing `idle_timeout` over `launcher.idle_stats` + `launcher.stop`.
+# Enabled automatically when `idle_timeout` is configured in the DSL, CLI, or standalone `Puma::Server`.
 Puma::Plugin.create do
   def start(launcher)
-    timeout = launcher.options[:idle_timeout]
-    return unless timeout && timeout > 0
-
-    @launcher = launcher
-    @timeout = timeout.to_f
-    @poll_interval = [@timeout / 4.0, 1.0].min
-    @poll_interval = 0.05 if @poll_interval < 0.05
-    @stopped = false
-
-    launcher.events.after_stopped { @stopped = true }
+    return unless configure(launcher)
 
     in_background do
       watch
     end
   end
 
+  # Starts the watcher directly on a thread without touching the global
+  # `Puma::Plugins` background registry (used by standalone `Puma::Server`).
+  # @api private
+  def start_thread(target)
+    return unless configure(target)
+
+    Thread.new do
+      Puma.set_thread_name "idle timeout"
+      watch
+    end
+  end
+
   private
+
+  def configure(launcher)
+    timeout = launcher.options[:idle_timeout]
+    return false unless timeout && timeout > 0
+
+    @launcher = launcher
+    @timeout = timeout.to_f
+    @poll_interval = [@timeout / 4.0, 1.0].min
+    @poll_interval = 0.05 if @poll_interval < 0.05
+    @stopped = false
+    @stop_mutex = Mutex.new
+    @stop_cond = ConditionVariable.new
+
+    launcher.events.after_stopped { stop_watcher }
+    launcher.events.register(:state) { |state| stop_watcher if state == :done || state == :stop }
+    true
+  end
+
+  def stop_watcher
+    @stop_mutex.synchronize do
+      @stopped = true
+      @stop_cond.broadcast
+    end
+  end
 
   def watch
     last_active_at = monotonic_now
     last_snapshot = nil
 
-    until @stopped
-      sleep @poll_interval
-      break if @stopped
+    loop do
+      @stop_mutex.synchronize do
+        @stop_cond.wait(@stop_mutex, @poll_interval) unless @stopped
+        break if @stopped
+      end
 
-      stats = @launcher.stats
+      stats = fetch_stats
       now = monotonic_now
 
       if active?(stats, last_snapshot)
@@ -40,7 +69,8 @@ Puma::Plugin.create do
         last_snapshot = snapshot(stats)
       else
         last_snapshot ||= snapshot(stats)
-        if now - last_active_at >= @timeout
+        deadline = last_active_at + @timeout
+        if now >= deadline && checkins_fresh?(stats, deadline)
           if stats[:worker_status]
             @launcher.log_writer.log "- All workers reached idle timeout"
           else
@@ -50,6 +80,24 @@ Puma::Plugin.create do
           break
         end
       end
+    end
+  end
+
+  def fetch_stats
+    if @launcher.respond_to?(:idle_stats)
+      @launcher.idle_stats
+    else
+      @launcher.stats
+    end
+  end
+
+  def checkins_fresh?(stats, deadline)
+    workers = stats[:worker_status]
+    return true unless workers
+
+    workers.all? do |w|
+      checkin = w[:last_checkin_monotonic]
+      checkin.nil? || checkin >= deadline
     end
   end
 

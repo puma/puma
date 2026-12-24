@@ -193,6 +193,7 @@ module Puma
 
     def start_server
       server = Puma::Server.new(app, @events, @options)
+      server.idle_timeout_managed = true
       server.inherit_binder(@launcher.binder)
       server
     end
