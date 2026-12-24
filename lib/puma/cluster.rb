@@ -708,7 +708,8 @@ module Puma
       master = Process.pid
       log "- Spawning initial mold"
       pid = fork { worker(0, master, mold: true) }
-      @promoted_mold = WorkerHandle.new(0, pid, @phase, @options, mold: true)
+      @promoted_mold = WorkerHandle.new(0, pid, @phase, @options)
+      @promoted_mold.mark_as_mold!
     end
 
     def promote_mold
