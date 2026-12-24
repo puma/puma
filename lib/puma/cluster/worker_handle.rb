@@ -13,7 +13,7 @@ module Puma
       # array of stat 'max' keys
       WORKER_MAX_KEYS = [:backlog_max, :reactor_max]
 
-      def initialize(idx, pid, phase, options)
+      def initialize(idx, pid, phase, options, mold: false)
         @index = idx
         @pid = pid
         @phase = phase
@@ -27,7 +27,7 @@ module Puma
         @last_checkin_monotonic = @started_at_monotonic
         @last_status = {}
         @term = false
-        @mold = false
+        @mold = mold
         @worker_max = Array.new WORKER_MAX_KEYS.length, 0
       end
 

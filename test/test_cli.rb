@@ -433,4 +433,15 @@ class TestCLI < PumaTest
 
     assert_equal 4, Puma.cli_config._options[:workers]
   end
+
+  def test_fork_worker_cli_flag_emits_deprecation_warning
+    skip_unless :fork
+
+    _, err = capture_io do
+      Puma::CLI.new ['-w', '2', '--fork-worker=500']
+    end
+
+    assert_match(/`fork_worker` \(`-f` \/ `--fork-worker`\) is deprecated/, err)
+    assert_match(/`--mold-worker`/, err)
+  end
 end

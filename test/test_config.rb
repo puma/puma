@@ -1596,4 +1596,22 @@ class TestConfigFileWithFakeEnv < PumaTest
     end
     assert_empty err_socket
   end
+
+  def test_fork_worker_and_refork_hooks_emit_deprecation_warnings
+    _, err = capture_io do
+      conf = Puma::Configuration.new do |c|
+        c.workers 2
+        c.fork_worker 500
+        c.before_refork { }
+        c.on_refork { }
+        c.after_refork { }
+      end
+      conf.clamp
+    end
+
+    assert_match(/`fork_worker` \(`-f` \/ `--fork-worker`\) is deprecated.*`mold_worker`/m, err)
+    assert_match(/Use 'after_mold_promotion', 'before_refork' is deprecated and will be removed in Puma v9/, err)
+    assert_match(/Use 'after_mold_promotion', 'on_refork' is deprecated and will be removed in Puma v9/, err)
+    assert_match(/Use 'before_worker_boot', 'after_refork' is deprecated and will be removed in Puma v9/, err)
+  end
 end
