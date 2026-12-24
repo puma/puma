@@ -394,7 +394,7 @@
         "oob_hooks"
       ],
       "abstractions": "HTTP parsing, socket accept, and idle timeout are excluded.",
-      "sha256": "d637ed74d53f571e"
+      "sha256": "72fa94932ea2f96b"
     },
     {
       "file": "lib/puma/server.rb",

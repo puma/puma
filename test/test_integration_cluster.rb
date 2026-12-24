@@ -353,7 +353,10 @@ class TestIntegrationCluster < TestIntegration
   end
 
   def test_idle_timeout
-    cli_server "-w #{workers} test/rackup/hello.ru", config: "idle_timeout 1"
+    cli_server "-w #{workers} test/rackup/hello.ru", config: <<~CONFIG
+      idle_timeout 1
+      worker_check_interval 0.2
+    CONFIG
 
     get_worker_pids # wait for workers to boot
 
@@ -375,6 +378,7 @@ class TestIntegrationCluster < TestIntegration
   def test_idle_timeout_while_requests_running
     cli_server "-w 2 -t 1:1 test/rackup/sleep.ru", config: <<~CONFIG
       idle_timeout 1
+      worker_check_interval 0.2
       worker_shutdown_timeout 2
     CONFIG
 

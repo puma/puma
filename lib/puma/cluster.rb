@@ -172,12 +172,6 @@ module Puma
       @workers.all? { |w| w.phase == @phase }
     end
 
-    def all_workers_idle_timed_out?
-      return false if @pending_phased_restart || @workers.empty?
-
-      (@workers.map(&:pid) - idle_timed_out_worker_pids).empty?
-    end
-
     def check_workers(refork = false)
       now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       return if @next_check >= now
@@ -486,11 +480,6 @@ module Puma
 
         while @status == :run
           begin
-            if @options[:idle_timeout] && all_workers_idle_timed_out?
-              log "- All workers reached idle timeout"
-              break
-            end
-
             if @pending_phased_restart && prepare_phased_restart
               start_phased_restart(@pending_phased_restart == :refork)
 
@@ -553,10 +542,6 @@ module Puma
                     debug_loaded_extensions("Loaded Extensions - master:") if @log_writer.debug?
                     booted = true
                   end
-                when PIPE_IDLE
-                  idle_workers[pid] = true
-                when PIPE_NOT_IDLE
-                  idle_workers.delete pid
                 when PIPE_MOLD
                   activate_mold(w)
                   @next_check = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -740,14 +725,6 @@ module Puma
           w.kill
         end
       end
-    end
-
-    def idle_timed_out_worker_pids
-      idle_workers.keys
-    end
-
-    def idle_workers
-      @idle_workers ||= {}
     end
   end
 end
