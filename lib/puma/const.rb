@@ -307,8 +307,6 @@ module Puma
       PIPE_EXTERNAL_TERM = "e"
       PIPE_TERM = "t"
       PIPE_PING = "p"
-      PIPE_IDLE = "i"
-      PIPE_NOT_IDLE = "n"
       PIPE_MOLD = "m"
     end
   end

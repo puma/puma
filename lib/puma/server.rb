@@ -99,7 +99,6 @@ module Puma
       @persistent_timeout        = @options[:persistent_timeout]
       @shutdown_body_timeout     = @options[:shutdown_body_timeout]
       @shutdown_body_deadline    = nil
-      @idle_timeout              = @options[:idle_timeout]
       @min_threads               = @options[:min_threads]
       @max_threads               = @options[:max_threads]
       @queue_requests            = @options[:queue_requests]
@@ -144,8 +143,6 @@ module Puma
       @precheck_closing = true
 
       @requests_count = 0
-
-      @idle_timeout_reached = false
     end
 
     def inherit_binder(bind)
@@ -395,35 +392,8 @@ module Puma
 
         while @status == :run || (drain && shutting_down?)
           begin
-            ios = IO.select sockets, nil, nil, (shutting_down? ? 0 : @idle_timeout)
-            unless ios
-              unless shutting_down?
-                if pool.busy_threads > 0
-                  clear_idle_timeout_reached
-                  next
-                end
-
-                if @clustered
-                  unless @idle_timeout_reached
-                    @idle_timeout_reached = true
-                    begin
-                      @worker_write << "#{PipeRequest::PIPE_IDLE}#{Process.pid}\n"
-                    rescue SystemCallError, IOError
-                    end
-                  end
-                  next
-                else
-                  @idle_timeout_reached = true
-                  @log_writer.log "- Idle timeout reached"
-                  shutdown_body_deadline
-                  @status = :stop
-                end
-              end
-
-              break
-            end
-
-            clear_idle_timeout_reached
+            ios = IO.select sockets, nil, nil, (shutting_down? ? 0 : nil)
+            break unless ios
 
             ios.first.each do |sock|
               if sock == check
@@ -511,15 +481,6 @@ module Puma
 
       @events.fire :state, :done
     end
-
-    def clear_idle_timeout_reached
-      return unless @idle_timeout_reached && @clustered
-
-      @idle_timeout_reached = false
-      @worker_write << "#{PipeRequest::PIPE_NOT_IDLE}#{Process.pid}\n"
-    rescue SystemCallError, IOError
-    end
-    private :clear_idle_timeout_reached
 
     # :nodoc:
     def new_client(io, sock)

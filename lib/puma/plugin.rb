@@ -6,16 +6,22 @@ module Puma
   class PluginLoader
     def initialize
       @instances = []
+      @names = {}
     end
 
     def create(name)
       if cls = Plugins.find(name)
         plugin = cls.new
         @instances << plugin
+        @names[name.to_s] = true
         return plugin
       end
 
       raise UnknownPlugin, "File failed to register properly named plugin"
+    end
+
+    def loaded?(name)
+      @names.key?(name.to_s)
     end
 
     def fire_starts(launcher)

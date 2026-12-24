@@ -303,6 +303,7 @@ module Puma
       @_options.finalize_values
       rewrite_unavailable_ipv6_binds!
       validate_options
+      load_plugin(:idle_timeout) if @_options[:idle_timeout] && !@plugins.loaded?(:idle_timeout)
       @clamped = true
       warn_hooks
       options
