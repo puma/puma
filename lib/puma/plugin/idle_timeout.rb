@@ -56,10 +56,11 @@ Puma::Plugin.create do
     last_snapshot = nil
 
     loop do
-      @stop_mutex.synchronize do
+      stopped = @stop_mutex.synchronize do
         @stop_cond.wait(@stop_mutex, @poll_interval) unless @stopped
-        break if @stopped
+        @stopped
       end
+      break if stopped
 
       stats = fetch_stats
       now = monotonic_now

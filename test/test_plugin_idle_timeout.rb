@@ -180,31 +180,28 @@ class TestPluginIdleTimeout < PumaTest
 
   def test_single_mode_does_not_reset_backlog_max
     require "net/http"
-    require "socket"
-    require "puma/launcher"
 
-    sock = TCPServer.new("127.0.0.1", 0)
-    port = sock.addr[1]
-    sock.close
-
-    conf = Puma::Configuration.new(idle_timeout: 4, binds: ["tcp://127.0.0.1:#{port}"], threads: [1, 1]) do |c|
-      c.app { |_| sleep 0.15; [200, {}, ["ok"]] }
-    end
-    launcher = Puma::Launcher.new(conf, log_writer: Puma::LogWriter.strings)
-    t = Thread.new { launcher.run }
+    server = Puma::Server.new(
+      ->(_) { sleep 0.15; [200, {}, ["ok"]] },
+      nil,
+      idle_timeout: 4,
+      min_threads: 1,
+      max_threads: 1,
+      log_writer: Puma::LogWriter.strings
+    )
+    port = server.add_tcp_listener("127.0.0.1", 0).addr[1]
     begin
-      sleep 0.2
+      server.run
       reqs = Array.new(3) { Thread.new { Net::HTTP.get(URI("http://127.0.0.1:#{port}/")) } }
       reqs.each(&:join)
 
       # Wait past idle_timeout plugin poll_interval (1.0s) but well under idle_timeout (4s)
       sleep 1.2
-      stats = launcher.stats
+      stats = server.stats
       assert_equal 3, stats[:requests_count]
       assert_operator stats[:backlog_max], :>=, 1, "idle_timeout plugin should not reset backlog_max"
     ensure
-      launcher.stop
-      t.join(5)
+      server.stop(true)
     end
   end
 
