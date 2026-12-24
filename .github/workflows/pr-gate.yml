@@ -30,7 +30,6 @@ jobs:
           ruby-version: '4.0'
 
       - name: Check contributor approval and linked issue
-        id: gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -49,10 +48,3 @@ jobs:
             --exclude-run-id "$GITHUB_RUN_ID" \
             --maintainers governance/MAINTAINERS \
             --approved-contributors .github/APPROVED_CONTRIBUTORS
-
-      - name: Update PR Labels
-        if: steps.gate.outputs.closed != 'true'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: .github/scripts/pr_labels.rb --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
