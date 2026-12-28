@@ -44,7 +44,7 @@ jobs:
       github.event.pull_request.draft != true
       && !(   contains(github.event.pull_request.title, '[ci skip]')
            || contains(github.event.pull_request.title, '[skip ci]'))
-    uses: sferik/duel-ruby/.github/workflows/duel.yml@8f022d4d29ecd8e164edb9ab737a885b7ece2d4c # v0.3.2
+    uses: sferik/duel-ruby/.github/workflows/duel.yml@fca7cbef433e3d4fa976e1d889bfef14568938cb # v0.4.0
     permissions:
       contents: read
       pull-requests: read # for the pull request's labels (see c.accept_label)
